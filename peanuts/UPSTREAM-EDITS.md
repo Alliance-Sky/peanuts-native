@@ -4636,3 +4636,14 @@ Adds the Android game profile and generated shader tables for The Binding of Isa
 Frame rate: `fps_limit_present 1`, `fps_modes 20,30,60`. With Repentance, 20, 30 and 60 kept game speed on the AYN Thor (Turnip 27.0.0-R2, 2026-11-30); 45 ran about 1.5 times fast.
 
 Upstream candidate: yes (the game profile).
+
+### Uncompressed SPARSE textures in plain pools tracked on first sample (#1047, 2026-11-29)
+
+`storage_mode` in `dm/gfx/vk_android/vka_tex.c` (`DM_VK_SPARSE_PLAIN_TRACK`) previously gated plain-pool `NVN_TEXTURE_FLAGS_SPARSE` tracking on `comp` (block-compressed formats only). UE4 also streams uncompressed `BGRA8` (`0x9a`) landscape heightmaps into plain `CPU_UNCACHED` (`0xe2`) pools with `NVN_TEXTURE_FLAGS_SPARSE` (`0x20`), which left OCTOPATH TRAVELER's heightmaps (`128x64`, `64x64`) stuck on stale bytes (`ST_FILL`) and stretched terrain into vertical walls in North Rippletide Coast and South Bolderfall Pass. Removing the `comp &&` gate tracks uncompressed plain-pool `SPARSE` textures under the same existing guards (`!IMAGE`, `!COMPRESSIBLE`, `!CPU_NO_ACCESS`, `!VIRTUAL`, `!gpu_image_over`, `f->kind < 3`).
+
+| File | Hunks | Change | Marker |
+|---|---|---|---|
+| `dm/gfx/vk_android/vka_tex.c` | 1 | drop `comp &&` from `DM_VK_SPARSE_PLAIN_TRACK` in `storage_mode` and update comment for #1047 | `// PEANUTS:` |
+| `docs/env_switches.tsv` | 1 | update `DM_VK_SPARSE_PLAIN_TRACK` description to cover uncompressed SPARSE textures (#1047) | `[PEANUTS]` |
+
+Upstream candidate: yes (general UE4 plain-pool `SPARSE` texture streaming fix alongside #298).
