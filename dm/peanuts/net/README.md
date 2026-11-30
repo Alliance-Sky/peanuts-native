@@ -66,6 +66,10 @@ The host takes the signed-in Nextendo account from `PN_NEXTENDO_PID` and `PN_NEX
 writes, from its own sign-in (the next change of this series). Without them online play stays off for the run (a `[RED]`
 line says so), even with `PN_ONLINE=1`.
 
+The country (`PN_NEXTENDO_COUNTRY`, from the launcher with the account): an ISO 3166-1 alpha-2 code for the flag Mario Kart 8
+Deluxe shows by a player's name (`pn_account.c` answers `LoadCachedNintendoAccountInfo` with it). The player's name is not online
+play's: games take it from Settings › Users (`DM_USERS`, `hle_account.c`) online and offline.
+
 The id_token (`pn_account.c`) carries the game's installed version in its `tv` claim: the profile's display version for this
 exact main, as `GetDisplayVersion` answers it, and no claim for a build the profile does not know. Nextendo's servers check it
 and refuse any version but the one they serve the game at ([integration guide](https://wiki.nextendo.network/integration),
@@ -85,6 +89,7 @@ game or a pack brings can start networking or stand in for the account. `PN_NET_
 | `PN_NEXTENDO_SERVER`, `PN_NEXTENDO_NAT` | the redirect's addresses (default: Nextendo Network's) |
 | `PN_NEXTENDO_PIN` | more pinned server keys, each for one host: `host=key`, comma-separated (the key: SHA-256 of the SubjectPublicKeyInfo, 64 hex digits), for a Nextendo server whose self-signed key changed |
 | `PN_NEXTENDO_PID`, `PN_NEXTENDO_TOKEN` | the signed-in account, from the launcher; never logged |
+| `PN_NEXTENDO_COUNTRY` | the account's country, an ISO 3166-1 alpha-2 code (`US`, `GB`, ...): Mario Kart 8 Deluxe's flag |
 
 ## Status
 
