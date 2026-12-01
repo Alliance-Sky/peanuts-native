@@ -59,7 +59,7 @@ jobs:
       - name: Build side-by-side Peanuts test APK with in-app builder
         working-directory: android/app
         env:
-          GAMES: ${{ github.event.inputs.games || '010059D020C26000' }}
+          GAMES: ${{ github.event.inputs.games || '010057D006492000,01008C0016544000,010082400BCC6000,010062B01525C000,01004890117B2000' }}
           APP_SUFFIX: ${{ github.event.inputs.app_id_suffix || 'peanutstest' }}
         run: |
           ./gradlew apk \
@@ -72,6 +72,6 @@ jobs:
       - name: Upload test APK
         uses: actions/upload-artifact@v4
         with:
-          name: peanuts-test-apk-${{ github.event.inputs.games || '010059D020C26000' }}
+          name: peanuts-test-apk-a-short-hike
           path: android/app/out/nxnative-android-peanuts.apk
           if-no-files-found: error
