@@ -54,6 +54,16 @@ Two ways to get the packer environment. Either way the importer needs cmake, gcc
 
 Without `PEANUTS_PYTHON` the launcher uses `python3.14`, or `python3` when it is 3.14 or later, from PATH.
 
+## Window (GUI)
+
+If you prefer a window instead of the command line, double-click:
+
+- **Windows:** `peanuts\scripts\peanuts-gui.bat`
+- **macOS:** `peanuts/scripts/peanuts-gui.command`
+- **Linux:** `peanuts/scripts/peanuts-gui.sh`
+
+The window runs `peanuts_build.py` underneath, so it produces the same `.nup` and pack as the command line. Pick your `.nsp`/`.xci`/`.nsz`/`.xcz` files (or a folder / `.nup`) and your `prod.keys`, check the **Tools** status panel, and click **Build** (with optional **Push to phone (adb)**).
+
 ## Examples
 
 ```sh
