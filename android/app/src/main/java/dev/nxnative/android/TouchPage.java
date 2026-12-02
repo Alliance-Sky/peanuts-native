@@ -79,6 +79,11 @@ public final class TouchPage extends Activity {
 
         LinearLayout feel = card(content, "Feel");
         feel.addView(toggle("haptics", "Vibrate on press", null, "haptics", ControllerSettings.HAPTICS).view);
+        PUi.Setting sticks = row("controller", "Sticks", TouchControls.STICK_NAMES[TouchControls.stickMode(this)], null).chevron(this);
+        sticks.view.setOnClickListener(v -> new PadFocus.Builder(this).setTitle("Sticks")
+                .setSingleChoiceItems(TouchControls.STICK_NAMES, TouchControls.stickMode(this), (d, w) -> { TouchControls.stickMode(this, w); sticks.value(TouchControls.STICK_NAMES[w]); d.dismiss(); })
+                .setNegativeButton("Cancel", null).show());
+        feel.addView(sticks.view);
 
         LinearLayout editor = card(content, "Editor");
         editor.addView(toggle("view-covers", "Snap to grid", "A moved control lands on the grid", "grid", ControllerSettings.GRID).view);
