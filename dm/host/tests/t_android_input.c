@@ -32,6 +32,23 @@ static void t_anti_dz(void) {
     nxin_stick_ex(1.0f, 0, 0.02f, 0.30f, &ax, &ay); CHECK(ax == DM_STICK_MAX && ay == 0, "anti-dz full tilt: %d %d", ax, ay);
 }
 // PEANUTS(upstream-candidate) end
+// each stick its own dead zone and range (the Controllers page): a worn stick that stops at 0.9 reaches full tilt with range 0.9
+static void t_sticks(void) {
+    nxin_pad p = {0}; uint64_t b; int32_t lx, ly, rx, ry;
+    nxin_pad_axis(&p, AA_X, 0.15f); nxin_pad_axis(&p, AA_Z, 0.15f);
+    nxin_sticks k = {{0.2f, 0.1f}, {0, 0}, {1, 1}};
+    nxin_pad_out_sticks(&p, &k, &b, &lx, &ly, &rx, &ry);
+    CHECK(lx == 0 && rx > 0, "left dead zone 0.2 holds 0.15, right 0.1 lets it through: %d %d", lx, rx);
+    nxin_pad_axis(&p, AA_X, 0.9f); nxin_pad_axis(&p, AA_Z, 0.9f);
+    k.range[0] = 0.9f;
+    nxin_pad_out_sticks(&p, &k, &b, &lx, &ly, &rx, &ry);
+    CHECK(lx == DM_STICK_MAX && rx < DM_STICK_MAX, "range 0.9 reaches full tilt at 0.9, range 1 does not: %d %d", lx, rx);
+    k.range[1] = 3; nxin_pad_axis(&p, AA_Z, 1);
+    nxin_pad_out_sticks(&p, &k, &b, &lx, &ly, &rx, &ry);
+    CHECK(rx < DM_STICK_MAX * 0.7 && rx > DM_STICK_MAX * 0.6, "range is at most 1.5: %d", rx);
+    nxin_stick_range(0.5f, 0, 0, 0, 0, &lx, &ly); nxin_stick_ex(0.5f, 0, 0, 0, &rx, &ry);
+    CHECK(lx == rx, "range 0 (unset) is Android's own: %d %d", lx, rx);
+}
 static void t_pad(void) {
     nxin_pad p = {0}; uint64_t b; int32_t lx, ly, rx, ry;
     nxin_pad_key(&p, AK_BUTTON_B, 1, 0); nxin_pad_key(&p, AK_BUTTON_R1, 1, 0);
@@ -198,7 +215,7 @@ static void t_fit(void) {
 }
 int main(void) {
     t_map(); t_fit();
-    t_keys(); t_pad(); t_anti_dz(); t_touch(); t_layout(); t_motion(); t_shake();   // PEANUTS(upstream-candidate)
+    t_keys(); t_pad(); t_anti_dz(); t_sticks(); t_touch(); t_layout(); t_motion(); t_shake();   // PEANUTS(upstream-candidate)
     if (fails) { printf("t_android_input: %d failures\n", fails); return 1; }
     printf("t_android_input: ok\n");
     return 0;
