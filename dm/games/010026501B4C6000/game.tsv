@@ -1,0 +1,36 @@
+# PEANUTS: new profile (not in Banana Native). Cricket 24 (Big Ant Studios' engine on NVN, SDK 16.2.3), update v131072 (NACP display version 1.2.0).
+# PEANUTS: Started from the NSP script's provisional profile (survey on Linux: the heap check did not run, so the memory keys are the survey's guess).
+# PEANUTS: ExeFS has main, sdk and subsdk0 (NintendoSDK_movie, not loaded). RomFS is 105,135 hashed files under data/ in Big Ant's chunk chains (shader_split.py chained);
+# PEANUTS: the shaders are one blob, data/e4/5e4095ee55f1e2 (bigant_shaders).
+
+# ---- Identity ----
+title_id	010026501B4C6000
+program_id	010026501B4C6000
+
+# ---- App ----
+name	Cricket 24
+ipa	Cricket24.ipa
+app_category	public.app-category.sports-games
+
+# ---- Versions ----
+build	v131072	1.2.0	main=9a603b805467b0d1f1a3d5f4788cb0c9	sdk=835c229763ce5c1816a70f875bd70ccd
+package	v131072
+shader_versions	v131072
+
+# ---- Files ----
+# not loaded, main takes nothing from them the host does not supply: subsdk0 (NintendoSDK_movie)
+modules	main sdk
+romfs_marker	data/a6/c42d12680d85d7
+zip_store	.log:.nro:.nx
+
+# ---- Memory ----
+# main sets a heap of at most the pool - 64 MB: a 3328 MB heap region. The NPDM declares 0 MB of system resource
+mem_reserve	0x100000000
+mem_alias	0x10000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+sys_resource	0x0
+
+# ---- Shader split ----
+shader_groups	/data/=data /.nrr/=nrr /nro/=nro
+shader_note	Cricket 24 shaders (data/e4/5e4095ee55f1e2, Big Ant's shader blob)
