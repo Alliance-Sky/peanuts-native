@@ -41,3 +41,4 @@ shader_note	Monster Hunter Stories 2: Wings of Ruin shaders
 # ---- Test APK overrides (PR #1454 + PR #1586) ----
 vk_enc_qcom_old	off
 ikb_appear_delay	25
+fps_limit	60
