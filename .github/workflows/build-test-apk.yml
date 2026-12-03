@@ -8,7 +8,7 @@ on:
       games:
         description: 'Comma-separated Title IDs to include'
         required: true
-        default: '010057D006492000,01008C0016544000,010082400BCC6000,010062B01525C000,01004890117B2000,0100E21011446000'
+        default: '010057D006492000,01008C0016544000,010082400BCC6000,010062B01525C000,0100E21011446000'
       app_id_suffix:
         description: 'App ID suffix (dev.nxnative.android.<suffix>)'
         required: true
@@ -68,7 +68,7 @@ jobs:
       - name: Build side-by-side Peanuts test APK with in-app builder
         working-directory: android/app
         env:
-          GAMES: ${{ github.event.inputs.games || '010057D006492000,01008C0016544000,010082400BCC6000,010062B01525C000,01004890117B2000,0100E21011446000' }}
+          GAMES: ${{ github.event.inputs.games || '010057D006492000,01008C0016544000,010082400BCC6000,010062B01525C000,0100E21011446000' }}
           APP_SUFFIX: ${{ github.event.inputs.app_id_suffix || 'peanutstest' }}
         run: |
           ./gradlew apk \
