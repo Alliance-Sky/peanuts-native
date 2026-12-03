@@ -54,6 +54,7 @@ SCALAR = {
     'TBUF_COPY_OFF': ('tbuf_copy_off', 'int'),   # PEANUTS: vka_draw.c tbuf_view (game.tsv tbuf_copy)
     'SPARSE_PLAIN_ALL': ('sparse_plain_all', 'int'),   # PEANUTS: vka_tex.c storage_mode / vka_tex_mirror_mip (game.tsv sparse_plain_all)
     'AVC_REORDER': ('avc_reorder', 'int'),   # PEANUTS: movie_avc_android.c open_codec (game.tsv avc_reorder)
+    'IKB_APPEAR_DELAY': ('ikb_appear_delay', 'int'),   # PEANUTS: hle_swkbd.c h_ikb_Appear (game.tsv ikb_appear_delay)
     'VK_ENC_QCOM_OLD_OFF': ('vk_enc_qcom_old_off', 'int'),   # PEANUTS: vka_enc.c vka_enc_start (game.tsv vk_enc_qcom_old)
 }
 # PRESENCE: macros header() emits only when the game.tsv key is set (optional; absent means "the host decides some other way", e.g. by SDK version).
@@ -98,6 +99,7 @@ LAYOUT = [
     ('tbuf_copy_off', 'u32'),   # PEANUTS
     ('sparse_plain_all', 'u32'),   # PEANUTS
     ('avc_reorder', 'u32'),   # PEANUTS
+    ('ikb_appear_delay', 'u32'),   # PEANUTS
     ('vk_enc_qcom_old_off', 'u32'),   # PEANUTS
 ]
 
@@ -481,6 +483,7 @@ def build_profile_bytes(g, modules_override=None):
     p.u32(as_int(val('TBUF_COPY_OFF')))   # PEANUTS
     p.u32(as_int(val('SPARSE_PLAIN_ALL')))   # PEANUTS
     p.u32(as_int(val('AVC_REORDER')))   # PEANUTS
+    p.u32(as_int(val('IKB_APPEAR_DELAY')))   # PEANUTS
     p.u32(as_int(val('VK_ENC_QCOM_OLD_OFF')))   # PEANUTS
 
     out, _ = p.finish()
