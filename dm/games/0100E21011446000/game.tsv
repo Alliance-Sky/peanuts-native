@@ -37,3 +37,7 @@ depth_mode	zero
 # ---- Shader split ----
 shader_groups	/nativeNXx64/=nativenxx64
 shader_note	Monster Hunter Stories 2: Wings of Ruin shaders
+
+# ---- Frame rate ----
+fps_limit	30
+fps_limit_min	30
