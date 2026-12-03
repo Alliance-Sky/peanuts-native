@@ -10,7 +10,7 @@ Playable on Android past initial level load on both Qualcomm system drivers (wit
 
 Visuals show black briefly while pipelines are being built, then render cleanly. Cutscene audio desync and post-drop audio slowdown are resolved by setting `PN_AUDIO_FOLLOW=0` in Extra environment settings (verified on both OnePlus 13R and AYN Thor).
 
-`shader_split.py` extracted 36,366 shaders (18,183 vertex, 18,183 pixel; 36,366 variation pairs, all from `nativeNXx64/`). On-device packing produced 37,558 SPIR-V modules (157.7 MB compressed); Turnip T30 prepared all 36,366 profile shader parts in 5.7 s.
+`shader_split.py` extracted 36,366 shaders (18,183 vertex, 18,183 pixel; 36,366 variation pairs, all from `nativeNXx64/`). On-device packing produced 37,558 SPIR-V modules (157.7 MB compressed); Turnip T30 prepared all 36,366 profile shader parts in 5.7 s. `shader_files.tsv` lists the 2 of 18,485 RomFS files that hold shaders; a full split took 5m 10.2s and a targeted split (`DM_SPLIT_TARGETED=1`) took 33.0s, producing identical `shader_map.tsv`, `shader_facts.tsv`, `shader_pairs.tsv`, and `pso_pairs.tsv` byte for byte.
 
 Memory layout values (`mem_reserve 0x100000000`, `mem_alias 0x10000000`, `mem_stack 0x10000000`, `app_pool 0xCD500000`, `sys_resource 0x0`) are the survey's guess.
 
@@ -38,5 +38,4 @@ Memory layout values (`mem_reserve 0x100000000`, `mem_alias 0x10000000`, `mem_st
 - Depends on #1454 (`vk_enc_qcom_old`) and #1586 (`InlineKeyboard` UTF-8 callbacks + `ikb_appear_delay`): add `vk_enc_qcom_old off` and `ikb_appear_delay 25` to `game.tsv` once both land on `dev`.
 - Turnip `27.0.0-R2` has not been tested (tested on Turnip Mr. Purple T30 and Qualcomm system driver `512.762.49`).
 - Memory pool sizes are still the survey's guess and have not been tuned down.
-- `shader_files.tsv` (targeted split / Fast Prepare) has not been generated yet.
 - Not tested on Qualcomm `512.800+` drivers or builds other than `v589824` (`1.5.2`).
