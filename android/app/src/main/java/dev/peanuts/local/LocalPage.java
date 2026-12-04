@@ -37,13 +37,13 @@ import dev.peanuts.ui.Pads;
  * has them side by side, as T3 and T4 show: the list or the code on the left, a card with the details and the buttons on the right; else one column with
  * the buttons under it.
  */
-final class LocalPage {
+public final class LocalPage {
     final Activity a;
     final Dialog d;
-    final boolean wide;          // two panes side by side
-    final LinearLayout main;     // the page's column; the left pane when wide
-    final LinearLayout side;     // the right pane's card when wide, else main
-    final LinearLayout keys;     // the buttons: in the right pane's card when wide, else under the column
+    public final boolean wide;   // two panes side by side
+    public final LinearLayout main;   // the page's column; the left pane when wide
+    public final LinearLayout side;   // the right pane's card when wide, else main
+    public final LinearLayout keys;   // the buttons: in the right pane's card when wide, else under the column
     final boolean pad;           // a controller is connected: the buttons show their face button
     private final LinearLayout root;
     private final ScrollView mainScroll;
@@ -52,7 +52,7 @@ final class LocalPage {
     private final ProgressBar wait;
     private Runnable back;
 
-    LocalPage(Activity a, CharSequence title, CharSequence subtitle, boolean twoPanes) {
+    public LocalPage(Activity a, CharSequence title, CharSequence subtitle, boolean twoPanes) {
         this.a = a;
         Configuration cf = a.getResources().getConfiguration();
         wide = twoPanes && cf.screenWidthDp >= 600 && cf.screenWidthDp >= cf.screenHeightDp * 1.25f;   // StatsView's rule for a wide landscape screen
@@ -113,7 +113,7 @@ final class LocalPage {
     LocalPage onBack(Runnable r) { back = r; return this; }
 
     /** Shows the page: the focus frame in its window, the first focus on first (its main button) or the page's first stop, and the column enters */
-    void show(View first) {
+    public void show(View first) {
         d.show();
         Window w = d.getWindow();
         if (w != null) padFocus(w);
@@ -121,13 +121,13 @@ final class LocalPage {
         Feel.page(root, 0);
     }
 
-    void close() { d.dismiss(); }
+    public void close() { d.dismiss(); }
 
     /**
      * One of the page's big buttons, added to into (keys for the page's own): key its face button ("A", "B", "X", "Y"; null for none), shown while a
      * controller is connected. X and Y press it from anywhere on the page; A presses what has the focus (give it the first focus), B is going back
      */
-    PUi.Action button(LinearLayout into, String key, CharSequence label, PUi.Kind kind, View.OnClickListener l) {
+    public PUi.Action button(LinearLayout into, String key, CharSequence label, PUi.Kind kind, View.OnClickListener l) {
         PUi.Action b = PUi.action(a, 0, label, kind, l);
         b.setMinimumHeight(PUi.dp(a, 50));
         face(b, key);
@@ -139,7 +139,7 @@ final class LocalPage {
     }
 
     /** The page's Back button (B): closes it as going back does */
-    PUi.Action backButton(LinearLayout into) { return button(into, "B", "Back", PUi.Kind.TONAL, Feel.button(v -> d.cancel())); }
+    public PUi.Action backButton(LinearLayout into) { return button(into, "B", "Back", PUi.Kind.TONAL, Feel.button(v -> d.cancel())); }
 
     /** A key's face on an action, in the colours the bottom screen gives a card's buttons; nothing without a controller */
     private void face(PUi.Action b, String key) {
@@ -224,7 +224,7 @@ final class LocalPage {
 
     // ---- The pages' pieces (the boards' rows, checks, steps and notes) ----
 
-    static LinearLayout column(Context c) {
+    public static LinearLayout column(Context c) {
         LinearLayout l = new LinearLayout(c);
         l.setOrientation(LinearLayout.VERTICAL);
         return l;
@@ -334,7 +334,7 @@ final class LocalPage {
     }
 
     /** A section's label in the accent (P2's ROOM CODE, P3's MARIO KART 8 DELUXE and OTHER GAMES, P4's ROOM CODE OR ADDRESS) */
-    static TextView label(Context c, CharSequence s) {
+    public static TextView label(Context c, CharSequence s) {
         TextView t = PUi.section(c, s);
         t.setTextColor(PUi.col(c, R.color.bn_accent));
         t.setPadding(0, 0, 0, 0);
