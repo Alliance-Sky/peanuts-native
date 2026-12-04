@@ -71,7 +71,40 @@ jobs:
           GAMES: ${{ github.event.inputs.games || '0100606026F12000,010057D006492000,01008F6008C5E000,010003F003A34000' }}
           APP_SUFFIX: ${{ github.event.inputs.app_id_suffix || 'peanutstest' }}
         run: |
-          ./gradlew apk \
+          cat > /tmp/maven-mirror.gradle << 'GRADLE'
+          def mirrorUrl = "https://maven-central.storage-download.googleapis.com/maven2"
+          allprojects {
+            buildscript {
+              repositories {
+                all { repo ->
+                  if (repo instanceof MavenArtifactRepository && repo.url.toString().startsWith("https://repo.maven.apache.org/maven2")) {
+                    repo.url = mirrorUrl
+                  }
+                }
+              }
+            }
+            repositories {
+              all { repo ->
+                if (repo instanceof MavenArtifactRepository && repo.url.toString().startsWith("https://repo.maven.apache.org/maven2")) {
+                  repo.url = mirrorUrl
+                }
+              }
+            }
+          }
+          settingsEvaluated { settings ->
+            settings.pluginManagement.repositories.all { repo ->
+              if (repo instanceof MavenArtifactRepository && repo.url.toString().startsWith("https://repo.maven.apache.org/maven2")) {
+                repo.url = mirrorUrl
+              }
+            }
+            settings.dependencyResolutionManagement.repositories.all { repo ->
+              if (repo instanceof MavenArtifactRepository && repo.url.toString().startsWith("https://repo.maven.apache.org/maven2")) {
+                repo.url = mirrorUrl
+              }
+            }
+          }
+          GRADLE
+          ./gradlew --init-script /tmp/maven-mirror.gradle apk \
             -PnxApp=peanuts \
             -PnxAppId="$APP_SUFFIX" \
             -PnxLabel="Peanuts test" \
