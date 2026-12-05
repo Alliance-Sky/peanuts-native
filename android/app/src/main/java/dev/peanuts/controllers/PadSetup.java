@@ -21,9 +21,13 @@ public final class PadSetup {
     public int rumble = 2;
     public boolean setUp;                    // the set-up ran to its end
 
-    /** The model's key: vendor and product ID and name */
+    /**
+     * The model's key: its name, which a pad keeps when AYN's mapping service re-sends it on the Thor under AYN's IDs (and its keys arrive the same on both
+     * paths, checked on the Thor with a Switch Pro), so one setup serves both; vendor and product ID only for a pad without a name
+     */
     public static String key(int vendor, int product, String name) {
-        return String.format(Locale.ROOT, "%04x:%04x:%s", vendor & 0xffff, product & 0xffff, name == null ? "" : name.trim());
+        String n = name == null ? "" : name.trim();
+        return n.isEmpty() ? String.format(Locale.ROOT, "%04x:%04x", vendor & 0xffff, product & 0xffff) : n;
     }
 
     /** The layout a kind of controller has before any set-up */
@@ -41,11 +45,13 @@ public final class PadSetup {
 
     /**
      * Where a controller's face buttons sit before any set-up (keycode name to part, as the set-up records them): Android's positions (BUTTON_A at the bottom),
-     * except controllers that send by letter: the AYN Thor's own controls (its A on the right is BUTTON_A, its X on top BUTTON_X) and the Switch Pro
-     * Controller, whose key layout in Android (Vendor_057e_Product_2009.kl) makes its right button BUTTON_A. "" for Android's positions.
+     * except controllers that send by letter: the AYN Thor's own controls (its A on the right is BUTTON_A, its X on top BUTTON_X), the Switch Pro
+     * Controller, whose key layout in Android (Vendor_057e_Product_2009.kl) makes its right button BUTTON_A, and a Nintendo-style pad that AYN's mapping
+     * service re-sends under AYN's IDs (it sends by letter: a Switch Pro's A as BTN_SOUTH, BUTTON_A on the Thor). "" for Android's positions.
      */
     public static String defaultParts(String drawing, int vendor, int product) {
-        return "thor".equals(drawing) || vendor == 0x057e && product == 0x2009 ? "BUTTON_A=east,BUTTON_B=south,BUTTON_X=north,BUTTON_Y=west" : "";
+        boolean resentNintendo = vendor == 0x2020 && ("pro".equals(drawing) || "joycon".equals(drawing));
+        return "thor".equals(drawing) || vendor == 0x057e && product == 0x2009 || resentNintendo ? "BUTTON_A=east,BUTTON_B=south,BUTTON_X=north,BUTTON_Y=west" : "";
     }
 
     // ---- The Buttons list: which button of the controller presses which Switch button ----
