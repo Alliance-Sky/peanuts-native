@@ -197,9 +197,9 @@ public final class PadView extends View {
             if (Math.abs(shown - target) < 0.05f) shown = target; else again = true;
         }
         lastFrame = now;
-        live.lidO = Math.max(0, Math.min(1, 1 - shown / 6));
-
         PadArt.Kind k = prep.kind;
+        live.lidO = Math.max(0, Math.min(1, 1 - shown / 6));
+        live.sink = PadArt.sink(k, shown);
         float s = Math.min(getWidth() / PadArt.W, getHeight() / PadArt.H);
         c.save();
         c.translate((getWidth() - PadArt.W * s) / 2, (getHeight() - PadArt.H * s) / 2);
@@ -244,7 +244,7 @@ public final class PadView extends View {
             if (s != null && !s.isEmpty()) {
                 text.setTextSize(it.size);
                 colour(text, it.fillKind, it.fill, null, null, k, a);
-                c.drawText(s, it.x, it.y, text);
+                c.drawText(s, it.x, it.yRef != 0 ? live.num(it.yRef, k) : it.y, text);
             }
         } else {
             Path path = pr.paths[p][i];

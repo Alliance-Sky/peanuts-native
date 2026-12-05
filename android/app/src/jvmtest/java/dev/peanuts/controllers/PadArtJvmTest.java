@@ -90,6 +90,36 @@ public final class PadArtJvmTest {
         PadArt.matrix(thor, thor.planes.get(1), 25, m);
         yes(at(m, 260, 0)[1] - at(m, 260, 58)[1] > 15, "top edge shows when tilted");
 
+        // Tilted, the big rear button sinks toward its real height: none head-on, the kind's sink from 30 degrees, straight down, only its planes
+        String[] sinkKinds = {"xbox", "ps", "pro", "joycon", "generic", "thor"};
+        float[] sinks = {6, 6, 2, 2, 4, 7};
+        float[] m0 = new float[9];
+        for (int i = 0; i < sinkKinds.length; i++) {
+            PadArt.Kind k = a.kinds.get(sinkKinds[i]);
+            near(k.sink, sinks[i], k.name + ": sink");
+            near(PadArt.sink(k, 0), 0, k.name + ": head-on it stands high");
+            near(PadArt.sink(k, 15), sinks[i] / 2, k.name + ": in step with the tilt");
+            near(PadArt.sink(k, 30), sinks[i], k.name + ": all of it at 30 degrees");
+            near(PadArt.sink(k, 35), sinks[i], k.name + ": no further");
+            int sunk = 0;
+            for (PadArt.Plane p : k.planes) {
+                if (!p.sink) continue;
+                sunk++;
+                PadArt.matrix(k, p, 0, m);
+                p.sink = false; PadArt.matrix(k, p, 0, m0); p.sink = true;
+                for (int j = 0; j < 9; j++) near(m[j], m0[j], k.name + ": unmoved head-on");
+                PadArt.matrix(k, p, 30, m);
+                PadArt.Plane down = new PadArt.Plane(p.type, p.type == PadArt.TOP ? p.at + sinks[i] : p.at, p.z, 0, 0);
+                PadArt.matrix(k, down, 30, m0);
+                for (float[] q : new float[][] {{20, 10}, {260, 40}, {500, 70}}) {
+                    float[] got = at(m, q[0], q[1]), want = at(m0, q[0], q[1] + (p.type == PadArt.TOP ? 0 : sinks[i]));
+                    near(got[0], want[0], k.name + ": sunk plane x"); near(got[1], want[1], k.name + ": the plane " + sinks[i] + " lower");
+                }
+            }
+            eq(sunk, k.name.equals("thor") ? 2 : 8, k.name + ": the sinking planes (pads: the four trigger slices a side; Thor: L2's front and top)");
+        }
+        for (PadArt.Plane p : thor.planes) eq(p.sink, p.type == PadArt.FRONT && p.at == -30 || p.type == PadArt.TOP && p.at == 44, "thor: only L2 sinks");
+
         // Nothing leaves the view far at any tilt
         for (String name : PadArt.KINDS) {
             PadArt.Kind k = a.kinds.get(name);
@@ -122,6 +152,27 @@ public final class PadArtJvmTest {
         near(live.num(PadArt.ref("tr:zly"), thor), 60 - 9.2f, "Thor L2: up its face");
         near(live.num(PadArt.ref("tr:zlt"), thor), 0, "not over the top yet");
         yes(live.shoulder(), "a pulled trigger tips the drawing");
+        near(live.num(PadArt.ref("k:l2y"), thor), 54, "Thor L2 label head-on");
+        // sunk (30 degrees): the fills skip what sank out of sight, the Thor's label rides up
+        live.sink = PadArt.sink(thor, 30);
+        near(live.num(PadArt.ref("tr:zly"), thor), 60 - 7 - 7.8f, "Thor L2 sunk: from its visible face");
+        near(live.num(PadArt.ref("tr:zlh"), thor), 7.8f + 12 + 7, "down to L1");
+        near(live.num(PadArt.ref("tr:zlt"), thor), 0, "not over the top yet");
+        live.lt = 1;
+        near(live.num(PadArt.ref("tr:zly"), thor), 44, "fully pulled: the whole visible face");
+        near(live.num(PadArt.ref("tr:zlt"), thor), 30, "and the whole top");
+        near(live.num(PadArt.ref("k:l2y"), thor), 54 - 0.55f * 7, "the label rides up");
+        PadArt.Item l2label = null;
+        for (PadArt.Plane p : thor.planes) for (PadArt.Item it : p.items) if (it.text && it.label == PadArt.ZL) l2label = it;
+        eq(l2label.yRef, PadArt.ref("k:l2y"), "the L2 label's height is live");
+        near(l2label.size, 9.5, "L2 label size");
+        live.sink = PadArt.sink(xbox, 30);
+        live.lt = 0.5f;
+        float base = xbox.trig[1] - 6;
+        near(live.num(PadArt.ref("tr:zlpy"), xbox), base - (base - xbox.trig[0]) * 0.5f, "LT sunk: fills from the edge that still shows");
+        near(live.num(PadArt.ref("tr:zlph"), xbox), (base - xbox.trig[0]) * 0.5f, "fill height sunk");
+        for (PadArt.Plane p : xbox.planes) for (PadArt.Item it : p.items) if (it.text && (it.label == PadArt.ZL || it.label == PadArt.ZR)) near(it.size, 9.5, "trigger label size");
+        live.sink = 0;
         live.lt = 0;
         live.lx = 1; live.ly = -0.5f;
         near(live.num(PadArt.ref("m:lsx"), xbox), 6, "stick cap moves right");

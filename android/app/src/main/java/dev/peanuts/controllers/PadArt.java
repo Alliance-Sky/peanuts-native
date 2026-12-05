@@ -47,12 +47,14 @@ public final class PadArt {
         public byte[] verbs;                                 // 'M', 'L', 'C', 'Z'
         public float[] pts;
         public float x, y, size;                             // a label: where, how big, which part's
+        public int yRef;                                     // a label whose height is live (0: y)
         public int label = -1;
     }
 
     public static final class Plane {
         public final int type;
         public final float at, z, angle, height;            // FRONT: at = z; TOP: at = y; LID and HINGE: the hinge axis at (y at, z), the lid's angle and height
+        public boolean sink;                                 // moves down by the kind's sink as the drawing tilts
         public final List<Item> items = new ArrayList<>();
         Plane(int type, float at, float z, float angle, float height) { this.type = type; this.at = at; this.z = z; this.angle = angle; this.height = height; }
     }
@@ -61,6 +63,7 @@ public final class PadArt {
         public final String name;
         public final float oy, oz, bottom;
         public final float[] trig = new float[4];           // where ZL's and ZR's fronts run, top and bottom: the pull fills them from below
+        public float sink;                                   // how far the big rear button (a trigger, the Thor's L2) has sunk at 30 degrees
         public final List<Plane> planes = new ArrayList<>();
         Kind(String name, float oy, float oz, float bottom) { this.name = name; this.oy = oy; this.oz = oz; this.bottom = bottom; }
     }
@@ -121,6 +124,7 @@ public final class PadArt {
                 case "kind": {
                     Map<String, String> f = fields(t, 2);
                     kind = new Kind(t[1], num(f.get("oy")), num(f.get("oz")), num(f.get("bottom")));
+                    if (f.containsKey("sink")) kind.sink = num(f.get("sink"));
                     String trig = f.get("trig");
                     if (trig != null) for (String s : trig.split(",")) { String[] v = s.split(":"); int o = v[0].equals("zl") ? 0 : 2; kind.trig[o] = num(v[1]); kind.trig[o + 1] = num(v[2]); }
                     a.kinds.put(kind.name, kind);
@@ -136,6 +140,7 @@ public final class PadArt {
                         case "hinge": plane = new Plane(HINGE, num(t[2]), num(t[3]), 0, 0); break;
                         default: throw new IOException("plane " + t[1]);
                     }
+                    plane.sink = t[t.length - 1].equals("sink");
                     kind.planes.add(plane);
                     break;
                 }
@@ -206,7 +211,7 @@ public final class PadArt {
                 case "bb": { String[] b = v.split(","); it.bb = new float[] {num(b[0]), num(b[1]), num(b[2]), num(b[3])}; break; }
                 case "d": path(it, v); break;
                 case "x": it.x = num(v); break;
-                case "y": it.y = num(v); break;
+                case "y": if (v.indexOf(':') > 0) it.yRef = ref(v); else it.y = num(v); break;
                 case "size": it.size = num(v); break;
                 case "weight": break;   // every label is bold
                 case "text": it.label = need(part(v), v); break;
@@ -243,7 +248,7 @@ public final class PadArt {
             case "a": return A << 16 | stick(n, v) << 2 | "udlr".indexOf(n.charAt(2));
             case "m": return M << 16 | stick(n, v) << 2 | "xyod".indexOf(n.charAt(2));
             case "tr": { int x = java.util.Arrays.asList("y", "h", "t", "py", "ph").indexOf(n.substring(2)); if (x < 0) throw new IOException(v); return TR << 16 | (n.startsWith("zl") ? 0 : 8) | x; }
-            case "k": if (n.equals("lidO")) return K << 16; break;
+            case "k": if (n.equals("lidO")) return K << 16; if (n.equals("l2y")) return K << 16 | 1; break;
             case "ps": if (n.equals("on")) return PS << 16; break;
             default: break;
         }
@@ -308,6 +313,7 @@ public final class PadArt {
             case HINGE: oy = p.at - p.at * Math.cos(th); oz = p.z - p.at * Math.sin(th); ey = Math.cos(th); ez = Math.sin(th); break;   // turned back: it faces the viewer
             default: oy = 0; oz = p.z; ey = 1; ez = 0; break;
         }
+        if (p.sink) oy += sink(k, tilt);
         // turned by -tilt about the x axis through (oy, oz): y' = y cos a - z sin a, z' = y sin a + z cos a with a = -tilt
         double c = Math.cos(-th), s = Math.sin(-th);
         double y0 = oy - k.oy, z0 = oz - k.oz;
@@ -318,6 +324,12 @@ public final class PadArt {
         out[3] = 0; out[4] = (float) ((EYE * wyy - H / 2 * wzy) / EYE); out[5] = (float) ((EYE * wy0 - H / 2 * wz0) / EYE);
         out[6] = 0; out[7] = (float) (-wzy / EYE); out[8] = (float) ((EYE - wz0) / EYE);
     }
+
+    /**
+     * How far the big rear button has sunk at a tilt: none head-on, the kind's sink from 30 degrees, in between in step. Head-on it stands high to
+     * show; tilted its top shows anyway, so it sinks toward its real height.
+     */
+    public static float sink(Kind k, float tilt) { return k.sink * Math.max(0, Math.min(1, tilt / 30)); }
 
     /** Where the floor shadow's middle sits under the drawing, and its half width */
     public static float floorY(Kind k, float tilt) {
@@ -335,6 +347,7 @@ public final class PadArt {
         public float lx, ly, rx, ry, lt, rt;
         public boolean ps;                    // PlayStation shapes on the face buttons
         public float lidO = 1;
+        public float sink;                    // how far the big rear button has sunk now (PadArt.sink for the tilt shown)
         public float wave = 1;                // the pulse's glow, 0.2 to 1
         int pulsePart = -1, pulseDir = -1;
         boolean pulseExact;
@@ -379,17 +392,18 @@ public final class PadArt {
                 }
                 case TR: {
                     int n = (i & 8) == 0 ? ZL : ZR;
-                    float v = trigger(n), run = 46 * v, up = Math.min(16, run);
-                    float y0 = k.trig[n == ZL ? 0 : 2], y1 = k.trig[n == ZL ? 1 : 3];
+                    // both skip what sank out of sight
+                    float v = trigger(n), face = 16 - sink, run = (face + 30) * v, up = Math.min(face, run);
+                    float y0 = k.trig[n == ZL ? 0 : 2], y1 = k.trig[n == ZL ? 1 : 3] - sink;
                     switch (i & 7) {
-                        case 0: return 60 - up;                       // the Thor's L2: up the paddle's face and over its top
-                        case 1: return v > 0 ? up + 12 : 0;
-                        case 2: return Math.max(0, run - 16);
+                        case 0: return 60 - sink - up;                // the Thor's L2: up the paddle's face and over its top
+                        case 1: return v > 0 ? up + 12 + sink : 0;
+                        case 2: return Math.max(0, run - face);
                         case 3: return y1 - (y1 - y0) * v;            // a pad's trigger: its face fills from below
                         default: return (y1 - y0) * v;
                     }
                 }
-                case K: return lidO;
+                case K: return i == 1 ? 54 - 0.55f * sink : lidO;   // the Thor's L2 label rides up as L2 sinks
                 case PS: return ps ? 1 : 0;
                 case AN: return wave;
                 default: return 1;
