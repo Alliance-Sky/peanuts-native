@@ -348,9 +348,12 @@ HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard15SetUserWordInfoERKNS0_12UserWordInfoE",
     pthread_mutex_unlock(&g_ikb_mu);
     return RES_OK;
 }
-HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard17UnsetUserWordInfoEv", "inline keyboard user words released: the released callback follows on the next Calc when words were set", Result, h_ikb_UnsetWords, void *kb) {
+#ifndef DM_GAME_IKB_WORD_GUARD
+#define DM_GAME_IKB_WORD_GUARD 0
+#endif
+HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard17UnsetUserWordInfoEv", "inline keyboard user words released: the released callback follows on the next Calc (gated on prior SetUserWordInfo when ikb_word_guard is on)", Result, h_ikb_UnsetWords, void *kb) {
     pthread_mutex_lock(&g_ikb_mu); int i = ikb_slot(kb);
-    if (i >= 0 && g_ikb[i].has_words) { g_ikb[i].has_words = 0; g_ikb[i].released_due = 1; }
+    if (i >= 0 && (!DM_GAME_IKB_WORD_GUARD || g_ikb[i].has_words)) { g_ikb[i].has_words = 0; g_ikb[i].released_due = 1; }
     pthread_mutex_unlock(&g_ikb_mu);
     return RES_OK;
 }
