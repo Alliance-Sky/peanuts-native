@@ -431,7 +431,7 @@ public final class PadArt {
         return -1;
     }
 
-    int lit, litEdge, litSide, side1, side2, dim, dimEdge, onLit, ink, l1top, l1front, chin1, floor;
+    int lit, litEdge, litSide, side1, side2, dim, dimEdge, onLit, ink, l1top, l1front, chin1, floor, glow;
 
     private PadArt() {}
 
@@ -439,11 +439,44 @@ public final class PadArt {
     public PadArt ready() {
         lit = colourKey("lit"); litEdge = colourKey("litEdge"); litSide = colourKey("litSide"); side1 = colourKey("side1"); side2 = colourKey("side2");
         dim = colourKey("dim"); dimEdge = colourKey("dimEdge"); onLit = colourKey("onLit"); ink = colourKey("ink"); l1top = colourKey("l1top");
-        l1front = colourKey("l1front"); chin1 = colourKey("chin1"); floor = colourKey("floor");
+        l1front = colourKey("l1front"); chin1 = colourKey("chin1"); floor = colourKey("floor"); glow = colourKey("glow");
         return this;
     }
 
     public int floorKey() { return floor; }
+
+    // ---- The app's theme ----
+
+    /** Night (a black controller) on a dark ground, day (a white one) on a light one: the theme's own ground (bn_bg), so Paper and Liquid frost stay
+     * light, Black and Monochrome dark, Custom follows its ground, Classic follows Android's dark mode */
+    public static boolean night(int ground) {
+        return 0.299 * (ground >> 16 & 0xFF) + 0.587 * (ground >> 8 & 0xFF) + 0.114 * (ground & 0xFF) < 128;
+    }
+
+    /**
+     * The colours for one theme of the app: the controller's own from the asset (black at night, white by day), the light from the theme's yellow
+     * (bn_banana at night, the deeper bn_banana_deep by day, as the design has it), its rim, its sides and its glow made from that yellow, the ink on
+     * it bn_on_banana. With Classic's colours this gives the design's yellows.
+     */
+    public int[] palette(boolean night, int banana, int bananaDeep, int onBanana) {
+        int[] c = colours[night ? 0 : 1].clone();
+        int y = (night ? banana : bananaDeep) | 0xFF000000;
+        c[lit] = y;
+        c[litEdge] = night ? mix(y, 0xFFFFFFFF, 0.38f) : mix(y, 0xFF000000, 0.24f);
+        c[litSide] = mix(y, 0xFF000000, night ? 0.3f : 0.175f);
+        c[glow] = (y & 0x00FFFFFF) | Math.round(255 * (night ? 0.34f : 0.36f)) << 24;
+        c[onLit] = onBanana;
+        return c;
+    }
+
+    /** The keys palette sets: the theme's, not the asset's */
+    public int[] themeKeys() { return new int[] {lit, litEdge, litSide, glow, onLit}; }
+
+    static int mix(int a, int b, float t) {
+        int r = Math.round((a >> 16 & 0xFF) * (1 - t) + (b >> 16 & 0xFF) * t), g = Math.round((a >> 8 & 0xFF) * (1 - t) + (b >> 8 & 0xFF) * t);
+        int bl = Math.round((a & 0xFF) * (1 - t) + (b & 0xFF) * t);
+        return 0xFF000000 | r << 16 | g << 8 | bl;
+    }
 
     // ---- Which drawing and labels a controller gets ----
 

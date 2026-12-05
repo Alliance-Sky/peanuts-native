@@ -1,7 +1,6 @@
 package dev.peanuts.controllers;
 
 import android.content.Context;
-import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.DashPathEffect;
@@ -28,12 +27,14 @@ import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 
+import dev.nxnative.android.R;
+
 /**
  * The player's controller drawn big and live (PadArt's planes: traced from photos, tilted forward so the shoulder buttons show on the real top edge): the
  * sticks stand up and move with the player's sticks, pressed buttons light and sink, ZL and ZR fill with the trigger's pull, and one part can pulse (the
- * set-up's "press the button that lights up"). Night shows a black controller, day a white one. The face buttons carry the layout's labels (PadSetup).
- * Fed with the controller's own KeyEvents and MotionEvents (key, motion); parts by Android's positions, or by the set-up's record of where each key sits
- * (parts). It draws only when something changes, and nothing is allocated while it draws.
+ * set-up's "press the button that lights up"). A dark app theme shows a black controller, a light one a white one, lit in the theme's yellow. The face
+ * buttons carry the layout's labels (PadSetup). Fed with the controller's own KeyEvents and MotionEvents (key, motion); parts by Android's positions, or
+ * by the set-up's record of where each key sits (parts). It draws only when something changes, and nothing is allocated while it draws.
  */
 public final class PadView extends View {
     /** The page's tilt, and a button test's (a slight tilt, the face first) */
@@ -50,6 +51,7 @@ public final class PadView extends View {
     private final Matrix matrix = new Matrix();
     private final float[] m9 = new float[9];
     private final int theme;
+    private final int[] pal;          // this theme's colours: the asset's controller, the app theme's yellow
     private String kind = "xbox";
     private int layout = PadSetup.XBOX;
     private String[] labels;
@@ -61,12 +63,14 @@ public final class PadView extends View {
     public PadView(Context c) {
         super(c);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        theme = (c.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES ? 0 : 1;
+        boolean night = PadArt.night(c.getColor(R.color.bn_bg));   // the app's theme decides, not only Android's dark mode
+        theme = night ? 0 : 1;
         fill.setStyle(Paint.Style.FILL);
         line.setStyle(Paint.Style.STROKE);
         text.setTextAlign(Paint.Align.CENTER);
         text.setTypeface(Typeface.DEFAULT_BOLD);
         load(c);
+        pal = art == null ? null : art.palette(night, c.getColor(R.color.bn_banana), c.getColor(R.color.bn_banana_deep), c.getColor(R.color.bn_on_banana));
         defaults();
         kind(kind);
     }
@@ -202,7 +206,7 @@ public final class PadView extends View {
         c.scale(s, s);
         float fy = PadArt.floorY(k, shown), rx = PadArt.floorRx(shown);
         fill.setShader(null);
-        fill.setColor(art.colours[theme][art.floorKey()]);
+        fill.setColor(pal[art.floorKey()]);
         c.drawOval(PadArt.W / 2 - rx, fy - 8, PadArt.W / 2 + rx, fy + 8, fill);
         for (int p = 0; p < k.planes.size(); p++) {
             PadArt.Plane pl = k.planes.get(p);
@@ -269,13 +273,13 @@ public final class PadView extends View {
         int col;
         Shader sh = null;
         switch (how) {
-            case PadArt.COLOUR: col = art.colours[theme][value]; break;
+            case PadArt.COLOUR: col = pal[value]; break;
             case PadArt.ARGB: col = value; break;
             case PadArt.GRADIENT: col = 0xFF000000; sh = shader; break;
             default: {
                 int key = live.paint(value, k, art);
                 if (key == PadArt.UNLIT && unlit != null) { col = 0xFF000000; sh = unlit; }
-                else col = art.colours[theme][key == PadArt.UNLIT ? 0 : key];
+                else col = pal[key == PadArt.UNLIT ? 0 : key];
                 break;
             }
         }

@@ -153,6 +153,32 @@ public final class PadArtJvmTest {
         live.pulse(null);
         yes(!live.pulsing(), "no pulse");
 
+        // The app's theme: night or day from its ground, the light from its yellow
+        yes(PadArt.night(0xFF17120C), "Classic at night: dark ground");
+        yes(!PadArt.night(0xFFFFF6E0), "Classic by day: cream ground");
+        yes(PadArt.night(0xFF000000), "Black stays dark whatever Android says");
+        yes(!PadArt.night(0xFFF4F1EA), "a light ground (Paper) stays day");
+        int[] keys = a.themeKeys();
+        for (int theme = 0; theme < 2; theme++) {   // Classic's yellows give the design's colours, within a little
+            int[] p = a.palette(theme == 0, 0xFFFFD43B, 0xFFF2B705, 0xFF3B2611);
+            for (int k : keys) {
+                int got = p[k], want = a.colours[theme][k];
+                for (int sh = 0; sh < 32; sh += 8) yes(Math.abs((got >>> sh & 0xFF) - (want >>> sh & 0xFF)) <= 14, a.colourKeys.get(k) + " in theme " + theme
+                        + ": " + Integer.toHexString(got) + " for " + Integer.toHexString(want));
+            }
+            for (int i = 0; i < p.length; i++) {
+                boolean themed = false;
+                for (int k : keys) themed |= k == i;
+                if (!themed) eq(p[i], a.colours[theme][i], "the controller's own colours stay: " + a.colourKeys.get(i));
+            }
+        }
+        int[] blue = a.palette(true, 0xFF4A90E2, 0xFF2E6FC0, 0xFFFFFFFF);
+        eq(blue[a.colourKey("lit")], 0xFF4A90E2, "another theme's accent lights the buttons");
+        eq(blue[a.colourKey("onLit")], 0xFFFFFFFF, "with its own ink");
+        eq(blue[a.colourKey("glow")] & 0x00FFFFFF, 0x4A90E2, "and glows in it");
+        eq(a.palette(false, 0xFF4A90E2, 0xFF2E6FC0, 0xFFFFFFFF)[a.colourKey("lit")], 0xFF2E6FC0, "by day the deeper one");
+        for (PadArt.Gradient g : a.gradients) for (int k : g.keys) for (int t : keys) yes(k != t, "no gradient uses the theme's yellow (gradients are built once)");
+
         // Labels by layout, drawings by kind
         eq(PadArt.labels(PadSetup.NINTENDO, "thor"), "thor", "the Thor's own names");
         eq(PadArt.labels(PadSetup.NINTENDO, "pro"), "nintendo", "Nintendo");
