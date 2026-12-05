@@ -522,11 +522,11 @@ public final class SettingsPage {
         return out;
     }
 
-    /** The title of a settings row (Ui.Setting / PUi.Setting: its tile, then a column whose first line is the title), else null */
+    /** The title of a settings row (Ui.Setting / PUi.Setting: its tile, or Controllers' drawing in its place, then a column whose first line is the title), else null */
     static String title(View v) {
         if (!(v instanceof LinearLayout) || ((LinearLayout) v).getOrientation() != LinearLayout.HORIZONTAL) return null;
         LinearLayout r = (LinearLayout) v;
-        if (r.getChildCount() < 2 || !(r.getChildAt(0) instanceof TextView) || !(r.getChildAt(1) instanceof LinearLayout)) return null;
+        if (r.getChildCount() < 2 || !(r.getChildAt(0) instanceof TextView || r.getChildAt(0) instanceof dev.peanuts.controllers.PadView) || !(r.getChildAt(1) instanceof LinearLayout)) return null;
         LinearLayout col = (LinearLayout) r.getChildAt(1);
         if (col.getOrientation() != LinearLayout.VERTICAL || col.getChildCount() == 0 || !(col.getChildAt(0) instanceof TextView)) return null;
         return String.valueOf(((TextView) col.getChildAt(0)).getText()).trim();
@@ -540,6 +540,7 @@ public final class SettingsPage {
         LinearLayout r = (LinearLayout) row;
         android.content.Context c = r.getContext();
         View tile = r.getChildAt(0);
+        if (!(tile instanceof TextView)) return;   // a picture (Controllers' drawing) keeps its size
         ViewGroup.LayoutParams lp = tile.getLayoutParams();
         int tileDp = PUi.dp(c, 36);
         if (lp == null || lp.width <= tileDp) return;

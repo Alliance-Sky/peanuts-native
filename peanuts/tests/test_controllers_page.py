@@ -1,0 +1,71 @@
+"""The Controllers page (dev.peanuts.controllers.ControllersActivity) and its set-up: Settings › Controls has one way in and keeps only touch and the
+in-game buttons; the page draws the shown controller on the second screen (users.Bottom) and keeps its stick from walking the page; the set-up's buttons
+are touch only; the host lays each controller's own map over DM_PAD_MAP; the plain parts (PadSetup, SetupSteps) on the JVM. The JVM part is skipped
+without a JDK."""
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+APP = REPO / 'android/app/src'
+CTL = APP / 'main/java/dev/peanuts/controllers'
+NX = APP / 'main/java/dev/nxnative/android'
+PAGE = CTL / 'ControllersActivity.java'
+
+
+class Source(unittest.TestCase):
+    def test_settings_has_one_way_in(self):
+        main = (NX / 'MainActivity.java').read_text(encoding='utf-8')
+        self.assertIn('"Controllers", v -> dev.peanuts.controllers.ControllersActivity.open(this)', main)
+        self.assertIn('ControllersActivity.summary(this)', main, 'the row says who is connected')
+        self.assertNotIn('"Button mapping"', main, 'each controller has its own buttons on the page')
+        self.assertNotIn('"Rumble", null).toggle', main, 'rumble lives on the page')
+        sections = (APP / 'main/java/dev/peanuts/ui/SettingsSections.java').read_text(encoding='utf-8')
+        controls = re.search(r'new Section\("controls".*?\)\)\),', sections, re.S).group(0)
+        self.assertNotIn('Button mapping', controls)
+        self.assertNotIn('"Rumble"', controls)
+        self.assertIn('new Group("Controllers", r("Controllers", "controller"))', controls)
+        self.assertIn('ControllersActivity.open(a, a instanceof GameActivity ? ((GameActivity) a).playerDevices() : null, game(a) == null ? null : game(a).titleId)', (NX / 'InGamePanel.java').read_text(encoding='utf-8'),
+                      "over a game the tabs are the game's players")
+
+    def test_page(self):
+        src = PAGE.read_text(encoding='utf-8')
+        self.assertIn('bottom = new Bottom(this, inline);', src, "the Thor's bottom screen shows the controller live")
+        self.assertIn('return true;   // this controller\'s stick is being tried', src, 'its stick does not walk the page')
+        self.assertIn('hatNav(e);', src, 'its D-pad sent as a hat still moves the focus')
+        self.assertIn('if (first) step(code == KeyEvent.KEYCODE_BUTTON_L1 ? -1 : 1);', src, 'L and R change the player')
+        self.assertIn('b.setFocusable(false); row.addView(b, PUi.wrap());', src, "the set-up's buttons are for touch: every controller press is an answer")
+        self.assertIn('at >= settleUntil && now - at < HELD_MS', src, 'a press held, repeated or begun before the step is no answer')
+        self.assertIn('SETTLE_MS = 700', src)
+        self.assertIn('wizardKey = d.getDescriptor();', src, 'the set-up follows its controller, and waits while it is away')
+        man = (APP / 'main/AndroidManifest.xml').read_text(encoding='utf-8')
+        self.assertRegex(man, r'ControllersActivity"[^>]*configChanges="[^"]*keyboard\|keyboardHidden\|navigation', 'a controller that connects keeps the set-up')
+
+    def test_host_lays_the_controllers_map_over(self):
+        host = (REPO / 'dm/host/android/input_android.c').read_text(encoding='utf-8')
+        self.assertIn('nxin_map_over(&g_setup[i].map, pad_map(), &own);', host)
+
+    def test_texts(self):
+        for f in (PAGE, CTL / 'PadSetup.java', CTL / 'SetupSteps.java', CTL / 'PadPrefs.java'):
+            for s in re.findall(r'"((?:[^"\\]|\\.)*)"', f.read_text(encoding='utf-8')):
+                for bad in ('\u2014', '\u2013', '\u00b7', ' \u2022 ', '...', '\u2026', '!', 'Oops', "Let's"):
+                    self.assertNotIn(bad, s, f'{f.name}: "{s}" (UI-RULES.md)')
+
+
+@unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
+class Jvm(unittest.TestCase):
+    def test_plain_parts(self):
+        with tempfile.TemporaryDirectory() as d:
+            files = [CTL / 'PadKind.java', CTL / 'PadSetup.java', CTL / 'SetupSteps.java', APP / 'jvmtest/java/dev/peanuts/controllers/ControllerPageJvmTest.java']
+            c = subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', d] + [str(f) for f in files], capture_output=True, text=True)
+            self.assertEqual(c.returncode, 0, c.stderr)
+            r = subprocess.run(['java', '-cp', d, 'dev.peanuts.controllers.ControllerPageJvmTest'], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout.strip(), 'ok')
+
+
+if __name__ == '__main__':
+    unittest.main()

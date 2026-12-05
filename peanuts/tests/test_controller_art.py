@@ -63,7 +63,7 @@ class Source(unittest.TestCase):
 
     def test_page_and_wizard_use_it(self):
         page = (CTL / 'ControllersActivity.java').read_text(encoding='utf-8')
-        self.assertIn('.kind(PadView.kind(PadPrefs.kind(d)))', page)
+        self.assertIn('PadView.kind(PadPrefs.kind(d))', page)
         self.assertIn('.shoulderTilt(true)', page)
 
     def test_texts(self):

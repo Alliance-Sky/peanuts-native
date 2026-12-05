@@ -105,7 +105,7 @@ public final class InGamePanel {
         if (qk != 0) quickRow.value(dev.peanuts.ui.QuickButton.name(qk), false);   // the player's own button for it
         backupRow = new GameMenu.Item("save-up", "Back up the save", false, () -> backup(a));
         rows.add(backupRow);
-        rows.add(new GameMenu.Item("controller", "Controllers", true, () -> dev.peanuts.controllers.ControllersActivity.open(a)));   // a change applies when the game is back on screen
+        rows.add(new GameMenu.Item("controller", "Controllers", true, () -> dev.peanuts.controllers.ControllersActivity.open(a, a instanceof GameActivity ? ((GameActivity) a).playerDevices() : null, game(a) == null ? null : game(a).titleId)));   // the game's players as tabs, its Button mapping under each controller's; a change applies when the game is back on screen
         rows.add(new GameMenu.Item("log", "Share log", false, () -> menu.close(() -> shareLog(a, id, name))));
         GameMenu.Item stop = new GameMenu.Item("stop", "Stop the game", false, () -> {
             Native.note("stopped by the user");

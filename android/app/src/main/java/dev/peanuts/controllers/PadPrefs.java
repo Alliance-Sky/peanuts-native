@@ -23,8 +23,13 @@ public final class PadPrefs {
     /** The model's setup, or the defaults for its kind */
     public static PadSetup get(Context c, InputDevice d) {
         String s = of(c).getString("setup:" + key(d), null);
-        PadSetup p = PadSetup.decode(s);
-        if (s == null) p.layout = PadSetup.layoutOf(kind(d));
+        return s == null ? fresh(d) : PadSetup.decode(s);
+    }
+
+    /** The defaults for its kind: its layout (the Thor's own controls Nintendo's), nothing else changed */
+    public static PadSetup fresh(InputDevice d) {
+        PadSetup p = new PadSetup();
+        p.layout = PadSetup.layoutOf(kind(d), PadView.kind(kind(d)).equals("thor"));
         return p;
     }
 
@@ -32,7 +37,7 @@ public final class PadPrefs {
 
     public static void reset(Context c, InputDevice d) { of(c).edit().remove("setup:" + key(d)).commit(); }
 
-    /** The parts the set-up found (keycode to part), "" for Android's positions */
+    /** The parts the set-up found (keycode name to part), "" for the drawing's own (PadSetup.parts) */
     public static String parts(Context c, InputDevice d) { return of(c).getString("parts:" + key(d), ""); }
     public static void parts(Context c, InputDevice d, String s) { of(c).edit().putString("parts:" + key(d), s).commit(); }
 

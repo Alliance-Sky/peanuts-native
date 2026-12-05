@@ -27,11 +27,118 @@ public final class PadSetup {
     }
 
     /** The layout a kind of controller has before any set-up */
-    public static int layoutOf(PadKind k) {
+    public static int layoutOf(PadKind k) { return layoutOf(k, false); }
+
+    /** The same; thor: on an AYN Thor, whose own controls carry Nintendo's letters (X on top, A on the right) */
+    public static int layoutOf(PadKind k, boolean thor) {
         switch (k) {
             case PS4: case PS5: return PLAYSTATION;
             case SWITCH_PRO: case JOYCON: case WIIU_PRO: return NINTENDO;
+            case HANDHELD: return thor ? NINTENDO : XBOX;
             default: return XBOX;
+        }
+    }
+
+    /**
+     * Where a controller's face buttons sit before any set-up (keycode name to part, as the set-up records them): Android's positions (BUTTON_A at the bottom),
+     * except controllers that send by letter: the AYN Thor's own controls (its A on the right is BUTTON_A, its X on top BUTTON_X) and the Switch Pro
+     * Controller, whose key layout in Android (Vendor_057e_Product_2009.kl) makes its right button BUTTON_A. "" for Android's positions.
+     */
+    public static String defaultParts(String drawing, int vendor, int product) {
+        return "thor".equals(drawing) || vendor == 0x057e && product == 0x2009 ? "BUTTON_A=east,BUTTON_B=south,BUTTON_X=north,BUTTON_Y=west" : "";
+    }
+
+    // ---- The Buttons list: which button of the controller presses which Switch button ----
+
+    /** The Switch buttons the list shows, in its order */
+    public static final String[] SWITCH_ROWS = {"A", "B", "X", "Y", "L", "R", "ZL", "ZR", "LS", "RS", "PLUS", "MINUS"};
+    /** The keys a map can name (input_map.h's sources), and what the host gives each without a map: by position (Android's bottom one is the Switch's B) */
+    static final String[] SOURCES = {"BUTTON_A", "BUTTON_B", "BUTTON_X", "BUTTON_Y", "BUTTON_L1", "BUTTON_R1", "BUTTON_L2", "BUTTON_R2", "BUTTON_THUMBL", "BUTTON_THUMBR",
+            "BUTTON_START", "BUTTON_SELECT", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT", "BUTTON_C", "BUTTON_Z"};
+    private static final String[] BY_POSITION = {"B", "A", "Y", "X", "L", "R", "ZL", "ZR", "LS", "RS", "PLUS", "MINUS", "UP", "DOWN", "LEFT", "RIGHT", "NONE", "NONE"};
+
+    /** What each key presses: the host's default, then base (DM_PAD_MAP: Settings' or the game's), then the controller's own map over it (as the host does) */
+    public static java.util.Map<String, String> effective(String base, String own) {
+        java.util.Map<String, String> m = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < SOURCES.length; i++) m.put(SOURCES[i], BY_POSITION[i]);
+        for (String spec : new String[] {base, own}) {
+            if (spec == null) continue;
+            for (String e : spec.split(",")) {
+                int eq = e.indexOf('=');
+                if (eq > 0 && m.containsKey(e.substring(0, eq).trim())) m.put(e.substring(0, eq).trim(), e.substring(eq + 1).trim());
+            }
+        }
+        return m;
+    }
+
+    /** The key that presses a Switch button, null for none */
+    public static String sourceOf(java.util.Map<String, String> eff, String sw) {
+        for (java.util.Map.Entry<String, String> e : eff.entrySet()) if (e.getValue().equals(sw)) return e.getKey();
+        return null;
+    }
+
+    /** The controller's own map after src is set to press sw; the key that pressed sw before takes what src pressed (a swap, as Button mapping does) */
+    public static String change(String base, String own, String sw, String src) {
+        java.util.Map<String, String> eff = effective(base, own);
+        if (!eff.containsKey(src)) return own;
+        String old = sourceOf(eff, sw), was = eff.get(src);
+        eff.put(src, sw);
+        if (old != null && !old.equals(src)) eff.put(old, was);
+        return over(base, eff);
+    }
+
+    /** The face buttons' targets swapped between by-label and by-position (A with B, X with Y), as the controller's own map */
+    public static String swapFaces(String base, String own) {
+        java.util.Map<String, String> eff = effective(base, own);
+        String[][] pairs = {{"A", "B"}, {"X", "Y"}};
+        for (java.util.Map.Entry<String, String> e : eff.entrySet())
+            for (String[] p : pairs) { if (e.getValue().equals(p[0])) { e.setValue(p[1]); break; } if (e.getValue().equals(p[1])) { e.setValue(p[0]); break; } }
+        return over(base, eff);
+    }
+
+    /** The entries of eff that differ from base alone: what the controller's own map has to say */
+    private static String over(String base, java.util.Map<String, String> eff) {
+        java.util.Map<String, String> b = effective(base, "");
+        StringBuilder s = new StringBuilder();
+        for (java.util.Map.Entry<String, String> e : eff.entrySet())
+            if (!e.getValue().equals(b.get(e.getKey()))) s.append(s.length() > 0 ? "," : "").append(e.getKey()).append('=').append(e.getValue());
+        return s.toString();
+    }
+
+    /** The Switch button's name as the list shows it */
+    public static String switchName(String sw) { return sw.equals("PLUS") ? "+" : sw.equals("MINUS") ? "−" : sw; }
+
+    /** What a part of a controller is called on it, in its layout's letters (the Thor's own names on the Thor) */
+    public static String partName(String part, int layout, String drawing) {
+        if (part == null) return "";
+        boolean thor = "thor".equals(drawing);
+        String[] face;   // north, east, south, west
+        String[] sh;     // l, r, zl, zr, plus, minus
+        switch (layout) {
+            case NINTENDO: face = new String[] {"X", "A", "B", "Y"}; sh = thor ? new String[] {"L1", "R1", "L2", "R2", "Start", "Select"} : new String[] {"L", "R", "ZL", "ZR", "+", "−"}; break;
+            case PLAYSTATION: face = new String[] {"Triangle", "Circle", "Cross", "Square"}; sh = new String[] {"L1", "R1", "L2", "R2", "Options", "Create"}; break;
+            case XBOX: face = new String[] {"Y", "B", "A", "X"}; sh = new String[] {"LB", "RB", "LT", "RT", "Menu", "View"}; break;
+            default: face = new String[] {"Top button", "Right button", "Bottom button", "Left button"}; sh = new String[] {"L", "R", "ZL", "ZR", "+", "−"}; break;
+        }
+        switch (part) {
+            case "north": return face[0];
+            case "east": return face[1];
+            case "south": return face[2];
+            case "west": return face[3];
+            case "l": return sh[0];
+            case "r": return sh[1];
+            case "zl": return sh[2];
+            case "zr": return sh[3];
+            case "plus": return sh[4];
+            case "minus": return sh[5];
+            case "ls": return "Left stick press";
+            case "rs": return "Right stick press";
+            case "dup": return "D-pad up";
+            case "ddown": return "D-pad down";
+            case "dleft": return "D-pad left";
+            case "dright": return "D-pad right";
+            case "home": return "Home";
+            default: return part;
         }
     }
 
@@ -87,19 +194,20 @@ public final class PadSetup {
     static float clampDz(float v) { return v < 0 ? -1 : Math.min(0.9f, v); }
     static float clampRange(float v) { return v < 0.5f ? 0.5f : Math.min(1.5f, v); }
 
-    /** The face buttons of a set-up map, swapped between by-label and by-position (the rest stays) */
-    public static String remap(String map, boolean byLabel) {
-        StringBuilder b = new StringBuilder();
-        for (String e : map.split(",")) {
-            int eq = e.indexOf('=');
-            if (eq < 0) continue;
-            String src = e.substring(0, eq), sw = e.substring(eq + 1);
-            // by label (Xbox): A bottom, B right, X left, Y top; by position: B bottom, A right, Y left, X top
-            String[] lab = {"A", "B", "X", "Y"}, pos = {"B", "A", "Y", "X"};
-            for (int i = 0; i < 4; i++) if (sw.equals(byLabel ? pos[i] : lab[i])) { sw = byLabel ? lab[i] : pos[i]; break; }
-            b.append(b.length() > 0 ? "," : "").append(src).append('=').append(sw);
+    /** The parts of the drawing each key presses: Android's positions, the drawing's own (defaultParts), then what the set-up found */
+    public static java.util.Map<String, String> parts(String drawing, String found) { return parts(drawing, 0, 0, found); }
+
+    public static java.util.Map<String, String> parts(String drawing, int vendor, int product, String found) {
+        String[] parts = {"north", "east", "south", "west", "l", "r", "zl", "zr", "ls", "rs", "dup", "ddown", "dleft", "dright", "plus", "minus", "home"};
+        String[] keys = {"BUTTON_Y", "BUTTON_B", "BUTTON_A", "BUTTON_X", "BUTTON_L1", "BUTTON_R1", "BUTTON_L2", "BUTTON_R2", "BUTTON_THUMBL", "BUTTON_THUMBR",
+                "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT", "BUTTON_START", "BUTTON_SELECT", "BUTTON_MODE"};
+        java.util.Map<String, String> m = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < keys.length; i++) m.put(keys[i], parts[i]);
+        for (String spec : new String[] {defaultParts(drawing, vendor, product), found}) {
+            if (spec == null || spec.isEmpty()) continue;
+            for (String e : spec.split(",")) { int eq = e.indexOf('='); if (eq > 0) m.put(e.substring(0, eq), e.substring(eq + 1)); }
         }
-        return b.toString();
+        return m;
     }
 
     /** A dead zone as the page shows it: "10 %" for the default */

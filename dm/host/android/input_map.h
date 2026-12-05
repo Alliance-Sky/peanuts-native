@@ -33,6 +33,8 @@ typedef struct { uint64_t to[NXIN_SRC_N]; uint32_t set; } nxin_map;
 int nxin_src_of_key(int keycode);   // the source index of a keycode, -1 when it is none
 // Parses spec into m (cleared first); returns the number of entries taken, and writes the first entry it could not read to bad ("" when all were read)
 int nxin_map_parse(nxin_map *m, const char *spec, char *bad, size_t nbad);
+// One map over another (a controller's own over DM_PAD_MAP): own's entries win, base's stay for the rest; base NULL is the default mapping
+void nxin_map_over(nxin_map *out, const nxin_map *base, const nxin_map *own);
 typedef struct {
     const nxin_map *map;           // DM_PAD_MAP, or NULL: the default mapping
     uint64_t keys;                 // buttons held from key events

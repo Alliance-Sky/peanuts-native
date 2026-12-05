@@ -1851,6 +1851,13 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (!paused) { Native.motionStart(); if (padMotion != null) padMotion.resume(); }   // paused: the sensors stay off (they would wake the host at their rate for a frozen game); unpause starts them
     }
     private boolean resumedNow;
+    /** Each player's controller (device id, -1 for none or the on-screen controls), for the Controllers page opened over the game */
+    int[] playerDevices() {
+        int[] by = new int[8];
+        java.util.Arrays.fill(by, -1);
+        for (int id : pads) { int p = Native.devicePlayer(id); if (p >= 0 && p < by.length) by[p] = id; }
+        return by;
+    }
     /** A controller's own setup (the Controllers page, per model) to the host: its button map and sticks, at once on its player */
     private void padSetup(int id) {
         InputDevice d = InputDevice.getDevice(id);

@@ -58,6 +58,12 @@ int nxin_map_parse(nxin_map *m, const char *spec, char *bad, size_t nbad) {
     }
     return took;
 }
+void nxin_map_over(nxin_map *out, const nxin_map *base, const nxin_map *own) {
+    nxin_map m;
+    if (base) m = *base; else memset(&m, 0, sizeof m);
+    for (int i = 0; own && i < NXIN_SRC_N; i++) if (own->set & (1u << i)) { m.to[i] = own->to[i]; m.set |= 1u << i; }
+    *out = m;
+}
 static uint64_t mapped(const nxin_map *m, int src, uint64_t def) { return m && src >= 0 && (m->set & (1u << src)) ? m->to[src] : def; }
 uint64_t nxin_pad_button(const nxin_pad *p, int k, int labelled) { return mapped(p->map, nxin_src_of_key(k), nxin_key_button(k, labelled)); }
 int nxin_pad_key(nxin_pad *p, int k, int down, int labelled) {

@@ -134,8 +134,6 @@ public final class ControllersJvmTest {
         n.back(); eq(n.layout(), PadSetup.UNKNOWN, "back undoes it");
         n.symbols(); eq(n.layout(), PadSetup.PLAYSTATION, "symbols");
         eq(n.prompt(), "Press L1, the left shoulder button", "PlayStation words");
-        eq(PadSetup.remap("BUTTON_A=A,BUTTON_B=B,BUTTON_L1=L", false), "BUTTON_A=B,BUTTON_B=A,BUTTON_L1=L", "to the Switch's positions");
-        eq(PadSetup.remap(PadSetup.remap("BUTTON_A=A,BUTTON_Y=Y", false), true), "BUTTON_A=A,BUTTON_Y=Y", "and back");
         System.out.println("ok");
     }
 }

@@ -28,12 +28,14 @@ public final class SetupSteps {
     private final String[] got;
     private int at, layout = PadSetup.UNKNOWN;
     private boolean symbols;
+    /** The AYN Thor's own controls: its shoulders are called L1, R1, L2, R2 on it */
+    public boolean thor;
 
     public SetupSteps() {
         String[][] s = {
             {"south", "", "0"}, {"east", "", "0"}, {"west", "", "0"}, {"north", "", "0"}, {"", "", "0"},
             {"l", "L", "0"}, {"r", "R", "0"}, {"zl", "ZL", "0"}, {"zr", "ZR", "0"},
-            {"ls", "", "1"}, {"ls", "", "1"}, {"rs", "", "1"}, {"rs", "", "1"},
+            {"ls-right", "", "1"}, {"ls-down", "", "1"}, {"rs-right", "", "1"}, {"rs-down", "", "1"},   // the drawing lights the arrow to push
             {"ls", "LS", "0"}, {"rs", "RS", "0"}, {"dup", "UP", "0"}, {"dright", "RIGHT", "0"}, {"plus", "PLUS", "0"}, {"minus", "MINUS", "0"},
         };
         for (String[] x : s) steps.add(new Step(x[0], x[2].equals("1"), x[1]));
@@ -49,7 +51,7 @@ public final class SetupSteps {
     /** The words for the current step, in the controller's labels once the layout is known */
     public String prompt() {
         if (done()) return "All set. Try it.";
-        String[] lab = layout() == PadSetup.NINTENDO ? new String[] {"L", "R", "ZL", "ZR"} : layout() == PadSetup.PLAYSTATION ? new String[] {"L1", "R1", "L2", "R2"}
+        String[] lab = thor && layout() == PadSetup.NINTENDO ? new String[] {"L1", "R1", "L2", "R2"} : layout() == PadSetup.NINTENDO ? new String[] {"L", "R", "ZL", "ZR"} : layout() == PadSetup.PLAYSTATION ? new String[] {"L1", "R1", "L2", "R2"}
                 : layout() == PadSetup.XBOX ? new String[] {"LB", "RB", "LT", "RT"} : new String[] {"L", "R", "ZL", "ZR"};
         switch (at) {
             case 0: return "Press the bottom button";
@@ -80,6 +82,13 @@ public final class SetupSteps {
         Step st = step();
         boolean axis = src.startsWith("AXIS_");
         if (st.stick != axis) return st.stick ? "Move the stick, not a button." : "Press a button, not a stick.";
+        if (axis) {   // the left stick is X / Y; the right one Z / RZ (Android's key layouts) or RX / RY (generic HID pads)
+            boolean left = st.part.startsWith("ls"), right = st.part.endsWith("right"), x = src.startsWith("AXIS_X"), y = src.startsWith("AXIS_Y");
+            boolean other = !x && !y;
+            if (left == other) return left ? "That is the right stick. Move the left one." : "That is the left stick. Move the right one.";
+            boolean across = left ? x : src.startsWith("AXIS_Z") || src.startsWith("AXIS_RX");
+            if (across != right) return right ? "Push it to the right." : "Push it down.";
+        }
         if (at == LAYOUT_STEP) {
             int pos = -1;
             for (int p = 0; p < 4; p++) if (src.equals(got[faceStep(p)])) pos = p;
@@ -135,4 +144,35 @@ public final class SetupSteps {
 
     /** How many steps found something (not skipped) */
     public int found() { int n = 0; for (String g : got) if (g != null && !g.isEmpty()) n++; return n; }
+
+    /** The steps in groups, as the list beside the drawing shows them: the first step of each, and its name in the controller's words */
+    public static final int[] GROUP_START = {0, 4, 5, 9, 11, 13, 15, 17};
+
+    public String groupName(int g) {
+        switch (g) {
+            case 0: return "Face buttons";
+            case 1: return "Layout";
+            case 2: return layout() == PadSetup.XBOX ? "LB, RB, LT, RT" : layout() == PadSetup.PLAYSTATION || thor && layout() == PadSetup.NINTENDO ? "L1, R1, L2, R2" : "L, R, ZL, ZR";
+            case 3: return "Left stick";
+            case 4: return "Right stick";
+            case 5: return "Stick presses";
+            case 6: return "D-pad";
+            default: return "+ and −";
+        }
+    }
+
+    public static int groupEnd(int g) { return g + 1 < GROUP_START.length ? GROUP_START[g + 1] : 19; }
+
+    /** The group the current step is in */
+    public int group() { int g = 0; while (g + 1 < GROUP_START.length && at >= GROUP_START[g + 1]) g++; return g; }
+
+    /** How many steps of a group are behind (answered or skipped) */
+    public int doneIn(int g) { return Math.max(0, Math.min(at, groupEnd(g)) - GROUP_START[g]); }
+
+    /** How many of the steps from..to (exclusive) found something */
+    public int foundIn(int from, int to) { int n = 0; for (int i = from; i < to && i < got.length; i++) if (got[i] != null && !got[i].isEmpty()) n++; return n; }
+
+    /** The buttons the set-up looks for (every step but the layout and the four stick pushes) and how many it found */
+    public int buttons() { return steps.size() - 5; }
+    public int buttonsFound() { return foundIn(0, LAYOUT_STEP) + foundIn(5, 9) + foundIn(13, steps.size()); }
 }
