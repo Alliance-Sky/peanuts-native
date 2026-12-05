@@ -6,7 +6,7 @@ Update 1.5.2 (v589824) over base v0, SDK 9.6.0, Capcom MT Framework (ARC archive
 
 ## Status
 
-Playable on Android past initial level load on both Qualcomm system drivers (with `vk_enc_qcom_old off`, #1454) and Turnip Mr. Purple T30 with zero crashes, working atomic saves, and normal 1x game speed across `30 / 40 / 45 / 60` fps (`fps_limit 30`, `fps_limit_min 30`; `20` fps excluded). Requires `mem_used 0x5000000` (modules take 68 MB, above the 64 MB default), `depth_mode zero`, and `ikb_appear_delay 25` (#1586) for inline keyboard character naming.
+Playable on Android past initial level load on both Qualcomm system drivers (with `vk_enc_qcom_old off`, #1454) and Turnip Mr. Purple T30 with zero crashes, working atomic saves, and normal 1x game speed across `30 / 40 / 45 / 60` fps (`fps_limit 30`, `fps_limit_min 30`; `20` fps excluded). Requires `mem_used 0x5000000` (modules take 68 MB, above the 64 MB default), `depth_mode zero`, and `ikb_appear_delay 25` + `ikb_word_guard on` (#1586) for inline keyboard character naming.
 
 Visuals show black briefly while pipelines are being built, then render cleanly. Cutscene audio desync and post-drop audio slowdown are resolved by setting `PN_AUDIO_FOLLOW=0` in Extra environment settings (verified on both OnePlus 13R and AYN Thor).
 
@@ -35,7 +35,7 @@ Memory layout values (`mem_reserve 0x100000000`, `mem_alias 0x10000000`, `mem_st
 
 ## Open
 
-- Depends on #1454 (`vk_enc_qcom_old`) and #1586 (`InlineKeyboard` UTF-8 callbacks + `ikb_appear_delay`): add `vk_enc_qcom_old off` and `ikb_appear_delay 25` to `game.tsv` once both land on `dev`.
+- Depends on #1454 (`vk_enc_qcom_old`) and #1586 (`InlineKeyboard` UTF-8 callbacks + `ikb_appear_delay` + `ikb_word_guard`): add `vk_enc_qcom_old off`, `ikb_appear_delay 25`, and `ikb_word_guard on` to `game.tsv` once both land on `dev`.
 - Turnip `27.0.0-R2` has not been tested (tested on Turnip Mr. Purple T30 and Qualcomm system driver `512.762.49`).
 - Memory pool sizes are still the survey's guess and have not been tuned down.
 - Not tested on Qualcomm `512.800+` drivers or builds other than `v589824` (`1.5.2`).
