@@ -140,10 +140,7 @@ public final class ControllersActivity extends Activity implements InputManager.
     }
 
     private PadView padView(PadSetup s, InputDevice d) {
-        PadView v = new PadView(this).layout(s.layout).parts(partsOf(PadPrefs.parts(this, d)));
-        v.colours(PUi.col(this, R.color.bn_card_stroke), PUi.col(this, R.color.bn_tint), PUi.col(this, R.color.bn_text), PUi.col(this, R.color.bn_banana),
-                PUi.col(this, R.color.bn_on_banana), PUi.col(this, R.color.bn_bg));
-        return v;
+        return new PadView(this).kind(PadView.kind(PadPrefs.kind(d))).layout(s.layout).parts(partsOf(PadPrefs.parts(this, d))).tilt(PadView.PAGE_TILT).shoulderTilt(true);
     }
 
     private View item(String title, String value, View.OnClickListener l) {
