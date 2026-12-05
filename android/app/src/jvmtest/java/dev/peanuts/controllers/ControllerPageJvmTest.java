@@ -24,6 +24,15 @@ public final class ControllerPageJvmTest {
         eq(PadSetup.parts("pro", 0x057e, 0x2009, "").get("BUTTON_A"), "east", "a Switch Pro sends by letter (Android's key layout for it)");
         eq(PadSetup.parts("pro", 0x2dc8, 0x6006, "").get("BUTTON_A"), "south", "another Nintendo-style pad: Android's positions until set up");
 
+        // AYN's mapping service re-sends the Thor's first external pad under AYN's IDs, with the pad's own name: by the name then, not the Thor's controls
+        eq(PadKind.of(0x2020, 0x0111, "Odin Controller", true), PadKind.HANDHELD, "the Thor's own controls");
+        eq(PadKind.of(0x2020, 0x0111, "Xbox Wireless Controller", true), PadKind.XBOX_ONE, "a re-sent Xbox pad is an Xbox pad");
+        eq(PadKind.of(0x2020, 0x0111, "Nintendo Switch Pro Controller", true), PadKind.SWITCH_PRO, "a re-sent Switch Pro");
+        eq(PadSetup.layoutOf(PadKind.of(0x2020, 0x0111, "Xbox Wireless Controller", true), true), PadSetup.XBOX, "its own layout on the Thor");
+        eq(PadSetup.parts("pro", 0x2020, 0x0111, "").get("BUTTON_A"), "south", "a re-sent Pro comes through AYN's key layout: Android's positions");
+        eq(PadSetup.key(0x2020, 0x0111, "Xbox Wireless Controller").equals(PadSetup.key(0x045e, 0x0b13, "Xbox Wireless Controller")), false,
+                "re-sent and direct keep their setups apart (another key layout)");
+
         // The Buttons list: the host's default by position, the app's map over it, the controller's own over both
         Map<String, String> eff = PadSetup.effective(PEANUTS, "");
         eq(PadSetup.sourceOf(eff, "A"), "BUTTON_A", "A by letter"); eq(PadSetup.sourceOf(eff, "ZL"), "BUTTON_L2", "ZL on the left trigger");

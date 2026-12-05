@@ -21,6 +21,10 @@ public final class ControllersBridge {
     /** The Button mapping a controller's own buttons go over (DM_PAD_MAP's form): the game's own, else (titleId null) Settings' */
     public static String padMap(Context c, String titleId) { return titleId == null ? Prefs.padMap(c) : Prefs.padMap(c, titleId); }
 
+    /** The Button mapping for every game: its editor (Reset goes back to the app's default), and whether one of the player's own is saved */
+    public static void editPadMap(android.app.Activity a, Runnable done) { PadMapUi.forDefault(a, done); }
+    public static boolean ownPadMap(Context c) { return Prefs.open(c, "launcher").contains("pad_map"); }
+
     /** The in-game panel's Player 1: the chosen controller's descriptor, "" for automatic */
     public static String padFirst(Context c) { return Prefs.padFirst(c); }
     public static void padFirst(Context c, String key) { Prefs.padFirst(c, key); }

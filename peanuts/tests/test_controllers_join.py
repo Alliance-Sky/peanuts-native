@@ -72,7 +72,7 @@ class Source(unittest.TestCase):
         self.assertIn('PadSetup.RUMBLE[', (APP / 'main/java/dev/nxnative/android/Rumble.java').read_text(encoding='utf-8'))
         self.assertIn('"Controllers", true, () -> dev.peanuts.controllers.ControllersActivity.open(a, ', (APP / 'main/java/dev/nxnative/android/InGamePanel.java').read_text(encoding='utf-8'))
         page = (CTL / 'ControllersActivity.java').read_text(encoding='utf-8')
-        self.assertIn('b.setFocusable(false); row.addView(b, PUi.wrap());', page, "the set-up's buttons are for touch: every controller press is an answer")
+        self.assertIn('b.setFocusable(false); row.addView(b, spaced(row));', page, "the set-up's buttons are for touch: every controller press is an answer")
         self.assertIn('SETTLE_MS = 700', page, 'one press never fills two steps')
 
     def test_texts(self):

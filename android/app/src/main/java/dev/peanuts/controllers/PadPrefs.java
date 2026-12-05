@@ -16,6 +16,10 @@ public final class PadPrefs {
         return c.getSharedPreferences("controllers", mode);
     }
 
+    /**
+     * The model's key. A pad that AYN's mapping service re-sends on the Thor (the first external one: AYN's IDs, its own name) keeps a setup apart from the same
+     * pad coming direct: its keys come through AYN's key layout instead of its own, so a set-up made on one path need not fit the other
+     */
     public static String key(InputDevice d) { return PadSetup.key(d.getVendorId(), d.getProductId(), d.getName()); }
 
     public static PadKind kind(InputDevice d) { return PadKind.of(d.getVendorId(), d.getProductId(), d.getName(), d.isExternal()); }

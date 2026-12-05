@@ -59,6 +59,7 @@ public final class ControllersActivity extends Activity implements InputManager.
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private FrameLayout frame;
+    private BananaBackgroundView bananas;   // the theme's background, moving as on the other pages
     private LinearLayout content;
     private Bottom bottom;
     private InputManager im;
@@ -109,7 +110,8 @@ public final class ControllersActivity extends Activity implements InputManager.
         LinearLayout root = new LinearLayout(this);
         root.setBackgroundColor(PUi.col(this, R.color.bn_bg));
         frame = new FrameLayout(this);
-        frame.addView(new BananaBackgroundView(this), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        bananas = new BananaBackgroundView(this);
+        frame.addView(bananas, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(frame, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
         FrameLayout inline = new FrameLayout(this);   // Bottom's place on one screen: never used, the drawing heads the page there
         root.addView(inline, new LinearLayout.LayoutParams(0, 0));
@@ -127,6 +129,7 @@ public final class ControllersActivity extends Activity implements InputManager.
         im.registerInputDeviceListener(this, ui);
         dm.registerDisplayListener(this, ui);
         bottom.start();
+        bananas.setRunning(true);
         scan();
         render();
     }
@@ -135,6 +138,7 @@ public final class ControllersActivity extends Activity implements InputManager.
         im.unregisterInputDeviceListener(this);
         dm.unregisterDisplayListener(this);
         bottom.stop();
+        bananas.setRunning(false);
         ui.removeCallbacksAndMessages(null);
         super.onStop();
     }
@@ -242,6 +246,23 @@ public final class ControllersActivity extends Activity implements InputManager.
 
     private boolean land() { Configuration c = getResources().getConfiguration(); return c.screenWidthDp > c.screenHeightDp; }
 
+    /** The page column's width in dp (PUi.page: 20 dp gutters, at most 960 or 760) */
+    private int column() { return Math.min(getResources().getConfiguration().screenWidthDp - 40, land() ? 960 : 760); }
+
+    /** The set-up's tilt: the shoulder steps tip the controller until its shoulders show whole, the triggers at their real height (PadArt sinks them fully at 30) */
+    private static final float SHOULDER_STEPS_TILT = 30;
+
+    /**
+     * A drawing's size: as wide as it may be (at most maxW, and no higher than maxH), and 0.77 of that high, so a tilt has room above the controller for its
+     * shoulders: the drawing draws into a layer of its own size, which cuts what leaves it (PadArt's view is 520 by 360, 0.69)
+     */
+    private LinearLayout.LayoutParams padSize(int maxW, int maxH) {
+        int w = Math.max(80, Math.min(maxW, Math.round(maxH / 0.77f)));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(PUi.dp(this, w), PUi.dp(this, Math.round(w * 0.77f)));
+        lp.gravity = Gravity.CENTER_HORIZONTAL;
+        return lp;
+    }
+
     private void render() {
         if ((mode == BUTTONS || mode == STICKS) && shown() == null || mode == DONE && wizardDevice() == null) mode = PAGE;
         if (mode != WIZARD && mode != DONE) { wizard = null; wizardKey = null; }
@@ -325,8 +346,9 @@ public final class ControllersActivity extends Activity implements InputManager.
         LinearLayout card = PUi.card(this);
         card.setPadding(PUi.dp(this, 16), PUi.dp(this, 12), PUi.dp(this, 16), PUi.dp(this, 14));
         card.addView(PUi.small(this, "Player " + (player + 1)));
-        card.addView(padView(this, d), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, PUi.dp(this, dual ? 130 : land ? 190 : 210)));
-        if (land) body.addView(card, new LinearLayout.LayoutParams(PUi.dp(this, dual ? 260 : 320), ViewGroup.LayoutParams.WRAP_CONTENT));
+        int cardW = land ? (dual ? 300 : 340) : column();
+        card.addView(padView(this, d), padSize(cardW - 32, 280));   // as wide as the card
+        if (land) body.addView(card, new LinearLayout.LayoutParams(PUi.dp(this, cardW), ViewGroup.LayoutParams.WRAP_CONTENT));
         else PUi.add(body, card, 12);
 
         LinearLayout right = body;
@@ -377,6 +399,9 @@ public final class ControllersActivity extends Activity implements InputManager.
         r.view.removeViewAt(0);
         r.toggle(this, ControllersBridge.rumble(this), (b, on) -> { ControllersBridge.rumble(this, on); Feel.toggled(b, on); }).value("For every controller, and the phone without one. A game can turn it off for itself.");
         all.addView(r.view);
+        // the mapping every game starts from (DM_PAD_MAP), under each controller's own buttons: one saved before stays visible and can be reset
+        all.addView(item("Button mapping for every game", ControllersBridge.ownPadMap(this) ? "Custom. Each controller's own buttons go over it" : "Default. Each controller's own buttons go over it",
+                v -> ControllersBridge.editPadMap(this, this::render)));
         second(c -> testHalf(c, d, d == null ? "No controller. Connect one, then press any button on it." : "Press anything to test it. What you press lights up."));
     }
 
@@ -396,6 +421,13 @@ public final class ControllersActivity extends Activity implements InputManager.
             t.setPadding(t.getPaddingLeft(), PUi.dp(this, 4), t.getPaddingRight(), PUi.dp(this, 4));
         }
         return seg;
+    }
+
+    /** A button's place in a row of buttons: 8 dp from the one before it */
+    private LinearLayout.LayoutParams spaced(LinearLayout row) {
+        LinearLayout.LayoutParams lp = PUi.wrap();
+        if (row.getChildCount() > 0) lp.leftMargin = PUi.dp(this, 8);
+        return lp;
     }
 
     private void step(int delta) { player = ((player + delta) % slots.length + slots.length) % slots.length; mode = PAGE; render(); }
@@ -501,15 +533,15 @@ public final class ControllersActivity extends Activity implements InputManager.
         Map<String, String> eff = PadSetup.effective(base(), s.map);
         boolean dual = bottom.dual(), land = land();
         LinearLayout acts = PUi.row(this);
-        acts.addView(PUi.button(this, "Reset", PUi.Kind.QUIET, v -> { resetButtons(d); render(); }), PUi.wrap());
-        acts.addView(PUi.button(this, "Set up", PUi.Kind.TONAL, v -> startWizard(d)), PUi.wrap());
+        acts.addView(PUi.button(this, "Reset", PUi.Kind.QUIET, v -> { resetButtons(d); render(); }), spaced(acts));
+        acts.addView(PUi.button(this, "Set up", PUi.Kind.TONAL, v -> startWizard(d)), spaced(acts));
         content.addView(PUi.header(this, PUi.back(this, v -> { capture = null; mode = PAGE; render(); }), "Buttons", "Player " + (player + 1) + ": " + name(d) + ", for every game", land ? acts : null));
         if (!land) { acts.setGravity(Gravity.END); content.addView(acts); }   // a narrow phone: the title keeps its room
         LinearLayout body = content;
         if (!dual) {   // one screen: the drawing heads the page (beside the list when it is wide)
             if (land) { body = PUi.row(this); body.setGravity(Gravity.TOP); PUi.add(content, body, 8); }
             LinearLayout pic = PUi.card(this);
-            pic.addView(padView(this, d), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, PUi.dp(this, land ? 180 : 190)));
+            pic.addView(padView(this, d), padSize((land ? 300 : column()) - 36, 240));
             pic.addView(hint(this, rowLine(focusedRow, eff, parts, s.layout, kind)));
             if (land) body.addView(pic, new LinearLayout.LayoutParams(PUi.dp(this, 300), ViewGroup.LayoutParams.WRAP_CONTENT));
             else PUi.add(body, pic, 8);
@@ -747,8 +779,7 @@ public final class ControllersActivity extends Activity implements InputManager.
         LinearLayout body = land ? PUi.row(this) : content;
         if (land) PUi.add(content, body, 8);
         PadView v = padView(this, d);
-        if (land) body.addView(v, new LinearLayout.LayoutParams(0, PUi.dp(this, 230), 1.2f));
-        else PUi.add(body, v, 8, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, PUi.dp(this, 230)));
+        addPad(body, v, land);
         LinearLayout side = body;
         if (land) { side = new LinearLayout(this); side.setOrientation(LinearLayout.VERTICAL); side.setGravity(Gravity.CENTER_VERTICAL); body.addView(side, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1)); }
         wizardPrompt = PUi.text(this, "", 21, R.color.bn_text, 700);
@@ -765,10 +796,21 @@ public final class ControllersActivity extends Activity implements InputManager.
         wizardSkip = PUi.button(this, "Skip", PUi.Kind.TONAL, x -> { wizard.skip(); step(); });
         wizardSymbols = PUi.button(this, "It has symbols, no letters", PUi.Kind.TONAL, x -> { wizard.symbols(); step(); });
         Button cancel = PUi.button(this, "Cancel", PUi.Kind.QUIET, x -> quitWizard());
-        for (Button b : new Button[] {wizardBack, wizardSkip, wizardSymbols, cancel}) { b.setFocusable(false); row.addView(b, PUi.wrap()); }
+        for (Button b : new Button[] {wizardBack, wizardSkip, cancel}) { b.setFocusable(false); row.addView(b, spaced(row)); }
         PUi.add(side, row, 12);
+        wizardSymbols.setFocusable(false);   // its own line: beside the three it pushed Cancel off a phone's screen and the Thor's
+        LinearLayout.LayoutParams sp = PUi.wrap();
+        sp.gravity = Gravity.CENTER_HORIZONTAL;
+        PUi.add(side, wizardSymbols, 8, sp);
         second(this::stepsHalf);
         step();
+    }
+
+    /** The set-up's drawing: beside the words when the screen is wide (as high as the screen leaves room for), above them when it is narrow */
+    private void addPad(LinearLayout body, PadView v, boolean land) {
+        int h = getResources().getConfiguration().screenHeightDp;
+        if (land) body.addView(v, padSize(Math.round((column() - 14) * 0.55f), Math.max(160, h - 150)));
+        else PUi.add(body, v, 8, padSize(column(), Math.max(200, h / 2 - 60)));
     }
 
     /** The second screen during the set-up: the steps in groups, the one now marked */
@@ -828,7 +870,11 @@ public final class ControllersActivity extends Activity implements InputManager.
             return;
         }
         Map<Integer, String> parts = keys(PadSetup.parts(PadView.kind(PadPrefs.kind(d)), d.getVendorId(), d.getProductId(), wizard.parts()));   // the drawing's own places, then what the set-up found so far
-        for (PadView v : views) { v.layout(wizard.at() > SetupSteps.LAYOUT_STEP ? wizard.layout() : PadSetup.UNKNOWN).parts(parts); v.pulse(wizard.step().part.isEmpty() ? null : wizard.step().part); }
+        boolean shoulders = wizard.at() >= SetupSteps.GROUP_START[2] && wizard.at() < SetupSteps.groupEnd(2);   // L, R, ZL, ZR: tipped until they show whole
+        for (PadView v : views) {
+            v.layout(wizard.at() > SetupSteps.LAYOUT_STEP ? wizard.layout() : PadSetup.UNKNOWN).parts(parts).tilt(shoulders ? SHOULDER_STEPS_TILT : PadView.PAGE_TILT);
+            v.pulse(wizard.step().part.isEmpty() ? null : wizard.step().part);
+        }
         wizardPrompt.setText(wizard.prompt());
         wizardNote.setText(note());
     }
@@ -871,8 +917,7 @@ public final class ControllersActivity extends Activity implements InputManager.
         LinearLayout body = land ? PUi.row(this) : content;
         if (land) PUi.add(content, body, 8);
         PadView v = padView(this, d);
-        if (land) body.addView(v, new LinearLayout.LayoutParams(0, PUi.dp(this, 230), 1.2f));
-        else PUi.add(body, v, 8, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, PUi.dp(this, 230)));
+        addPad(body, v, land);
         LinearLayout side = body;
         if (land) { side = new LinearLayout(this); side.setOrientation(LinearLayout.VERTICAL); side.setGravity(Gravity.CENTER_VERTICAL); body.addView(side, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1)); }
         TextView t = PUi.text(this, "All set. Try it.", 21, R.color.bn_text, 700);
@@ -883,7 +928,7 @@ public final class ControllersActivity extends Activity implements InputManager.
         row.setGravity(Gravity.CENTER);
         Button again = PUi.button(this, "Set up again", PUi.Kind.TONAL, x -> startWizard(d));
         Button done = PUi.button(this, "Done", PUi.Kind.PRIMARY, x -> quitWizard());
-        for (Button b : new Button[] {again, done}) { b.setFocusable(false); row.addView(b, PUi.wrap()); }
+        for (Button b : new Button[] {again, done}) { b.setFocusable(false); row.addView(b, spaced(row)); }
         PUi.add(side, row, 12);
         if (!dual) PUi.add(content, kept(this, d, s), 16);
         second(c -> kept(c, d, s));
