@@ -81,6 +81,7 @@ public final class ControllersActivity extends Activity implements InputManager.
     // the set-up
     private SetupSteps wizard;
     private String wizardKey;      // the controller being set up (its descriptor): it keeps the set-up even if it moves to another player
+    private String wizardName, wizardDrawing;   // its name and drawing, still shown while it is away
     private TextView wizardPrompt, wizardCount, wizardNote;
     private View wizardBar;
     private Button wizardBack, wizardSkip, wizardSymbols;
@@ -751,8 +752,10 @@ public final class ControllersActivity extends Activity implements InputManager.
 
     private void startWizard(InputDevice d) {
         wizard = new SetupSteps();
-        wizard.thor = PadView.kind(PadPrefs.kind(d)).equals("thor");
+        wizardDrawing = PadView.kind(PadPrefs.kind(d));
+        wizard.thor = wizardDrawing.equals("thor");
         wizardKey = d.getDescriptor();
+        wizardName = name(d);
         capture = null;
         mode = WIZARD;
         render();
@@ -762,7 +765,7 @@ public final class ControllersActivity extends Activity implements InputManager.
         InputDevice d = wizardDevice();
         LinearLayout head = PUi.row(this);
         head.setMinimumHeight(PUi.dp(this, 48));
-        TextView title = PUi.title(this, d == null ? "Set up" : "Set up " + name(d));
+        TextView title = PUi.title(this, "Set up " + (d == null ? wizardName : name(d)));
         title.setAccessibilityHeading(true);
         head.addView(title, PUi.weight());
         wizardCount = PUi.small(this, "");
@@ -780,6 +783,7 @@ public final class ControllersActivity extends Activity implements InputManager.
         LinearLayout body = land ? PUi.row(this) : content;
         if (land) PUi.add(content, body, 8);
         PadView v = padView(this, d);
+        if (d == null) v.kind(wizardDrawing);   // away: still its own drawing, not a plain one
         addPad(body, v, land);
         LinearLayout side = body;
         if (land) { side = new LinearLayout(this); side.setOrientation(LinearLayout.VERTICAL); side.setGravity(Gravity.CENTER_VERTICAL); body.addView(side, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1)); }
