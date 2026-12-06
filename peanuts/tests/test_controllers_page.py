@@ -50,6 +50,16 @@ class Source(unittest.TestCase):
         man = (APP / 'main/AndroidManifest.xml').read_text(encoding='utf-8')
         self.assertRegex(man, r'ControllersActivity"[^>]*configChanges="[^"]*keyboard\|keyboardHidden\|navigation', 'a controller that connects keeps the set-up')
 
+    def test_test_every_button(self):
+        src = PAGE.read_text(encoding='utf-8')
+        self.assertIn('case TEST: renderTest(); break;', src)
+        self.assertIn('"Test every button", "Every press only lights up, also B, L and R"', src, 'a row on the page leads to it')
+        self.assertIn('if (mode == TEST) {   // every press of the shown controller only lights up', src)
+        self.assertIn('pageDown.contains(KeyEvent.KEYCODE_BUTTON_START) && pageDown.contains(KeyEvent.KEYCODE_BUTTON_SELECT)', src, '+ and \u2212 held together leave it')
+        self.assertIn('back.setFocusable(false);   // touch: every press of the controller is being tried', src, 'its arrow is touch only')
+        self.assertIn('else if (mode != DONE && mode != TEST) { sticksMoved(e); hatNav(e); }', src, 'a D-pad sent as a hat moves nothing there')
+        self.assertIn('"Rumble to find"', src, 'the button says what it does')
+
     def test_host_lays_the_controllers_map_over(self):
         host = (REPO / 'dm/host/android/input_android.c').read_text(encoding='utf-8')
         self.assertIn('nxin_map_over(&g_setup[i].map, pad_map(), &own);', host)

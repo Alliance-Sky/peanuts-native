@@ -44,7 +44,7 @@ import dev.peanuts.users.Bottom;
 
 /**
  * Settings › Controls › Controllers, and the game menu's Controllers: the players as tabs (1 to 8), and for each the controller on it, drawn live (PadView:
- * what you press lights up, the sticks move), its type, buttons, set-up, sticks and rumble. On a device with a second screen (the Thor's bottom one) the
+ * what you press lights up, the sticks move), its type, buttons, set-up, sticks and rumble, and Test every button (where a press only lights up). On a device with a second screen (the Thor's bottom one) the
  * drawing shows there, big, while the page stays on the top screen; on one screen it heads the player's card. The set-up ("press the button that lights up",
  * SetupSteps) runs on the same page, one input at a time; its Back, Skip and Cancel are touch only, because every press of the controller is an answer.
  * Settings are kept per controller model (PadPrefs); a running game takes them when it comes back to the screen (GameActivity). Outside a game the players
@@ -54,8 +54,8 @@ import dev.peanuts.users.Bottom;
 public final class ControllersActivity extends Activity implements InputManager.InputDeviceListener, DisplayManager.DisplayListener {
     private static final long SETTLE_MS = 700;   // after a step, the next waits this long: one press never fills two steps
     private static final long HELD_MS = 1000;    // a press held longer is no answer in the set-up
-    private static final long QUIT_MS = 2000;    // B held this long leaves the set-up (or its test) with the controller alone
-    private static final int PAGE = 0, BUTTONS = 1, STICKS = 2, WIZARD = 3, DONE = 4;
+    private static final long QUIT_MS = 2000;    // B held this long leaves the set-up (or its end), + and − held together Test every button, with the controller alone
+    private static final int PAGE = 0, BUTTONS = 1, STICKS = 2, WIZARD = 3, DONE = 4, TEST = 5;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private FrameLayout frame;
@@ -89,7 +89,8 @@ public final class ControllersActivity extends Activity implements InputManager.
     private long settleUntil;
     private final Map<Integer, Long> downAt = new HashMap<>();
     private long quitDown;
-    private final Set<Integer> pageDown = new HashSet<>();   // keys that went down on the page: only their release acts (not one held over from the set-up)
+    private final Set<Integer> pageDown = new HashSet<>();   // keys that went down on the page: only their release acts (not one held over from the set-up); in Test every button, the keys held
+    private TextView testLine;     // Test every button: what was pressed last
 
     public static void open(Context c) { open(c, null, null); }
 
@@ -107,7 +108,7 @@ public final class ControllersActivity extends Activity implements InputManager.
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         gamePlayers = getIntent().getIntArrayExtra("players");
-        if (saved != null) { player = saved.getInt("player"); int m = saved.getInt("mode"); mode = m == BUTTONS || m == STICKS ? m : PAGE; }
+        if (saved != null) { player = saved.getInt("player"); int m = saved.getInt("mode"); mode = m == BUTTONS || m == STICKS || m == TEST ? m : PAGE; }
         LinearLayout root = new LinearLayout(this);
         root.setBackgroundColor(PUi.col(this, R.color.bn_bg));
         frame = new FrameLayout(this);
@@ -265,12 +266,13 @@ public final class ControllersActivity extends Activity implements InputManager.
     }
 
     private void render() {
-        if ((mode == BUTTONS || mode == STICKS) && shown() == null || mode == DONE && wizardDevice() == null) mode = PAGE;
+        if ((mode == BUTTONS || mode == STICKS || mode == TEST) && shown() == null || mode == DONE && wizardDevice() == null) mode = PAGE;
         if (mode != WIZARD && mode != DONE) { wizard = null; wizardKey = null; }
         views.clear();
         hints.clear();
         stickViews = null;
         wizardPrompt = null;
+        testLine = null;
         pageDown.clear();
         frame.removeViews(1, frame.getChildCount() - 1);
         content = PUi.page(this, frame, land() ? 960 : 760);
@@ -278,6 +280,7 @@ public final class ControllersActivity extends Activity implements InputManager.
         switch (mode) {
             case BUTTONS: renderButtons(); break;
             case STICKS: renderSticks(); break;
+            case TEST: renderTest(); break;
             case WIZARD: renderWizard(); break;
             case DONE: renderDone(); break;
             default: renderPage(); break;
@@ -377,7 +380,7 @@ public final class ControllersActivity extends Activity implements InputManager.
             if (!dual) card.addView(hint(this, "Press anything to test it. What you press lights up."));
             LinearLayout row = PUi.row(this);
             row.setGravity(Gravity.CENTER);
-            row.addView(PUi.button(this, "Find", PUi.Kind.TONAL, v -> find(d)), PUi.weight());
+            row.addView(PUi.button(this, "Rumble to find", PUi.Kind.TONAL, v -> find(d)), PUi.weight());
             if (player == 0 && others() > 0 && gamePlayers == null) {
                 row.addView(PUi.spacer(this), new LinearLayout.LayoutParams(PUi.dp(this, 8), 1));
                 row.addView(PUi.button(this, "Change", PUi.Kind.TONAL, v -> change()), PUi.weight());
@@ -385,6 +388,7 @@ public final class ControllersActivity extends Activity implements InputManager.
             PUi.add(card, row, 10);
 
             LinearLayout list = PUi.add(right, PUi.listCard(this), land ? 0 : 12);
+            list.addView(item("Test every button", "Every press only lights up, also B, L and R", v -> { mode = TEST; render(); }));
             list.addView(item("Controller type", type(d, k), null));
             View buttons = item("Buttons", buttonsLine(s), v -> { mode = BUTTONS; render(); });
             list.addView(buttons);
@@ -629,6 +633,38 @@ public final class ControllersActivity extends Activity implements InputManager.
         t.layout = fresh.layout; t.aByLabel = true; t.map = ""; t.setUp = false;
         PadPrefs.put(this, d, t);
         PadPrefs.parts(this, d, "");
+    }
+
+    // ---- Test every button: nothing reacts but the drawing ----
+
+    /** The controller big; every press of it only lights up (B, L and R too), so every button can be tried. The arrow by touch, or + and − held, leave */
+    private void renderTest() {
+        InputDevice d = shown();
+        String leave = leave(d);
+        View back = PUi.back(this, v -> { mode = PAGE; render(); });
+        back.setFocusable(false);   // touch: every press of the controller is being tried
+        content.addView(PUi.header(this, back, "Test every button", "Player " + (player + 1) + ": " + name(d), null));
+        PUi.add(content, padView(this, d), 8, padSize(column(), Math.max(160, getResources().getConfiguration().screenHeightDp - 190)));
+        testLine = PUi.text(this, "Press anything.", 19, R.color.bn_text, 700);
+        testLine.setGravity(Gravity.CENTER);
+        testLine.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        PUi.add(content, testLine, 8);
+        PUi.add(content, hint(this, "Here every press only lights up. To leave, tap the arrow or hold " + leave + " together."), 4);
+        second(c -> testHalf(c, d, "Every press only lights up. Hold " + leave + " to leave."));
+    }
+
+    /** + and − in the controller's own words (Menu and View on an Xbox layout) */
+    private String leave(InputDevice d) {
+        int layout = PadPrefs.get(this, d).layout;
+        String kind = PadView.kind(PadPrefs.kind(d));
+        return PadSetup.partName("plus", layout, kind) + " and " + PadSetup.partName("minus", layout, kind);
+    }
+
+    /** What the press is called on this controller; a key the drawing has no place for still answers */
+    private String pressed(InputDevice d, int code) {
+        String kind = PadView.kind(PadPrefs.kind(d));
+        String part = keys(PadSetup.parts(kind, d.getVendorId(), d.getProductId(), PadPrefs.parts(this, d))).get(code);
+        return part == null ? "A button the drawing does not have" : PadSetup.partName(part, PadPrefs.get(this, d).layout, kind);
     }
 
     // ---- Sticks: each stick's dead zone and range, the stick shown live ----
@@ -981,6 +1017,15 @@ public final class ControllersActivity extends Activity implements InputManager.
         int code = e.getKeyCode();
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN, first = down && e.getRepeatCount() == 0;
         if (mine) for (PadView v : views) v.key(e);
+        if (mode == TEST) {   // every press of the shown controller only lights up; + and − held together leave
+            if (!mine) return code == KeyEvent.KEYCODE_BACK ? super.dispatchKeyEvent(e) : true;   // the system's Back (a gesture) still leaves
+            if ((e.getFlags() & KeyEvent.FLAG_FALLBACK) != 0) return true;
+            if (first) { pageDown.add(code); if (testLine != null) testLine.setText(pressed(d, code)); } else if (!down) pageDown.remove(code);
+            boolean both = pageDown.contains(KeyEvent.KEYCODE_BUTTON_START) && pageDown.contains(KeyEvent.KEYCODE_BUTTON_SELECT);
+            if (!both) quitDown = 0;
+            else if (quitDown == 0) { long at = quitDown = SystemClock.uptimeMillis(); ui.postDelayed(() -> { if (quitDown == at && mode == TEST) { quitDown = 0; mode = PAGE; render(); } }, QUIT_MS); }
+            return true;
+        }
         if (mode == WIZARD || mode == DONE) {
             if (!mine) return code == KeyEvent.KEYCODE_BACK ? super.dispatchKeyEvent(e) : true;   // the system's Back (a gesture) still leaves
             if ((e.getFlags() & KeyEvent.FLAG_FALLBACK) != 0) return true;
@@ -1024,7 +1069,7 @@ public final class ControllersActivity extends Activity implements InputManager.
         for (PadView v : views) v.motion(e);
         if (mode == WIZARD) { String a = axisPushed(e); if (a != null) answer(a); }
         else if (mode == BUTTONS && capture != null) { String a = axisPushed(e); if (a != null && !a.startsWith("AXIS_")) captured(d, a); }   // a trigger or a D-pad sent as axes
-        else if (mode != DONE) { sticksMoved(e); hatNav(e); }
+        else if (mode != DONE && mode != TEST) { sticksMoved(e); hatNav(e); }
         return true;   // this controller's stick is being tried: it does not walk the page (Android would make D-pad keys of it)
     }
 
