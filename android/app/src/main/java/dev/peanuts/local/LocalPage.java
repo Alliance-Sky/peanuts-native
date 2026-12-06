@@ -110,7 +110,7 @@ public final class LocalPage {
     }
 
     /** What going back does after the page closed (B, the system back, the arrow): the sheet or page it came from, built again; none by default */
-    LocalPage onBack(Runnable r) { back = r; return this; }
+    public LocalPage onBack(Runnable r) { back = r; return this; }
 
     /** Shows the page: the focus frame in its window, the first focus on first (its main button) or the page's first stop, and the column enters */
     public void show(View first) {
@@ -162,7 +162,7 @@ public final class LocalPage {
     }
 
     /** While the page works (a probe, the start being armed): its progress shows and its buttons are off */
-    void busy(boolean on) {
+    public void busy(boolean on) {
         wait.setVisibility(on ? View.VISIBLE : View.GONE);
         for (View b : buttons) b.setEnabled(!on);
     }
@@ -176,7 +176,7 @@ public final class LocalPage {
      * The controller on one of the pages' AlertDialogs, as on the pages: B cancels, the positive and negative buttons show A and B while a controller is
      * connected, the positive one has the first focus (unless a text field has it). Call before show()
      */
-    static void keys(AlertDialog d) {
+    public static void keys(AlertDialog d) {
         Context c = d.getContext();
         boolean pad = Pads.connected(c);
         d.setOnKeyListener((x, code, e) -> {

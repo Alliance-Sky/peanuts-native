@@ -270,7 +270,7 @@ public final class UsersPage {
 
     /**
      * Change picture, Rename, Show saves, Switch to, Remove user. A wide screen puts them in two rows under the cards, a phone one under another in the open
-     * row. Peanuts Online adds the user's Online account row at the box's end
+     * row. The user's Online account row (Nextendo, dev.peanuts.online.OnlineAccount) is the box's end
      */
     private View box(UsersPort.User u) {
         LinearLayout b = new LinearLayout(a);
@@ -295,6 +295,7 @@ public final class UsersPage {
             buttons(b, switchTo);
             buttons(b, remove);
         }
+        PUi.add(b, dev.peanuts.online.OnlineAccount.row(a, u, index, sink, this::refresh), 12);
         return b;
     }
 
@@ -398,6 +399,7 @@ public final class UsersPage {
         PUi.confirmDanger(a, "Remove " + u.name + "?", "Games no longer offer this user. Their saves stay on the phone: each game's Saves tab shows them as a removed "
                 + "user's, to back up, copy to another user or delete.", "Remove", () -> {
             UsersPort.remove(a, u.uid);
+            dev.peanuts.online.OnlineAccount.removed(a, u.uid);   // their Nextendo account: deleted here and revoked
             try { UserPictures.remove(a.getFilesDir(), u.uid); } catch (IOException ignored) { }
             UserImages.removed(a, u.uid);
             focused = null;
@@ -411,6 +413,8 @@ public final class UsersPage {
             if (u == null) { dev.peanuts.ui.Toasts.makeText(a, "There are already " + UsersPort.MAX + " users", Toast.LENGTH_SHORT).show(); return; }
             focused = u.uid;
             refresh();
+            UsersPort.User added = find(u.uid);
+            if (added != null) dev.peanuts.online.OnlineAccount.askAfterAdd(a, added, users.indexOf(added), sink, this::refresh);   // the one question: play online as them?
         });
     }
 
