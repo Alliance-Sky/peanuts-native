@@ -128,4 +128,58 @@ public final class NextendoText {
         if (w.equals("no_application")) return NO_APPLICATION;
         return "The sign-in didn't finish. Nothing changed. Check the internet connection and try again.";
     }
+
+    // ---- A game's page: Peanuts Online's tile and area (online play with Nextendo is one of its sections), and the quick menu's card ----
+    public static final String SECTION = "Online play with Nextendo";
+    public static final String SWITCH = "Online play";
+    public static final String SWITCH_LINE = "The game's own online menu plays on Nextendo, with players worldwide. Off: this game stays offline.";
+    public static String playingAs(String name) { return "Playing as " + name; }
+    public static String playingLine(String account) { return "Nextendo account " + account + ". Who plays is chosen on Home."; }
+    public static String noAccount(String name) { return name + " has no online account."; }
+    public static String version(String required, String installed) {
+        if (installed == null) return "Nextendo plays version " + required + ".";
+        return "Nextendo plays version " + required + ". " + (required.equals(installed) ? "Yours is the same." : "Yours is " + installed + ".");
+    }
+    public static final String VERSION = "Game version";
+    public static String intro(String game) { return game + "'s online mode plays on Nextendo Network, with players worldwide."; }
+
+    /** The way out of a reason: what its button does */
+    public enum Way { NONE, CONNECT, SIGN_IN_AGAIN, BUILD, MODS, NEXTENDO, TURN_ON }
+
+    /** What a game's online state says: the tile's short line, the page's one calm sentence, and its way out (a button's words, or null) */
+    public static final class Say {
+        public final String tile, sentence, action;
+        public final Way way;
+        Say(String tile, String sentence, Way way, String action) { this.tile = tile; this.sentence = sentence; this.way = way; this.action = action; }
+    }
+
+    /**
+     * The state in the player's words, in the order a player fixes things (OnlineRun's): turned off for the game, Nextendo's reason (null: available), then
+     * the mods. user: who plays (Settings › Users' name); account: their Nextendo name (null or blank: not known); expired: their sign-in ran out; mods: how
+     * many mods and cheats are on (0: none, below 0: not known yet); required and installed: the versions (null: not known)
+     */
+    public static Say say(boolean turnedOff, OnlineStatus.Reason reason, int mods, boolean expired, String user, String account, String required, String installed) {
+        if (turnedOff) return new Say("Off for this game", "Online play is off for this game.", Way.TURN_ON, "Turn on");
+        if (reason != null && reason != OnlineStatus.Reason.AVAILABLE) switch (reason) {
+            case NO_APPLICATION: return new Say("Not in this version of Peanuts", NO_APPLICATION, Way.NONE, null);
+            case SIGNED_OUT:
+                return expired ? new Say("Sign in again", user + "'s sign-in to Nextendo ran out.", Way.SIGN_IN_AGAIN, SIGN_IN_AGAIN)
+                               : new Say("Connect an online account", noAccount(user), Way.CONNECT, CONNECT);
+            case NOT_VERIFIED: return new Say("Not on Nextendo right now", "Nextendo doesn't offer online play for this game right now.", Way.NONE, null);
+            case CATALOG_UNKNOWN: return new Say("Checking Nextendo's game list", "Peanuts hasn't read Nextendo's list of games and versions yet. It does with an internet connection.", Way.NONE, null);
+            case NEEDS_UPDATE:
+                return new Say(required == null ? "Needs another version" : "Needs version " + required,
+                        (required == null ? "Nextendo plays another version of this game." : version(required, installed)) + " Import the update, then build the game again.",
+                        Way.BUILD, "Build");
+            case BUILD_UNKNOWN: return new Say("Build the game first", "Peanuts doesn't know this game's build yet. Build it once, then it can go online.", Way.BUILD, "Build");
+            case APP_SUSPENDED: return new Say("Turned away by Nextendo", refused(reason), Way.NONE, null);
+            case DISCORD_NOT_LINKED: return new Say("Nextendo needs your Discord linked", "Nextendo needs a linked Discord account and a checked e-mail address.", Way.NEXTENDO, "Open nextendo.network");
+            case NO_GAME_TOKEN: return new Say("Renewing the online pass", user + "'s online pass needs renewing. Peanuts renews it while it has internet, then the game can go online.", Way.NONE, null);
+            default: break;
+        }
+        if (mods > 0) return new Say("Off while mods or cheats are on",
+                "Online play needs the game without mods and cheats. " + (mods == 1 ? "1 is on." : mods + " are on."), Way.MODS, "Mods & Cheats");
+        boolean named = account != null && !account.isEmpty();
+        return new Say(named ? "Plays online as " + account : "Plays online", "Ready to play online" + (named ? " as " + account : "") + ".", Way.NONE, null);
+    }
 }

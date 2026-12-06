@@ -18,6 +18,7 @@ A new icon: add its layers below, run the script, and use it by name (dev.peanut
 """
 
 import pathlib
+import re
 import sys
 
 STROKE = 1.75
@@ -42,6 +43,20 @@ PEANUT = ("M12 2.5C15 2.5 17 4.6 17 7.2C17 9 16 10.2 15.4 11.2C15 11.9 15 12.4 1
           "C6.4 15.6 7.6 14.4 8.5 13.2C9 12.4 9 11.9 8.6 11.2C8 10.2 7 9 7 7.2C7 4.6 9 2.5 12 2.5Z")
 SEED_TOP = "M12 4.6c1.6 0 2.7 1.1 2.7 2.6S13.6 9.9 12 9.9 9.3 8.7 9.3 7.2 10.4 4.6 12 4.6Z"
 SEED_BOTTOM = "M12 14.1c1.8 0 3.1 1.2 3.1 2.8s-1.3 2.8-3.1 2.8-3.1-1.2-3.1-2.8 1.3-2.8 3.1-2.8Z"
+
+
+def peanut(sx, sy=None):
+    """The peanut scaled about the grid's centre (sx across, sy down; PEANUT has only absolute M, C and Z)"""
+    sy = sx if sy is None else sy
+    xy = iter(re.findall(r"[MCZ]|-?\d*\.?\d+", PEANUT))
+    out = ""
+    for t in xy:
+        if t in "MCZ":
+            out += t
+            continue
+        x, y = 12 + (float(t) - 12) * sx, 12 + (float(next(xy)) - 12) * sy
+        out += ("" if out[-1] in "MC" else " ") + f"{x:.2f} {y:.2f}"
+    return out
 CONTROLLER = ("M7 7h10c2.8 0 4.5 2.5 4.5 6v2.5c0 2.3-1.5 3.5-3 3.5-1.5 0-2.3-1-3-2l-.7-1H9.2l-.7 1"
               "c-.7 1-1.5 2-3 2S2.5 17.8 2.5 15.5V13C2.5 9.5 4.2 7 7 7Z")
 # A device with two screens, the top one wider (the companion, Screens)
@@ -249,6 +264,15 @@ ICONS = {
 
     # Peanuts Online (the game page's tile and area, consent, Who can join)
     "globe": [("s", circle(12, 12, 8.5)), ("s", "M3.5 12h17M12 3.5c2.3 2.4 3.4 5.2 3.4 8.5s-1.1 6.1-3.4 8.5c-2.3-2.4-3.4-5.2-3.4-8.5S9.7 5.9 12 3.5Z")],
+
+    # Play together: the feature marks. Peanuts Local is the nut reaching the devices around it, Peanuts Online the nut with a ring around the world and
+    # a dot on it (the ring: an ellipse 10.2 by 3.5 about the centre, tilted 24° up to the right; its back half stops where it passes behind the nut)
+    "peanuts_local": [("s", peanut(0.64)), ("s", "M18.2 8.6a4.8 4.8 0 0 1 0 6.8M20.3 6.4a7.2 7.2 0 0 1 0 11.2"),
+                      ("s", "M5.8 8.6a4.8 4.8 0 0 0 0 6.8M3.7 6.4a7.2 7.2 0 0 0 0 11.2"),
+                      ("k", "M10.25 8.98a1.75 1.7 0 1 0 3.5 0a1.75 1.7 0 1 0 -3.5 0Z")],
+    "peanuts_online": [("s", peanut(0.74)),
+                       ("s", "M21.32 7.85A10.2 3.5 -24 0 0 16.84 6.89M7.44 10.44A10.2 3.5 -24 0 0 2.68 16.15M2.68 16.15A10.2 3.5 -24 0 0 21.32 7.85"),
+                       ("k", "M3.29 17.19a1.35 1.35 0 1 0 2.7 0a1.35 1.35 0 1 0 -2.7 0Z")],
 }
 
 

@@ -56,6 +56,31 @@ public final class NextendoTextJvmTest {
         check("FR".equals(OnlineStatus.country("", "fr", "US")) && "FR".equals(OnlineStatus.country(null, "FR", "US")), "then the mobile network's");
         check("US".equals(OnlineStatus.country(null, "", "US")), "then the region setting's");
         check(OnlineStatus.country(null, "", "419") == null && OnlineStatus.country() == null, "none: no flag");
+        // the game page's and the quick menu's state: every reason, in the text rules, with its way out
+        List<NextendoText.Say> says = new ArrayList<>();
+        says.add(NextendoText.say(true, null, 0, false, kai, user, "4.0.1", "4.0.1"));
+        for (OnlineStatus.Reason r : OnlineStatus.Reason.values()) for (boolean exp : new boolean[] {false, true})
+            for (String inst : new String[] {null, "4.0.0"}) says.add(NextendoText.say(false, r, 0, exp, kai, user, r == OnlineStatus.Reason.NOT_VERIFIED ? null : "4.0.1", inst));
+        says.add(NextendoText.say(false, OnlineStatus.Reason.NEEDS_UPDATE, 0, false, kai, user, null, null));
+        for (int m : new int[] {-1, 0, 1, 3}) { says.add(NextendoText.say(false, null, m, false, kai, user, "4.0.1", "4.0.1")); says.add(NextendoText.say(false, null, m, false, kai, "", "4.0.1", null)); }
+        for (NextendoText.Say s : says) {
+            rules(s.tile); rules(s.sentence);
+            if (s.action != null) rules(s.action);
+            check((s.action == null) == (s.way == NextendoText.Way.NONE), "a way out has its button and no other: " + s.sentence);
+        }
+        rules(NextendoText.SECTION); rules(NextendoText.SWITCH_LINE); rules(NextendoText.playingAs(kai)); rules(NextendoText.playingLine(user));
+        rules(NextendoText.noAccount(kai)); rules(NextendoText.version("4.0.1", null)); rules(NextendoText.version("4.0.1", "4.0.1")); rules(NextendoText.intro("A game"));
+        check(NextendoText.say(true, OnlineStatus.Reason.SIGNED_OUT, 2, false, kai, null, "4.0.1", null).way == NextendoText.Way.TURN_ON, "turned off comes first");
+        check(NextendoText.say(false, OnlineStatus.Reason.SIGNED_OUT, 2, false, kai, null, "4.0.1", null).way == NextendoText.Way.CONNECT, "then the account, before the mods");
+        check(NextendoText.say(false, OnlineStatus.Reason.SIGNED_OUT, 0, true, kai, user, "4.0.1", null).way == NextendoText.Way.SIGN_IN_AGAIN, "a sign-in that ran out");
+        NextendoText.Say up = NextendoText.say(false, OnlineStatus.Reason.NEEDS_UPDATE, 0, false, kai, user, "4.0.1", "4.0.0");
+        check(up.sentence.contains("4.0.1") && up.sentence.contains("4.0.0") && up.way == NextendoText.Way.BUILD, "the version: " + up.sentence);
+        NextendoText.Say mods = NextendoText.say(false, null, 2, false, kai, user, "4.0.1", "4.0.1");
+        check(mods.way == NextendoText.Way.MODS && mods.sentence.endsWith("2 are on."), "mods: " + mods.sentence);
+        check(NextendoText.say(false, null, 1, false, kai, user, "4.0.1", "4.0.1").sentence.endsWith("1 is on."), "one mod");
+        NextendoText.Say ok = NextendoText.say(false, OnlineStatus.Reason.AVAILABLE, -1, false, kai, user, "4.0.1", null);
+        check(ok.way == NextendoText.Way.NONE && ok.tile.equals("Plays online as kai_k"), "ready: " + ok.tile);
+        check(NextendoText.version("4.0.1", "4.0.1").endsWith("Yours is the same."), "same version");
         System.out.println("ok");
     }
 }
