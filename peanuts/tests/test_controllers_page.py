@@ -59,6 +59,7 @@ class Source(unittest.TestCase):
         self.assertIn('back.setFocusable(false);   // touch: every press of the controller is being tried', src, 'its arrow is touch only')
         self.assertIn('else if (mode != DONE && mode != TEST) { sticksMoved(e); hatNav(e); }', src, 'a D-pad sent as a hat moves nothing there')
         self.assertIn('"Rumble to find"', src, 'the button says what it does')
+        self.assertIn('d.getVendorId() == PadKind.AYN && PadPrefs.kind(d) != PadKind.HANDHELD', src, "a controller AYN's service sends on says why it cannot rumble")
 
     def test_host_lays_the_controllers_map_over(self):
         host = (REPO / 'dm/host/android/input_android.c').read_text(encoding='utf-8')

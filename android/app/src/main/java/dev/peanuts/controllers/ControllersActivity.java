@@ -395,7 +395,7 @@ public final class ControllersActivity extends Activity implements InputManager.
             list.addView(item(s.setUp ? "Set up again" : "Set up", s.setUp ? "Press each button once" : "Not set up yet. Press each button once, about a minute", v -> startWizard(d)));
             list.addView(item("Sticks", "Dead zone " + PadSetup.percent(s.dzLeft) + " and " + PadSetup.percent(s.dzRight), v -> { mode = STICKS; render(); }));
             boolean rumbles = vibrator(d) != null;
-            list.addView(item("Rumble", rumbles ? PadSetup.RUMBLE_NAMES[s.rumble] : "Not on this controller", rumbles ? v -> rumble(d) : null));
+            list.addView(item("Rumble", rumbles ? PadSetup.RUMBLE_NAMES[s.rumble] : sentOnByAyn(d) ? "Not while the AYN Thor's mapping service passes it on" : "Not on this controller", rumbles ? v -> rumble(d) : null));
             list.addView(item("Motion", motionLine(d), null));
             buttons.setFocusedByDefault(true);   // a controller's first press after a touch lands here, not on Back
             if (!buttons.isInTouchMode()) buttons.requestFocus();   // at once: a press right after this must not be undone by a late focus
@@ -491,8 +491,11 @@ public final class ControllersActivity extends Activity implements InputManager.
     private void find(InputDevice d) {
         Vibrator v = vibrator(d);
         if (v != null) v.vibrate(VibrationEffect.createOneShot(400, VibrationEffect.DEFAULT_AMPLITUDE));
-        say(v != null ? "It rumbles now." : "This controller cannot rumble.");
+        say(v != null ? "It rumbles now." : sentOnByAyn(d) ? "No rumble: the AYN Thor's mapping service passes this controller on without it." : "This controller cannot rumble.");
     }
+
+    /** Sent on by the AYN Thor's mapping service: AYN's IDs with the controller's own name. Its copy carries no rumble (docs/reference/services.md) */
+    private static boolean sentOnByAyn(InputDevice d) { return d.getVendorId() == PadKind.AYN && PadPrefs.kind(d) != PadKind.HANDHELD; }
 
     private void change() {
         List<InputDevice> ds = new ArrayList<>();
