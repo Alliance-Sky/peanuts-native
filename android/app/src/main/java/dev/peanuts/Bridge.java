@@ -52,6 +52,12 @@ public final class Bridge {
     public static native int amiiboPlace(String desc);
     /** Takes the amiibo off the stand, and the one placed in advance */
     public static native void amiiboRemove();
+    /** Online play's state while a game runs (the online host, dm/peanuts/net): "tls_ok N tls_failed N connect_failed N", TLS handshakes to Nextendo's servers that
+     *  finished or failed, and connects to them that failed */
+    public static native String onlineState();
+    /** onlineState(), or "" when the host does not have it or is not loaded */
+    public static String onlineStateSafe() { try { return onlineState(); } catch (UnsatisfiedLinkError e) { return ""; } }
+
     /** amiiboStatus(), or "" when the host does not have it or is not loaded */
     public static String amiiboStatusSafe() { try { return amiiboStatus(); } catch (UnsatisfiedLinkError e) { return ""; } }
     /** amiiboPlace(desc), or 0 when the host does not have it */

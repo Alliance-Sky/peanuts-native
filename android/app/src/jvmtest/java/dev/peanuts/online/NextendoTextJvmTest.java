@@ -86,6 +86,16 @@ public final class NextendoTextJvmTest {
         NextendoText.Say ok = NextendoText.say(false, OnlineStatus.Reason.AVAILABLE, -1, false, kai, user, "4.0.1", null);
         check(ok.way == NextendoText.Way.NONE && ok.tile.equals("Plays online as kai_k"), "ready: " + ok.tile);
         check(NextendoText.version("4.0.1", "4.0.1").endsWith("Yours is the same."), "same version");
+        NextendoText.Say some = NextendoText.say(false, null, NextendoText.SOME, false, kai, user, "4.0.1", null);
+        rules(some.sentence);
+        check(some.sentence.endsWith("without mods and cheats.") && some.way == NextendoText.Way.MODS, "mods on, count not known: " + some.sentence);
+        check(NextendoText.connection("tls_ok 2 tls_failed 1 connect_failed 0") == NextendoText.Connection.CONNECTED, "one finished handshake is connected");
+        check(NextendoText.connection("tls_ok 0 tls_failed 0 connect_failed 3") == NextendoText.Connection.NO_ANSWER, "failures alone: no answer");
+        check(NextendoText.connection("") == NextendoText.Connection.WAITING && NextendoText.connection(null) == NextendoText.Connection.WAITING
+                && NextendoText.connection("tls_ok x") == NextendoText.Connection.WAITING, "nothing yet, no host, garbage: waiting");
+        for (NextendoText.Connection cn : NextendoText.Connection.values()) { rules(cn.pill); rules(cn.line); }
+        for (String x : new String[] {NextendoText.CARD_ON, NextendoText.CARD_OFF, NextendoText.RESTART, NextendoText.RESTART_LINE, NextendoText.SIGN_IN_FIRST,
+                NextendoText.cardAccount(user), NextendoText.cardAccount(null), NextendoText.cardFlag("Germany"), NextendoText.cardFlag(null)}) rules(x);
         System.out.println("ok");
     }
 }

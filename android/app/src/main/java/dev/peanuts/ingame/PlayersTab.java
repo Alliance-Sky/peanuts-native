@@ -49,7 +49,15 @@ import dev.peanuts.local.RoomState;
 public final class PlayersTab extends LinearLayout {
     static final long POLL_MS = 500;   // CONTRACT C2: readers poll at most twice a second
 
+    /** The card above Local's part: the quick menu's Online card (OnlineCard.CARD, which ModsPanel hands in, so this tab compiles without Nextendo's classes) */
+    public interface Card {
+        /** What the card shows now, for the rebuild key; null: no card */
+        String key();
+        View view(Context c);
+    }
+
     private final Consumer<View> style;
+    private final Card card;
     private final int confirm, back;   // the controller's keys in the panel (the game's A and B, InGamePanel.keys), for the room code's dialog
     private final Runnable tick = this::tick;
     private RoomState room = RoomState.NONE;
@@ -63,14 +71,18 @@ public final class PlayersTab extends LinearLayout {
     private String codeLine;         // before a room: what the last typed room code did (LocalGame.join); null none
     private boolean codeBad;
 
-    /** The tab into the panel's box; style: the panel's look over views added after the build (ModsPanel.style); keys: the panel's confirm and back keys */
-    public static void fill(Context c, LinearLayout box, Consumer<View> style, int[] keys) {
-        box.addView(new PlayersTab(c, style, keys), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    /**
+     * The tab into the panel's box; style: the panel's look over views added after the build (ModsPanel.style); keys: the panel's confirm and back keys;
+     * card: the card above Local's part (null: none)
+     */
+    public static void fill(Context c, LinearLayout box, Consumer<View> style, int[] keys, Card card) {
+        box.addView(new PlayersTab(c, style, keys, card), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
-    private PlayersTab(Context c, Consumer<View> style, int[] keys) {
+    private PlayersTab(Context c, Consumer<View> style, int[] keys, Card card) {
         super(c);
         this.style = style;
+        this.card = card;
         confirm = keys[0];
         back = keys[1];
         setOrientation(VERTICAL);
@@ -133,7 +145,9 @@ public final class PlayersTab extends LinearLayout {
         }
         boolean before = LocalStart.ready() && !r.inRoom();   // a run started without choosing, no room yet: the game's own local play makes or finds it
         boolean wifi = !before || LanAddress.of(getContext()) != null;
-        String key = (before ? nearbyKey() + "\n" + wifi + "\n" : "") + PlayersList.key(r) + "\n" + (asking != null ? asking.index : -1) + "\n" + result + "\n" + resultBad + "\n" + joined;
+        String top = card == null ? null : card.key();
+        boolean online = top != null, local = LocalStart.on() || r.present;   // a game Nextendo knows: its Online card; Local's part only with Local
+        String key = (online ? top + "\n" : "") + (before ? nearbyKey() + "\n" + wifi + "\n" : "") + PlayersList.key(r) + "\n" + (asking != null ? asking.index : -1) + "\n" + result + "\n" + resultBad + "\n" + joined;
         if (key.equals(shownKey)) return;
         shownKey = key;
 
@@ -141,10 +155,20 @@ public final class PlayersTab extends LinearLayout {
         Object at = f != null ? f.getTag() : null;   // the controller's place (a row's or a button's tag), to put it back after the rebuild
         removeAllViews();
         Context c = getContext();
+        if (online) {
+            View v = card.view(c);   // its fresh check changes the card's key: the next read builds the tab again
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = Look.dp(c, 6);
+            lp.bottomMargin = Look.dp(c, local ? 10 : 0);
+            addView(v, lp);
+            if (styled && style != null) style.accept(v);
+        }
         String code = r.host && r.inRoom() ? roomCode(c, r) : null;
         if (code != null) add(codeCard(c, code));
         String state = PlayersList.state(r);
-        if (before) {
+        if (!local) {
+            // a start of a game without Local: the Online card alone
+        } else if (before) {
             nearby(c, r, wifi);
         } else if (state != null) {
             TextView t = text(c, state, 15, Look.TEXT, true);
