@@ -454,6 +454,15 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Found on:** [The Legend of Zelda: Link's Awakening](../../dm/games/01006BB00C6F0000/README.md) on an AYN Thor.
 <!-- PEANUTS end -->
 
+<!-- PEANUTS begin: a controller AYN's mapping service sends on -->
+### A controller sent on by AYN's mapping service had two set-ups
+
+- **Symptom:** (Android) on the AYN Thor a Switch Pro Controller set up on the Controllers page (Settings › Controls › Controllers) while it was the first controller connected was not set up when it came as the second, and the other way round. Connected first, before any set-up, its A lit the drawing's bottom button and B the right one.
+- **Cause:** AYN's key mapping service (com.odin.mapping) takes the first external controller that connects, hides it and sends its input on through a device of its own with AYN's vendor and product ID (2020:0111, USB) and the controller's name; a controller connected after it comes as it is. A set-up was kept per vendor, product and name, so one controller had two. The service sends by letter (a Pro's A as `BTN_SOUTH`, which `Vendor_2020_Product_0111.kl` makes `BUTTON_A`), as the Pro's own key layout does (`BTN_EAST`, `Vendor_057e_Product_2009.kl`, also `BUTTON_A`), but the drawing took Android's names as positions (`BUTTON_A` the bottom button) for a controller under AYN's IDs.
+- **Fix:** `PadSetup.key` is the controller's name (vendor and product only for a device without one), so both ways in find the same set-up. `PadSetup.defaultParts` starts a Nintendo-style drawing (Pro, Joy-Con) under AYN's IDs with its letters in place, as for a Pro that comes directly. Tests: `ControllerPageJvmTest`.
+- **Found on:** an AYN Thor (Android 13), a Switch Pro Controller registered through Android's uinput with its real name and IDs (`getevent`: A, B, X, Y arrive as `BTN_SOUTH`, `BTN_EAST`, `BTN_NORTH`, `BTN_WEST` connected first, as `BTN_EAST`, `BTN_SOUTH`, `BTN_NORTH`, `BTN_WEST` connected second). Not yet seen with a real Bluetooth controller.
+<!-- PEANUTS end -->
+
 ### The phone's motion in the picture's frame
 
 - **Symptom:** on iPhone Duo's inner display the phone's gyro is turned a quarter turn: tilting up and down moves the pointer left and right, and the other way round ([GitHub issue #569](https://github.com/seedds/nxnative/issues/569)); the outer display is right.
