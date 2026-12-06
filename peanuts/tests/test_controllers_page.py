@@ -39,6 +39,7 @@ class Source(unittest.TestCase):
         self.assertIn('if (first) step(code == KeyEvent.KEYCODE_BUTTON_L1 ? -1 : 1);', src, 'L and R change the player')
         self.assertIn('b.setFocusable(false); row.addView(b, spaced(row));', src, "the set-up's buttons are for touch: every controller press is an answer, 8 dp apart")
         self.assertIn('bananas.setRunning(true);', src, "the theme's background moves, as on the other pages")
+        self.assertIn('((View) content.getParent()).setFocusable(false);', src, 'a controller press never frames the whole screen (the scroll view) when nothing is focusable')
         self.assertIn('at >= settleUntil && now - at < HELD_MS', src, 'a press held, repeated or begun before the step is no answer')
         self.assertIn('SETTLE_MS = 700', src)
         self.assertIn('"Button mapping for every game"', src, "the mapping every game starts from stays visible and can be reset")

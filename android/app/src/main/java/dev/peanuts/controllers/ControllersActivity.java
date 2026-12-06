@@ -273,6 +273,7 @@ public final class ControllersActivity extends Activity implements InputManager.
         pageDown.clear();
         frame.removeViews(1, frame.getChildCount() - 1);
         content = PUi.page(this, frame, land() ? 960 : 760);
+        ((View) content.getParent()).setFocusable(false);   // the scroll view: with nothing to focus (the set-up's buttons are touch only) a press framed the whole screen
         switch (mode) {
             case BUTTONS: renderButtons(); break;
             case STICKS: renderSticks(); break;
