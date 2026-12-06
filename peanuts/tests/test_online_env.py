@@ -24,7 +24,7 @@ class Wiring(unittest.TestCase):
         t = ACTIVITY.read_text(encoding='utf-8')
         i = t.index('    private void start() {')
         body = t[i:t.index('List<String> env = new ArrayList<>(List.of(', i)]
-        for src in ('AdvancedSettings.lines(', 'userEnv(new File(files, "env.txt"))', 'dev.peanuts.local.LocalStart.lines(this, id, LinkPlay.env(', 'envLines(Prefs.gameEnv(', 'userEnv(new File(files, "env-" + id'):   # Link Play's lines pass through LocalStart (a Local start's in their place)
+        for src in ('AdvancedSettings.lines(', 'userEnv(new File(files, "env.txt"))', 'dev.peanuts.play.PlayMode.lines(this, id, LinkPlay.env(', 'envLines(Prefs.gameEnv(', 'userEnv(new File(files, "env-" + id'):   # Link Play's lines pass through PlayMode (a Local start's in their place)
             self.assertRegex(body, r'guard\(' + re.escape(src), src)
 
 
