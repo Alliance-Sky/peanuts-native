@@ -9,7 +9,6 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
-import android.widget.GridLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -24,6 +23,7 @@ import dev.nxnative.android.R;
 import dev.peanuts.ui.Feel;
 import dev.peanuts.ui.PUi;
 import dev.peanuts.users.Bottom;
+import dev.peanuts.users.TileGrid;
 import dev.peanuts.users.UserPictures;
 
 /**
@@ -77,27 +77,18 @@ public final class MiiActivity extends Activity {
         PUi.add(content, PUi.small(this, "Games that ask for a Mii show yours first, then the six default Miis. A game started after a change sees it."), 0);
         if (!MiiGl.available(this))
             PUi.add(content, PUi.card(this), 12).addView(PUi.body(this, "Your firmware's Mii parts are missing, so the Miis show as letters. Add your firmware under Console in Settings to see their faces."));
-        GridLayout grid = new GridLayout(this);
-        grid.setColumnCount(Bottom.columns(this, wide ? 136 : 100, 5, 0, 8));   // as many as fit: nothing beside the grid on one screen any more
-        if (miis.size() < MiiStore.MAX_MIIS) { grid.addView(newMii(), cell()); grid.addView(importCard(), cell()); }
+        TileGrid grid = new TileGrid(this, wide ? 136 : 100, 10, 8);   // its columns from its own width: no tile cut at the edge
+        if (miis.size() < MiiStore.MAX_MIIS) { grid.addView(newMii()); grid.addView(importCard()); }
         View focus = null;
         for (MiiStore.Mii m : miis) {
             View c = card(m);
-            grid.addView(c, cell());
+            grid.addView(c);
             if (MiiStore.hex(m.createId).equals(focused)) focus = c;
         }
         PUi.add(content, grid, 12);
         if (focus != null) { View f = focus; f.setFocusedByDefault(true); f.post(f::requestFocus); }   // the first D-pad press lands on it, not on Back
         bottom.set(Bottom.onSecondScreen(this) ? this::actions : null);   // one screen: a tap edits, the editor's menu copies and deletes; no second card
         Feel.page(content, 1);
-    }
-
-    private GridLayout.LayoutParams cell() {
-        GridLayout.LayoutParams lp = new GridLayout.LayoutParams(GridLayout.spec(GridLayout.UNDEFINED), GridLayout.spec(GridLayout.UNDEFINED));
-        lp.width = PUi.dp(this, wide ? 136 : 100);
-        int h = PUi.dp(this, 5);
-        lp.setMargins(h, h, h, h);
-        return lp;
     }
 
     private static GradientDrawable cardBg(Context c, boolean on) {
@@ -271,6 +262,7 @@ public final class MiiActivity extends Activity {
     private View actions(Context c) {
         LinearLayout col = new LinearLayout(c);
         col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.CENTER_VERTICAL);   // the second screen's middle, as Picture's pick: no empty half under it
         int p = PUi.dp(c, 16);
         col.setPadding(p, p, p, p);
         MiiStore.Mii m = focused != null ? find(focused) : null;

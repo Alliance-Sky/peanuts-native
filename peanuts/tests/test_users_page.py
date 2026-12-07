@@ -123,6 +123,27 @@ class OneScreen(unittest.TestCase):
         pic = (USERS / 'PictureActivity.java').read_text(encoding='utf-8')
         self.assertIn('barHolder.addView(bar());', pic)   # the background and Use this picture on the page
 
+    def test_grids_fit_their_own_width(self):
+        """Picture and Miis take their columns from the grid's own width (the Thor's top screen cut Picture's fourth column beside the panel)"""
+        for page in (USERS / 'PictureActivity.java', self.MII / 'MiiActivity.java'):
+            src = page.read_text(encoding='utf-8')
+            self.assertIn('new TileGrid(this, wide ? ', src, page.name)
+            self.assertNotIn('GridLayout', src, page.name)
+        grid = (USERS / 'TileGrid.java').read_text(encoding='utf-8')
+        self.assertIn('cols = columns(w, min, gap, max);', grid)
+        self.assertIn('tile = Math.max(0, (w - gap * (cols - 1)) / cols);', grid)   # the width shared out: even gaps, nothing past the edge
+        who = (USERS / 'WhoPlaysActivity.java').read_text(encoding='utf-8')
+        self.assertIn('new TileGrid(this, 140, 18, 8).centred()', who)   # Who's playing?: every user on the screen, not a strip that cuts the next card
+        self.assertNotIn('HorizontalScrollView', who)
+
+    def test_picture_panel_fills_the_height(self):
+        """A wide screen: the panel beside the pictures is the page's height, the pick big at its top and Use this picture at its foot"""
+        pic = (USERS / 'PictureActivity.java').read_text(encoding='utf-8')
+        self.assertIn('card.addView(preview, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));', pic)
+        self.assertIn('wide ? ViewGroup.LayoutParams.MATCH_PARENT : ViewGroup.LayoutParams.WRAP_CONTENT', pic)
+        self.assertLess(pic.index('PUi.add(card, edit, 12);'), pic.index('PUi.add(card, use, 8);'))
+        self.assertIn('showPreview();\n    }', pic)   # every change of the pick or its background redraws the preview
+
 
 if __name__ == '__main__':
     unittest.main()

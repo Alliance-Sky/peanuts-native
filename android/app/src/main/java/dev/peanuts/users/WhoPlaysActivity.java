@@ -146,29 +146,21 @@ public final class WhoPlaysActivity extends Activity {
                 : (name != null ? name : "This game") + " keeps a save for each user.", 14, R.color.bn_text_2, 400);
         sub.setGravity(Gravity.CENTER);
         PUi.add(col, sub, 4, PUi.wrap());
-        android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
-        hs.setHorizontalScrollBarEnabled(false);
-        hs.setClipToPadding(false);
-        hs.setClipChildren(false);   // the picked card is drawn a little larger than its place
+        TileGrid grid = new TileGrid(this, 140, 18, 8).centred();   // every user on the screen, in rows the width holds (two on a phone held upright): no card cut at the edge
+        grid.setClipChildren(false);   // the picked card is drawn a little larger than its place
+        grid.setClipToPadding(false);
         col.setClipChildren(false);
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setClipChildren(false);
-        row.setClipToPadding(false);
-        row.setPadding(PUi.dp(this, 12), PUi.dp(this, 12), PUi.dp(this, 12), PUi.dp(this, 12));
-        hs.addView(row);
+        grid.setPadding(PUi.dp(this, 12), PUi.dp(this, 12), PUi.dp(this, 12), PUi.dp(this, 12));
         View focus = null;
         for (int i = 0; i < users.size(); i++) {
             UsersPort.User u = users.get(i);
             View c = card(u, i);
-            LinearLayout.LayoutParams lp = PUi.wrap();
-            if (i > 0) lp.leftMargin = PUi.dp(this, 18);
-            row.addView(c, lp);
+            grid.addView(c);
             if (u.uid.equals(picked)) focus = c;
         }
-        LinearLayout.LayoutParams lp = PUi.wrap();
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = PUi.dp(this, 20);
-        col.addView(hs, lp);
+        col.addView(grid, lp);
         alwaysHolder = new LinearLayout(this);
         alwaysHolder.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(getResources().getConfiguration().screenWidthDp >= 600 ? PUi.dp(this, 480) : ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -177,7 +169,10 @@ public final class WhoPlaysActivity extends Activity {
         always();
         if (focus != null) { View f = focus; f.post(f::requestFocus); }
         Feel.page(col, 0);
-        return col;
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);   // two rows of users and more are taller than the Thor's top screen
+        scroll.setFillViewport(true);
+        scroll.addView(col, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return scroll;
     }
 
     private static GradientDrawable cardBg(Context c, boolean on) {
@@ -194,7 +189,7 @@ public final class WhoPlaysActivity extends Activity {
         c.setFocusable(true);
         c.setClickable(true);
         c.setContentDescription(u.name);
-        c.addView(UserFace.box(this, u.name, UserPictures.of(getFilesDir(), u.uid, index), 150, 14, false));
+        c.addView(UserFace.box(this, u.name, UserPictures.of(getFilesDir(), u.uid, index), 120, 14, true));   // the tile's width, as the Users page's cards
         TextView n = PUi.text(this, u.name, 18, R.color.bn_text, 700);
         n.setPadding(0, PUi.dp(this, 6), 0, 0);
         c.addView(n, PUi.wrap());
