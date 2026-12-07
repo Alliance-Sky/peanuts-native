@@ -1,10 +1,9 @@
 # dm/peanuts/net: online play on Nextendo Network
 
 Games go online on [Nextendo Network](https://nextendo.network), the community replacement for Nintendo's online
-services. Off unless `PN_ONLINE=1` is in the host's environment, which only the launcher writes, and then only for a game build it is verified
-on: `g_verified` in `pn_net.c`, by main's build ID (today Mario Kart 8 Deluxe 4.0.1 and Animal Crossing: New Horizons 3.0.3).
-Any other game stays offline with a
-`[RED]` line until it is tried with `PN_ONLINE_UNVERIFIED=1` and added there. Off, every network call keeps
+services. Off unless `PN_ONLINE=1` is in the host's environment, which only the launcher writes, and then only for a game whose profile
+has an `online_play` row, at the one version Nextendo's signed game catalog accepts (`dev.peanuts.online.NextendoCatalog`). The host
+keeps no list of games: with `PN_ONLINE=1` and the account, the run is online. Off, every network call keeps
 upstream's offline answers (`dm/host/hle_net.c`, `hle_offline.c`, `hle_account.c`). Upstream's local wireless over IP (`DM_COOP`,
 `hle_coop.c`) replaces the same socket calls, so with `DM_COOP` set online play stays off for the run (a `[RED]` line says so).
 
@@ -92,8 +91,7 @@ game or a pack brings can start networking or stand in for the account. `PN_NET_
 
 | Key | Meaning |
 |---|---|
-| `PN_ONLINE=1` | online on, for the verified game builds |
-| `PN_ONLINE_UNVERIFIED=1` | with `PN_ONLINE=1`: online on for any game, to try one that is not verified yet |
+| `PN_ONLINE=1` | online on (the launcher writes it for a game and version its signed catalog accepts) |
 | `PN_NET_TRACE=1` | every socket and ssl call on the game's connections, with its result and the game's call site |
 | `PN_NEXTENDO_SERVER`, `PN_NEXTENDO_NAT` | the redirect's addresses (default: Nextendo Network's) |
 | `PN_NEXTENDO_PIN` | more pinned server keys, each for one host: `host=key`, comma-separated (the key: SHA-256 of the SubjectPublicKeyInfo, 64 hex digits), for a Nextendo server whose self-signed key changed |

@@ -38,35 +38,22 @@ int dm_sk_poll(void *fds, uint64_t n, int ms);                                  
 int dm_sk_select(int nfds, const uint64_t *r, const uint64_t *w, const uint64_t *e, const int64_t *tv);
 
 // ---------- the switch and the table ----------
-// The game builds online play is verified on, by main's build ID (module_t.build_id, from the rewriter's fixups header): a build that reached Nextendo's
-// login, its online menu and races with other players (README.md, "Status"). PN_ONLINE=1 turns online play on for these alone; every other game, and every
-// other build of these, stays offline with a [RED] line, until it is tried with PN_ONLINE_UNVERIFIED=1 and added here.
-static const struct { const char *main, *what; } g_verified[] = {
-    {"158c0c7399aabd7bf83795c2ef3484c7", "Mario Kart 8 Deluxe 4.0.1"},
-    {"ff1d1c05670db6021c85b624a710b963", "Animal Crossing: New Horizons 3.0.3"},
-};
-static const char *verified(const char *build) {
-    for (unsigned i = 0; i < sizeof g_verified / sizeof *g_verified; i++) if (!strcasecmp(build, g_verified[i].main)) return g_verified[i].what;
-    return NULL;
-}
+// Which game, and which version of it, plays online is the launcher's call, not the host's: PN_ONLINE=1 reaches the host only from the launcher (GameActivity.guard
+// refuses it, and every PN_NEXTENDO_* line, from any file or setting), and the launcher writes it only for a game whose profile has an online_play row, at the one version
+// Nextendo's signed game catalog accepts (dev.peanuts.online.NextendoCatalog). So the host keeps no list of games: no account, no online; with one, online for this run
 int pn_online(void) {
     static _Atomic int v = -1;
     int x = atomic_load(&v);
     if (x < 0) {
-        const char *e = getenv("PN_ONLINE"), *coop = getenv("DM_COOP"), *any = getenv("PN_ONLINE_UNVERIFIED"), *build = dm_main_build();
+        const char *e = getenv("PN_ONLINE"), *coop = getenv("DM_COOP");
         const char *pid = getenv("PN_NEXTENDO_PID"), *tok = getenv("PN_NEXTENDO_TOKEN");
         int want = e && e[0] == '1', account = pid && *pid && tok && *tok;   // no account, no online: the launcher sends none without one, and the host does not go on without it
-        if (want && !*build) return 0;   // main is not mapped yet: ask again later (symbols are bound once every module is mapped)
-        const char *game = want ? verified(build) : NULL;
-        int tryit = want && !game && any && any[0] == '1';
         int clash = want && coop && *coop && strcmp(coop, "off") && strcmp(coop, "0");
-        x = want && account && (game || tryit) && !clash;
+        x = want && account && !clash;
         if (atomic_exchange(&v, x) < 0) {   // the first caller logs
             if (want && !account) LOG("[RED] online: PN_ONLINE=1 without a Nextendo account (PN_NEXTENDO_PID, PN_NEXTENDO_TOKEN): online play stays off for this run");
             else if (clash) LOG("[RED] online: PN_ONLINE=1 and DM_COOP are both set; they replace the same socket calls, so online play stays off for this run (local wireless over IP is on)");
-            else if (want && !game && !tryit) LOG("[RED] online: PN_ONLINE=1, but online play is not verified for this game's build (main %s), so it stays offline (PN_ONLINE_UNVERIFIED=1 tries it)", build);
-            else if (tryit) LOG("[RED] online: PN_ONLINE_UNVERIFIED=1: online play for a build it is not verified on (main %s)", build);
-            else if (x) LOG("online: PN_ONLINE=1 for %s: the network hooks of dm/peanuts/net replace upstream's offline ones", game);
+            else if (x) LOG("online: PN_ONLINE=1: the network hooks of dm/peanuts/net replace upstream's offline ones");
         }
     }
     return x;
