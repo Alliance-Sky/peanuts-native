@@ -27,19 +27,22 @@ public final class NextendoTextJvmTest {
         }
         String kai = "Kai", user = "kai_k";
         all.add(NextendoText.connected(user)); all.add(NextendoText.connected("")); all.add(NextendoText.expired(user));
-        all.add(NextendoText.refused(OnlineStatus.Reason.DISCORD_NOT_LINKED)); all.add(NextendoText.refused(OnlineStatus.Reason.APP_SUSPENDED));
+        for (OnlineStatus.Reason r : OnlineStatus.Reason.values()) if (r.refusal()) all.add(NextendoText.refused(r));
         all.add(NextendoText.rowSpoken(NextendoText.connected(user), NextendoText.DISCONNECT));
         all.add(NextendoText.askTitle(kai)); all.add(NextendoText.askText(kai));
         all.add(NextendoText.doneTitle(kai)); all.add(NextendoText.doneLine(kai, user)); all.add(NextendoText.doneLine(kai, null));
         all.add(NextendoText.flagTitle("Germany")); all.add(NextendoText.flagLine(kai)); all.add(NextendoText.onNextendo(user)); all.add(NextendoText.onNextendo(""));
         all.add(NextendoText.phoneFlag("Germany")); all.add(NextendoText.phoneFlag(null)); all.add(NextendoText.failTitle(kai));
         String[] whys = {"timeout", "denied", "mismatch", "no_tokens", "no_game_token:HTTP_403", "no_game_token:DISCORD_NOT_LINKED", "no_game_token:APP_SUSPENDED",
-            "busy", "no_application", "network", "cancelled", null};
+            "no_game_token:ONLINE_ELSEWHERE", "no_game_token:NOT_GRANTED", "wait", "busy", "no_application", "network", "cancelled", null};
         for (String w : whys) all.add(NextendoText.failLine(w));
         check(all.size() > 40, "strings found: " + all.size());
         for (String s : all) { check(s != null && !s.isEmpty(), "an empty string"); rules(s); }
 
-        check(NextendoText.refused(OnlineStatus.Reason.SIGNED_OUT) == null && NextendoText.refused(null) == null, "only the two refusals have a line");
+        for (OnlineStatus.Reason r : OnlineStatus.Reason.values()) check((NextendoText.refused(r) != null) == r.refusal(), r + ": a line for each of Nextendo's refusals, none else");
+        check(NextendoText.failLine("no_game_token:EMAIL_NOT_VERIFIED").contains("e-mail") && NextendoText.failLine("no_game_token:ONLINE_ELSEWHERE").contains("another device"), "each refusal its own words");
+        check(NextendoText.failLine("no_game_token:NOT_GRANTED").contains("online pass"), "no reason of Nextendo's: the pass");
+        check(NextendoText.failLine("wait").contains("wait"), "Nextendo's rate limit");
         check(NextendoText.failLine("denied").contains("Nothing changed"), "a refused sign-in changed nothing");
         check(NextendoText.failLine("no_game_token:DISCORD_NOT_LINKED").contains("Discord"), "Discord's refusal says what to do");
         check(NextendoText.failLine("network").contains("internet"), "anything else points at the connection");

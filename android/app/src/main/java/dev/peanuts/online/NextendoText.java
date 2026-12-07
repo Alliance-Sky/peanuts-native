@@ -20,11 +20,21 @@ public final class NextendoText {
     /** The row's line when the sign-in ran out (Nextendo.expired) */
     public static String expired(String username) { return connected(username) + ". The sign-in ran out."; }
 
-    /** The row's second line for a refusal Nextendo gave the account (Nextendo.refused); null for none */
+    /** The row's second line for a refusal Nextendo gave the account or this application (Nextendo.refused); null for none */
     public static String refused(OnlineStatus.Reason r) {
-        if (r == OnlineStatus.Reason.DISCORD_NOT_LINKED) return "Nextendo needs a linked Discord account and a checked e-mail address. Add them on nextendo.network.";
-        if (r == OnlineStatus.Reason.APP_SUSPENDED) return "Nextendo turned this version of Peanuts away for now.";
-        return null;
+        if (r == null) return null;
+        switch (r) {
+            case APP_SUSPENDED: return "Nextendo turned this version of Peanuts away for now.";
+            case APP_BLOCKED: return "This Nextendo account blocked Peanuts. Allow it again under the account's apps on nextendo.network.";
+            case EMAIL_NOT_VERIFIED: return "Nextendo needs a confirmed e-mail address. Confirm it on nextendo.network.";
+            case DISCORD_NOT_LINKED: return "Nextendo needs a linked Discord account. Link it on nextendo.network.";
+            case ACCOUNT_SUSPENDED: return "Nextendo suspended this account. nextendo.network says more.";
+            case ACCOUNT_CLOSED: return "This Nextendo account is closed. Connect another one.";
+            case ACCOUNT_UNKNOWN: return "Nextendo doesn't know this account anymore. Sign in again.";
+            case ONLINE_ELSEWHERE: return "This Nextendo account plays online on another device right now. Here it works a few minutes after that game ends.";
+            case ACCOUNT_REFUSED: return "Nextendo holds this account back from online play right now. nextendo.network says why.";
+            default: return null;
+        }
     }
 
     /** TalkBack: the row in one sentence */
@@ -76,17 +86,18 @@ public final class NextendoText {
 
     /**
      * The failure's line from Nextendo.signIn's answer (its own words go to the log; these are the player's): the browser's sign-in turned down or not
-     * matching, no answer in time, signed in without a game pass (with Nextendo's reason when it gave one), another sign-in open, no application in this
-     * build, or no connection. Nothing changed in each case but the game pass one
+     * matching, no answer in time, signed in without a game pass (with Nextendo's reason when it gave one), another sign-in open, Nextendo's request to
+     * wait, no application in this build, or no connection. Nothing changed in each case but the game pass one
      */
     public static String failLine(String why) {
         String w = why == null ? "" : why;
         if (w.equals("timeout")) return "The browser didn't answer within 5 minutes. Nothing changed.";
         if (w.startsWith("no_game_token")) {
-            if (w.endsWith(OnlineStatus.Reason.DISCORD_NOT_LINKED.name())) return refused(OnlineStatus.Reason.DISCORD_NOT_LINKED);
-            if (w.endsWith(OnlineStatus.Reason.APP_SUSPENDED.name())) return refused(OnlineStatus.Reason.APP_SUSPENDED);
-            return "Signed in, but Nextendo gave no online pass yet. Try again in a moment.";
+            String line = null;
+            try { line = refused(OnlineStatus.Reason.valueOf(w.substring(w.indexOf(':') + 1))); } catch (IllegalArgumentException e) { /* no reason of Nextendo's */ }
+            return line != null ? line : "Signed in, but Nextendo gave no online pass yet. Try again in a moment.";
         }
+        if (w.equals("wait")) return "Nextendo asked Peanuts to wait a moment. Try again in a minute. Nothing changed.";
         if (w.equals("busy")) return "Another sign-in is still open. Finish it in the browser first.";
         if (w.equals("denied") || w.equals("mismatch") || w.equals("no_tokens")) return "The sign-in didn't finish in the browser. Nothing changed.";
         if (w.equals("no_application")) return NO_APPLICATION;

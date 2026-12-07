@@ -29,7 +29,7 @@ class Wiring(unittest.TestCase):
     def test_fail_lines_know_every_answer(self):
         n = src(ONLINE / 'Nextendo.java')
         answers = dict(re.findall(r'\b([A-Z_]+) = "([a-z_]+)"', n[n.index('public static final String CANCELLED'):n.index('// ---- What the frontend asks')]))
-        self.assertEqual(set(answers), {'CANCELLED', 'NO_APPLICATION', 'BUSY', 'TIMEOUT', 'DENIED', 'MISMATCH', 'NO_TOKENS', 'NO_GAME_TOKEN', 'NETWORK'})
+        self.assertEqual(set(answers), {'CANCELLED', 'NO_APPLICATION', 'BUSY', 'TIMEOUT', 'DENIED', 'MISMATCH', 'NO_TOKENS', 'NO_GAME_TOKEN', 'NETWORK', 'WAIT'})
         t = src(ONLINE / 'NextendoText.java')
         fail = t[t.index('    public static String failLine(String why) {'):]
         for name, word in answers.items():

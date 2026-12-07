@@ -54,7 +54,7 @@ public final class Nextendo {
 
     // ---- signIn's answers (done gets null when signed in) ----
     public static final String CANCELLED = "cancelled", NO_APPLICATION = "no_application", BUSY = "busy", TIMEOUT = "timeout", DENIED = "denied",
-            MISMATCH = "mismatch", NO_TOKENS = "no_tokens", NO_GAME_TOKEN = "no_game_token", NETWORK = "network";   // CANCELLED to MISMATCH: NextendoSignIn's own words
+            MISMATCH = "mismatch", NO_TOKENS = "no_tokens", NO_GAME_TOKEN = "no_game_token", NETWORK = "network", WAIT = "wait";   // CANCELLED to MISMATCH: NextendoSignIn's own words
 
     /** The account's rules with this phone's records, one for the process */
     static NextendoAccount core(Context c) {
@@ -246,7 +246,7 @@ public final class Nextendo {
 
     private static String runSignIn(Activity a, Context app, String uid) throws IOException {
         NextendoAccount acct = core(app);
-        if (acct.api.waiting()) return NETWORK;
+        if (acct.api.waiting()) return WAIT;
         long started = acct.signInGen(uid);   // a Disconnect or Remove user while the browser is open: the answer keeps nothing
         try (NextendoSignIn si = new NextendoSignIn(new SecureRandom())) {
             signing = si;
@@ -259,8 +259,8 @@ public final class Nextendo {
             toFront(a);   // Android 15 and later cut the network of an app behind the browser: Peanuts comes back before the code is spent
             NextendoAccount.Answer t = exchangeInFront(acct, uid, started, answer.code, si.redirect, si.verifier);
             if (t.outcome == NextendoAccount.Outcome.SIGNED_OUT) return NextendoSignIn.CANCELLED;
-            if (!t.ok()) return t.outcome == NextendoAccount.Outcome.WAITING || t.outcome == NextendoAccount.Outcome.NETWORK
-                    || t.outcome == NextendoAccount.Outcome.UNAVAILABLE ? NETWORK : NO_TOKENS;
+            if (!t.ok()) return t.outcome == NextendoAccount.Outcome.WAITING ? WAIT
+                    : t.outcome == NextendoAccount.Outcome.NETWORK || t.outcome == NextendoAccount.Outcome.UNAVAILABLE ? NETWORK : NO_TOKENS;
         }
         NextendoAccount.Answer g = acct.gameToken(uid);
         NextendoCatalog.Catalog cat = catalog(app);
