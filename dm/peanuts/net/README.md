@@ -4,8 +4,10 @@ Games go online on [Nextendo Network](https://nextendo.network), the community r
 services. Off unless `PN_ONLINE=1` is in the host's environment, which only the launcher writes, and then only for a game whose profile
 has an `online_play` row, at the one version Nextendo's signed game catalog accepts (`dev.peanuts.online.NextendoCatalog`). The host
 keeps no list of games: with `PN_ONLINE=1` and the account, the run is online. Off, every network call keeps
-upstream's offline answers (`dm/host/hle_net.c`, `hle_offline.c`, `hle_account.c`). Upstream's local wireless over IP (`DM_COOP`,
-`hle_coop.c`) replaces the same socket calls, so with `DM_COOP` set online play stays off for the run (a `[RED]` line says so).
+upstream's offline answers (`dm/host/hle_net.c`, `hle_offline.c`, `hle_account.c`). Local wireless over IP (`DM_COOP`,
+`hle_coop.c`) works in the same start: a datagram socket the game makes while its LDN is open (an access point or a station, or
+after `SetLocalNetworkMode(true)`) is the co-op module's virtual socket, every other socket is Android's, and each call tells them
+apart by descriptor (the virtual ones, from `COOP_FD_BASE`, are never handed out for the internet).
 
 ## How
 

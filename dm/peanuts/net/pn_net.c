@@ -1,6 +1,6 @@
 // PEANUTS: online networking for Nextendo Network, on when PN_ONLINE=1 (pn_net.h, README.md in this folder). Served here: nifm (the network is up, the phone's address),
 // BSD sockets on Android's, the resolver with Nextendo Network's redirect, nsd's server names, and pctl's communication with others (ssl, the account and friends: pn_ssl.c, pn_account.c, pn_friends.c).
-// Online play and upstream's local wireless over IP (DM_COOP, hle_coop.c) replace the same socket calls, so with DM_COOP set online play stays off.
+// Online play and local wireless over IP (DM_COOP, hle_coop.c) share the socket calls in one start: the co-op module keeps local play's sockets (below, coop_socket).
 //
 // The guest's side of the socket calls is the SDK's client API, which the host replaces (Mario Kart 8 Deluxe's SDK 4.4 on musl, traced with PN_NET_TRACE): its option levels
 // and names are FreeBSD's (SOL_SOCKET 0xffff, SO_REUSEADDR 4, SO_NOSIGPIPE 0x800, ...) and so is sockaddr (a length byte before an 8-bit family), but its error numbers
@@ -17,6 +17,7 @@
 // (git.nextendo.network/NextendoNetwork/Prelude-Nextendo, source/nextendo_config.h: NEXTENDO_SERVER_IP_DEFAULT, and NEXTENDO_SERVER_IP_NNCSD2, its OVH server that runs
 // the NAT-check responder of NextendoNetwork/nextendo-nncs); the certificates they present are Nextendo's (pn_trust.c).
 #include "pn_net.h"
+#include "../../host/hle_coop.h"   // Peanuts Co-op (local wireless over IP) beside online play
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -48,12 +49,12 @@ int pn_online(void) {
         const char *e = getenv("PN_ONLINE"), *coop = getenv("DM_COOP");
         const char *pid = getenv("PN_NEXTENDO_PID"), *tok = getenv("PN_NEXTENDO_TOKEN");
         int want = e && e[0] == '1', account = pid && *pid && tok && *tok;   // no account, no online: the launcher sends none without one, and the host does not go on without it
-        int clash = want && coop && *coop && strcmp(coop, "off") && strcmp(coop, "0");
-        x = want && account && !clash;
+        int local = coop && *coop && strcmp(coop, "off") && strcmp(coop, "0");
+        x = want && account;
         if (atomic_exchange(&v, x) < 0) {   // the first caller logs
             if (want && !account) LOG("[RED] online: PN_ONLINE=1 without a Nextendo account (PN_NEXTENDO_PID, PN_NEXTENDO_TOKEN): online play stays off for this run");
-            else if (clash) LOG("[RED] online: PN_ONLINE=1 and DM_COOP are both set; they replace the same socket calls, so online play stays off for this run (local wireless over IP is on)");
-            else if (x) LOG("online: PN_ONLINE=1: the network hooks of dm/peanuts/net replace upstream's offline ones");
+            else if (x) LOG("online: PN_ONLINE=1: the network hooks of dm/peanuts/net replace upstream's offline ones%s",
+                            local ? "; local wireless over IP (DM_COOP) keeps the datagram sockets the game makes while its LDN is open" : "");
         }
     }
     return x;
@@ -131,7 +132,8 @@ static pthread_mutex_t g_fd_mu = PTHREAD_MUTEX_INITIALIZER;
 static int fd_new(int h, int nb, int stream) {
     pthread_mutex_lock(&g_fd_mu);
     for (int g = FD_FIRST; g < FD_MAX; g++)
-        if (!atomic_load(&g_fd[g])) {
+        if (g >= COOP_FD_BASE && g < COOP_FD_BASE + DM_COOP_FD_MAX) g = COOP_FD_BASE + DM_COOP_FD_MAX - 1;   // the co-op module's virtual descriptors (below)
+        else if (!atomic_load(&g_fd[g])) {
             atomic_store(&g_tx[g], 0); atomic_store(&g_rx[g], 0); atomic_store(&g_nb[g], nb); atomic_store(&g_stream[g], stream);
             atomic_store(&g_rto[g], 0); atomic_store(&g_sto[g], 0); atomic_store(&g_fd[g], h + 1);
             pthread_mutex_unlock(&g_fd_mu); return g;
@@ -143,6 +145,30 @@ static int fd_new(int h, int nb, int stream) {
 static int fd_host(int g) { return g >= FD_FIRST && g < FD_MAX ? atomic_load(&g_fd[g]) - 1 : -1; }
 int pn_sock_host(int g) { return fd_host(g); }
 int pn_sock_nonblocking(int g) { return fd_host(g) >= 0 && atomic_load(&g_nb[g]); }
+
+// ---------- Peanuts Co-op beside online play: one start with both ----------
+// Local wireless over IP (DM_COOP, dm/host/hle_coop.c) serves the game's local play on the same socket calls. With both on, a datagram socket the game makes while
+// its LDN is open (an access point or a station, or after SetLocalNetworkMode(true)) is the co-op module's virtual socket, as it is without online play; every other
+// socket is Android's, on the internet. A game is in one of the two modes at a time: its local play opens the LDN before it makes its sockets and closes it after.
+// The virtual descriptors (COOP_FD_BASE.., DM_COOP_FD_MAX of them) are never handed out here (fd_new), so each call tells the two apart by number; a virtual
+// socket's errors come back in Linux's numbers (dm_coop_ret) and are this thread's socket error too. Poll and Select pass virtual descriptors to hle_net.c (below)
+static _Atomic int g_local_mode;   // nn::nifm::SetLocalNetworkMode
+static int coop_fd(int g) { return fd_host(g) < 0 && dm_coop_vfd(g); }
+static long coop_ret(int64_t r) { int x = dm_coop_ret(r); if (x < 0) t_err = dm_sk_geterr(); return x; }
+static int coop_socket(int dom, int type, int proto, int *fd) {   // 1 when the socket is the co-op module's (its descriptor or -1 in *fd), 0 for Android's
+#if NX_COOP_VENDOR
+    coop_node *n = dm_coop_node();
+    if (!n || dom != 2 || (type & 0xf) != SOCK_DGRAM) return 0;   // the guest's AF_INET (G_AF_INET, below)
+    int st = coop_ldn_state(n);
+    int open = st == COOP_LS_AP || st == COOP_LS_AP_CREATED || st == COOP_LS_STATION || st == COOP_LS_STATION_CONNECTED;
+    if (!open && !(st == COOP_LS_INITIALIZED && atomic_load(&g_local_mode))) return 0;
+    *fd = (int)coop_ret(coop_vnet_socket(n, dom, type, proto));
+    static _Atomic int k; if (atomic_fetch_add(&k, 1) < 16) LOG("online: socket %d for local wireless over IP (the LDN is open, state %d)", *fd, st);
+    return 1;
+#else
+    (void)dom; (void)type; (void)proto; (void)fd; return 0;
+#endif
+}
 
 // ---------- waits: a blocking call releases the game's core ----------
 // A thread that blocks in a socket or ssl call is in a native wait of the game's thread (hle_thread.c dm_thread_native_wait), as upstream's Poll and Select are since #610
@@ -237,6 +263,7 @@ const char *pn_redirected_host(uint32_t addr) {
 
 // ---------- socket calls ----------
 static int sk_socket(int dom, int type, int proto) {
+    int v; if (coop_socket(dom, type, proto, &v)) return v;
     if (dom != G_AF_INET) { LOG("online: socket of family %d refused (only IPv4)", dom); return fail_with(EAFNOSUPPORT); }
     int nb = (type & (0x20000000 | 0x800)) != 0;   // the game asks for non-blocking: FreeBSD's SOCK_NONBLOCK bit, or Linux's (0x800, as O_NONBLOCK)
     int h = socket(AF_INET, (type & 0xff) | SOCK_CLOEXEC | SOCK_NONBLOCK, proto);
@@ -247,6 +274,7 @@ static int sk_socket(int dom, int type, int proto) {
 }
 static int sk_close(int g, const char *name) {
     TRACE("Close(%d) via %s, from %s", gettid(), g, name, where());
+    if (coop_fd(g)) return (int)coop_ret(coop_vnet_close(dm_coop_node(), g));
     pthread_mutex_lock(&g_fd_mu);
     int h = fd_host(g); if (h >= 0) atomic_store(&g_fd[g], 0);
     pthread_mutex_unlock(&g_fd_mu);
@@ -260,11 +288,13 @@ static int sk_close(int g, const char *name) {
 int pn_sock_close(int g) { return sk_close(g, "nnsocketClose"); }
 #define HOST_FD(g, h) int h = fd_host(g); if (h < 0) return fail_with(EBADF)
 static int sk_bind(int g, const void *a, unsigned n) {
+    if (coop_fd(g)) return (int)coop_ret(coop_vnet_bind(dm_coop_node(), g, a, n));
     HOST_FD(g, h); struct sockaddr_in s; if (sa_in(a, n, &s)) return -1;
     char b[INET_ADDRSTRLEN]; LOG("online: bind %d to %s:%u", g, s.sin_addr.s_addr ? log_ip(s.sin_addr.s_addr, b) : "any address", ntohs(s.sin_port));
     return bind(h, (struct sockaddr *)&s, sizeof s) ? fail() : 0;
 }
 static int sk_connect_(int g, const void *a, unsigned n) {
+    if (coop_fd(g)) return (int)coop_ret(coop_vnet_connect(dm_coop_node(), g, a, n));   // a datagram socket's default destination
     HOST_FD(g, h); struct sockaddr_in s; if (sa_in(a, n, &s)) return -1;
     char b[INET_ADDRSTRLEN]; const char *was = pn_redirected_host(s.sin_addr.s_addr);
     LOG("online: connect %d to %s:%u%s%s", g, log_ip(s.sin_addr.s_addr, b), ntohs(s.sin_port), was ? " for " : "", was ? was : "");
@@ -280,8 +310,9 @@ static int sk_connect_(int g, const void *a, unsigned n) {
     if (err) { LOG("online: connect %d: %s", g, strerror(err)); return fail_with(err); }
     return 0;
 }
-static int sk_listen(int g, int backlog) { HOST_FD(g, h); return listen(h, backlog) ? fail() : 0; }
+static int sk_listen(int g, int backlog) { if (coop_fd(g)) return fail_with(ENETDOWN); HOST_FD(g, h); return listen(h, backlog) ? fail() : 0; }
 static int sk_accept(int g, void *a, unsigned *n) {
+    if (coop_fd(g)) return fail_with(ENETDOWN);   // virtual sockets are datagram sockets, as upstream answers them
     HOST_FD(g, h); struct sockaddr_storage s; socklen_t l = sizeof s; int c;
     int64_t to = atomic_load(&g_rto[g]), end = to ? mono_ms() + to : -1;
     while ((c = accept4(h, (struct sockaddr *)&s, &l, SOCK_CLOEXEC | SOCK_NONBLOCK)) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) && !atomic_load(&g_nb[g])) {
@@ -294,8 +325,9 @@ static int sk_accept(int g, void *a, unsigned *n) {
     sa_out(&s, a, n);
     return fd_new(c, 0, 1);   // a new socket blocks until the game says otherwise
 }
-static int sk_shutdown_(int g, int how) { HOST_FD(g, h); return shutdown(h, how) ? fail() : 0; }
+static int sk_shutdown_(int g, int how) { if (coop_fd(g)) return 0; HOST_FD(g, h); return shutdown(h, how) ? fail() : 0; }
 static int sk_name(int g, void *a, unsigned *n, int peer) {
+    if (coop_fd(g)) return (int)coop_ret(peer ? coop_vnet_getpeername(dm_coop_node(), g, a, n) : coop_vnet_getsockname(dm_coop_node(), g, a, n));
     HOST_FD(g, h); struct sockaddr_storage s; socklen_t l = sizeof s;
     if (peer ? getpeername(h, (struct sockaddr *)&s, &l) : getsockname(h, (struct sockaddr *)&s, &l)) return fail();
     sa_out(&s, a, n); return 0;
@@ -330,6 +362,7 @@ static int opt_host(int lvl, int opt, int *hl, int *ho) {
     return 0;
 }
 static int sk_setsockopt_(int g, int lvl, int opt, const void *v, unsigned n) {
+    if (coop_fd(g)) return (int)coop_ret(coop_vnet_setsockopt(dm_coop_node(), g, lvl, opt, v, n));
     HOST_FD(g, h); int hl, ho;
     if (lvl == 0xffff && (opt == 0x1005 || opt == 0x1006) && v && n >= 16) {   // SO_SNDTIMEO / SO_RCVTIMEO: a timeval {i64 seconds, i64 microseconds}, kept for the waits here
         const int64_t *tv = v; int64_t ms = tv[0] * 1000 + (tv[1] + 999) / 1000;
@@ -342,6 +375,7 @@ static int sk_setsockopt_(int g, int lvl, int opt, const void *v, unsigned n) {
     return setsockopt(h, hl, ho, v, n) ? fail() : 0;
 }
 static int sk_getsockopt_(int g, int lvl, int opt, void *v, unsigned *n) {
+    if (coop_fd(g)) return (int)coop_ret(coop_vnet_getsockopt(dm_coop_node(), g, lvl, opt, v, n));
     HOST_FD(g, h); int hl, ho;
     if (!opt_host(lvl, opt, &hl, &ho)) { LOG("online: GetSockOpt level %#x option %#x on %d: no Android counterpart", lvl, opt, g); return fail_with(ENOPROTOOPT); }
     socklen_t l = n ? *n : 0;
@@ -350,6 +384,7 @@ static int sk_getsockopt_(int g, int lvl, int opt, void *v, unsigned *n) {
     return 0;
 }
 static int sk_fcntl_(int g, int cmd, long arg, const char *name) {
+    if (coop_fd(g)) return (int)coop_ret(coop_vnet_fcntl(dm_coop_node(), g, cmd, (int)arg));
     int h = fd_host(g);
     if (h < 0) { int (*up)(int, int, long) = (int (*)(int, int, long))pn_upstream(name); return up ? up(g, cmd, arg) : fail_with(EBADF); }   // upstream's eventfds
     enum { G_F_GETFD = 1, G_F_SETFD = 2, G_F_GETFL = 3, G_F_SETFL = 4, G_O_NONBLOCK = 0x800, G_O_NONBLOCK_BSD = 4 };   // 0x800 as yuzu / Lemon; FreeBSD's 4 taken too
@@ -374,6 +409,7 @@ static int io_wait(int h, short ev, int64_t end) {   // 1 ready, 0 the timeout p
     return r > 0 ? 1 : r;
 }
 static long sk_recvfrom_(int g, void *b, unsigned long n, int f, void *a, unsigned *al) {
+    if (coop_fd(g)) return coop_ret(coop_vnet_recvfrom(dm_coop_node(), g, b, n, f, a, al));
     HOST_FD(g, h); struct sockaddr_storage s = {0}; socklen_t l = sizeof s;
     int wait = blocks(g, f), all = wait && f & 0x100 && atomic_load(&g_stream[g]);
     int64_t to = atomic_load(&g_rto[g]), end = to ? mono_ms() + to : -1; unsigned long got = 0;
@@ -391,6 +427,7 @@ static long sk_recvfrom_(int g, void *b, unsigned long n, int f, void *a, unsign
 }
 static long sk_recv_(int g, void *b, unsigned long n, int f) { return sk_recvfrom_(g, b, n, f, NULL, NULL); }
 static long sk_sendto_(int g, const void *b, unsigned long n, int f, const void *a, unsigned al) {
+    if (coop_fd(g)) return coop_ret(coop_vnet_sendto(dm_coop_node(), g, b, n, f, a, al));
     HOST_FD(g, h); struct sockaddr_in s;
     if (a && sa_in(a, al, &s)) return -1;
     int wait = blocks(g, f), all = wait && atomic_load(&g_stream[g]);
@@ -673,7 +710,9 @@ PN_FORCE("_ZN2nn4nifm27SubmitNetworkRequestAndWaitEv", WHY ": the request is acc
 PN_FORCE("_ZN2nn4nifm20SubmitNetworkRequestEv", WHY ": the request is accepted at once", void, pn_nifm_Submit, void) {}
 PN_FORCE("_ZN2nn4nifm22IsNetworkRequestOnHoldEv", WHY ": never on hold", int, pn_nifm_OnHold, void) { return 0; }
 PN_FORCE("_ZN2nn4nifm20CancelNetworkRequestEv", WHY ": nothing to cancel", void, pn_nifm_Cancel, void) {}
-PN_FORCE("_ZN2nn4nifm19SetLocalNetworkModeEb", WHY ": the local network mode switch is ignored", void, pn_nifm_LocalMode, unsigned on) { (void)on; }
+PN_FORCE("_ZN2nn4nifm19SetLocalNetworkModeEb", WHY ": the local network mode switch, kept for local wireless over IP", void, pn_nifm_LocalMode, unsigned on) {
+    atomic_store(&g_local_mode, on & 1); dm_nifm_local_mode(on & 1);   // coop_socket above; hle_net.c's IsNetworkAvailable for a node
+}
 PN_FORCE("_ZN2nn4nifm31HandleNetworkRequestErrorResultEv", WHY ": not resolved, no system network screen", unsigned, pn_nifm_HandleErr, void) { return 0; }
 PN_FORCE_BIG("_ZN2nn4nifm26GetCurrentPrimaryIpAddressEP7in_addr", WHY ": the phone's address", Result, pn_nifm_Ip, uint32_t *a) { return ip_config(a, NULL, NULL, NULL, NULL); }
 PN_FORCE_BIG("_ZN2nn4nifm26GetCurrentPrimaryIpAddressEPNS_6socket6InAddrE", WHY ": the phone's address", Result, pn_nifm_Ip2, uint32_t *a) { return ip_config(a, NULL, NULL, NULL, NULL); }

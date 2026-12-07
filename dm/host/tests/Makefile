@@ -889,12 +889,25 @@ net-coop: $(B)/t_net_coop
 	$(B)/t_net_coop enabled
 	$(B)/t_net_coop select-race
 
+# PEANUTS begin: online play (dm/peanuts/net, Android's host only) and local wireless over IP in one start (t_pn_net_coop.c; sockets on 127.0.0.1 only), built for Linux as t_audio_feed. Linux only: in `run` on a Linux host
+PN_NET = ../../peanuts/net
+$(B)/t_pn_net_coop: t_pn_net_coop.c t_pn_net_coop_hle.c $(PN_NET)/pn_net.c $(PN_NET)/pn_friends.c $(PN_NET)/pn_net.h ../hle_net.c ../hle_coop.c ../hle_friends.c ../hle_coop.h ../hle.h ../dm.h $(GAME_H) $(COOP_TEST_SRC) | $(B)
+	$(CLANG) -O1 -g -Wall -Wno-unused-function -D__ANDROID__ -D__aarch64__ -DNX_COOP_VENDOR=1 -Istub_aaudio -I.. $(GINC) -I$(COOP_DIR) -o $@ t_pn_net_coop.c t_pn_net_coop_hle.c $(COOP_TEST_SRC) -lpthread $(COOP_TEST_LIBS)
+.PHONY: pn-net-coop
+pn-net-coop: $(B)/t_pn_net_coop
+	$(B)/t_pn_net_coop online
+	$(B)/t_pn_net_coop coop
+# PEANUTS end
+
 # The default run covers the seam that needs no module; the module's own targets only where its directory exists
 run: net-eventfd
 ifneq ($(wildcard $(COOP_DIR)/coop.h),)
 run: net-coop
 run: coop-sec-hash   # PEANUTS: Peanuts Co-op's SecurityConfig hash (t_coop_sec_hash.c)
 run: peanuts-local   # PEANUTS: Peanuts Local's room lines and kick (t_peanuts_local.c; a host and a station on 127.0.0.1)
+ifeq ($(shell uname -s),Linux)   # PEANUTS: pn_net.c is Android's host code (accept4, MSG_NOSIGNAL, SOCK_CLOEXEC): a Linux host builds it, the Mac does not
+run: pn-net-coop   # PEANUTS: online play beside local wireless over IP (t_pn_net_coop.c)
+endif
 endif
 # PEANUTS begin: Peanuts Local (dm/peanuts/peanuts_local.c) against the module; plain C, no host headers
 $(B)/t_peanuts_local: t_peanuts_local.c ../../peanuts/peanuts_local.c ../../peanuts/peanuts_local.h ../hle_coop.h $(COOP_TEST_SRC) | $(B)

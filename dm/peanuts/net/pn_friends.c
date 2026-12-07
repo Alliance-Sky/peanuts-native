@@ -3,6 +3,7 @@
 // play session and registers the players it meets once it is in a room; with upstream's failures it showed "An error has occurred" at character select.
 // Each call is logged the first few times, to see where a game is.
 #include "pn_net.h"
+#include "../../host/hle_coop.h"   // Peanuts Co-op beside online play: its play history key
 #include <stdatomic.h>
 
 #define WHY "online (dm/peanuts/net): friends, succeeds and changes nothing"
@@ -10,8 +11,12 @@
 
 PN_FORCE_BIG("_ZN2nn7friends28DeclareOpenOnlinePlaySessionERKNS_7account3UidE", WHY, Result, pn_fr_Open, const void *u) { (void)u; SEEN("DeclareOpenOnlinePlaySession"); return RES_OK; }
 PN_FORCE_BIG("_ZN2nn7friends29DeclareCloseOnlinePlaySessionERKNS_7account3UidE", WHY, Result, pn_fr_Close, const void *u) { (void)u; SEEN("DeclareCloseOnlinePlaySession"); return RES_OK; }
-// The key is left as the game passed it, as Lemon's service leaves its buffer
-PN_FORCE_BIG("_ZN2nn7friends29GetPlayHistoryRegistrationKeyEPNS0_26PlayHistoryRegistrationKeyERKNS_7account3UidEb", WHY, Result, pn_fr_Key, void *key, const void *u, unsigned local) {
+// The key is left as the game passed it, as Lemon's service leaves its buffer. With local wireless over IP in the same start (DM_COOP), upstream's key
+// (hle_friends.c: local play's Pia takes a real one from each player, and a missing one ends the session), for online play as well: it is valid for both
+#define KEY "_ZN2nn7friends29GetPlayHistoryRegistrationKeyEPNS0_26PlayHistoryRegistrationKeyERKNS_7account3UidEb"
+PN_FORCE_BIG(KEY, WHY, Result, pn_fr_Key, void *key, const void *u, unsigned local) {
+    Result (*up)(void *, const void *, int) = dm_coop_node() ? (Result (*)(void *, const void *, int))pn_upstream(KEY) : NULL;
+    if (up) { SEEN("GetPlayHistoryRegistrationKey (local wireless's)"); return up(key, u, (int)local); }
     (void)key; (void)u; (void)local; SEEN("GetPlayHistoryRegistrationKey"); return RES_OK;
 }
 PN_FORCE_BIG("_ZN2nn7friends14AddPlayHistoryERKNS_7account3UidERKNS0_26PlayHistoryRegistrationKeyERKNS0_15InAppScreenNameESA_", WHY, Result, pn_fr_AddU, const void *u, const void *k, const void *a, const void *b) {
