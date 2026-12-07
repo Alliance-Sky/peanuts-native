@@ -47,7 +47,7 @@ class Sources(unittest.TestCase):
         api = src(ONLINE / 'NextendoApi.java')
         sign = src(ONLINE / 'NextendoSignIn.java')
         self.assertIn('static final String BASE = "https://nextendo.network"', n)
-        self.assertEqual(sum(src(f).count('new URL(') for f in ONLINE.glob('*.java')), 1, 'one place makes every call')
+        self.assertEqual([f.name for f in ONLINE.glob('*.java') if 'new URL(' in src(f)], ['NextendoApi.java'], 'one class makes every call')
         self.assertIn('new URL(base + path)', api)
         self.assertIn(r'if (!base.startsWith("https://") && !base.matches("http://127\\.0\\.0\\.1:[0-9]+"))', api, "https only (the JVM test's fake on 127.0.0.1 aside)")
         self.assertIn('h.setRequestProperty("X-Nextendo-Client-Id", clientId);', api)
