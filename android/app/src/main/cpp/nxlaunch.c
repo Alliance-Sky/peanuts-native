@@ -369,6 +369,16 @@ JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_start(JNIEnv *env, jclas
 JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_note(JNIEnv *env, jclass cls, jstring line) {   // a launcher line into the same log
     (void)cls; char *s = jstr(env, line); fprintf(stderr, "[nxlaunch] %s\n", s); free(s);
 }
+// PEANUTS begin: a Nextendo game token renewed during the run (dm/peanuts/net/pn_account.c nxhost_nextendo_token; Android's host only). Never logged here
+#pragma weak nxhost_nextendo_token
+void nxhost_nextendo_token(const char *token);
+JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_nextendoToken(JNIEnv *env, jclass cls, jstring token) {
+    (void)cls; if (!token || !nxhost_nextendo_token) return;
+    const char *s = (*env)->GetStringUTFChars(env, token, NULL); if (!s) return;
+    nxhost_nextendo_token(s);
+    (*env)->ReleaseStringUTFChars(env, token, s);
+}
+// PEANUTS end
 
 // ---- Surface, input and lifecycle, forwarded when the host has the entry points ----
 JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_setSurface(JNIEnv *env, jclass cls, jobject surface) {

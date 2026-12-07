@@ -46,12 +46,29 @@ PN_FORCE_BIG("_ZN2nn3err9ShowErrorERKNS0_18ErrorResultVariantE", WHY ": error ap
 
 // ---------- the Nextendo identity ----------
 static uint64_t g_pid = 0xcafe; static char g_nex[2048];
+static pthread_mutex_t g_nex_mu = PTHREAD_MUTEX_INITIALIZER;   // g_nex: a new game token can come in during the run (nxhost_nextendo_token)
 static pthread_once_t g_id_once = PTHREAD_ONCE_INIT;
+static int token_ok(const char *t) {   // the game token goes into the id_token's JSON unescaped: printable, no quote or backslash, and it fits
+    size_t n = t ? strlen(t) : 0;
+    if (!n || n >= sizeof g_nex) return 0;
+    for (const char *c = t; *c; c++) if ((unsigned char)*c < 0x21 || *c == 0x7f || *c == '"' || *c == '\\') return 0;
+    return 1;
+}
 static void id_init(void) {
     const char *p = getenv("PN_NEXTENDO_PID"), *t = getenv("PN_NEXTENDO_TOKEN");
     if (p && *p) g_pid = strtoull(p, NULL, 0);
-    if (t) snprintf(g_nex, sizeof g_nex, "%s", t);
+    if (token_ok(t)) snprintf(g_nex, sizeof g_nex, "%s", t);
+    else if (t && *t) LOG("[RED] online: account: the game token from the launcher is not one (its length or characters): left out");
     LOG("online: account: %s, %s", g_pid != 0xcafe ? "a Nextendo PID" : "no Nextendo PID (0xcafe: the servers will turn it away)", g_nex[0] ? "a game token" : "no game token");
+}
+// A game token renewed during the run: Nextendo's game token lasts 24 hours and a start takes one with 4 left, so a run that outlives it would fail its next
+// sign-in (after a disconnect, or a new online session). The game's process asks Nextendo for a new one before the old one runs out and hands it here
+// (dev.nxnative.android.Native.nextendoToken, nxlaunch.c); the next id_token carries it. Never logged
+__attribute__((visibility("default"))) void nxhost_nextendo_token(const char *t) {
+    pthread_once(&g_id_once, id_init);
+    if (!token_ok(t)) { LOG("[RED] online: account: a renewed game token that is not one (its length or characters): the old one stays"); return; }
+    pthread_mutex_lock(&g_nex_mu); snprintf(g_nex, sizeof g_nex, "%s", t); pthread_mutex_unlock(&g_nex_mu);
+    LOG("online: account: a renewed game token");
 }
 
 static size_t b64url(const unsigned char *in, size_t n, char *out, size_t cap) {
@@ -104,12 +121,13 @@ static int make_token(char *out, size_t cap) {
     const char *tv = installed_version();
     static _Atomic int tv_logged;
     if (!atomic_exchange(&tv_logged, 1)) LOG("online: account: id_token's installed version (tv) %s", tv ? tv : "[RED] not known for this build: left out");
-    char head[256], *body = malloc(4096); if (!body) return -1;
+    char head[256], *body = malloc(4096), nex[sizeof g_nex]; if (!body) return -1;
+    pthread_mutex_lock(&g_nex_mu); memcpy(nex, g_nex, sizeof nex); pthread_mutex_unlock(&g_nex_mu);
     snprintf(head, sizeof head, "{\"alg\":\"RS256\",\"kid\":\"nextendo-baas-key-1\",\"typ\":\"id_token\",\"jku\":\"%s\"}", jku);
     snprintf(body, 4096, "{\"sub\":\"%s\",\"aud\":\"ed9e2f05d286f7b8\",\"iss\":\"%s\",\"typ\":\"id_token\",\"iat\":%lld,\"exp\":%lld,\"jku\":\"%s\",\"jti\":\"%s\","
              "\"di\":\"%s\",\"sn\":\"XAW10000000000\",\"bs:did\":\"%s\",\"hm\":true,"
              "\"nintendo\":{\"dt\":\"NX Prod 1\",\"pc\":\"HAC\",\"di\":\"%s\",\"sn\":\"XAW10000000000\",\"ist\":false},%s%s%s\"nnex\":\"%s\"}",
-             sub, iss, now, now + 3 * 60 * 60, jku, jti, di, bsdid, di, tv ? "\"tv\":\"" : "", tv ? tv : "", tv ? "\"," : "", g_nex);
+             sub, iss, now, now + 3 * 60 * 60, jku, jti, di, bsdid, di, tv ? "\"tv\":\"" : "", tv ? tv : "", tv ? "\"," : "", nex);
     size_t k = b64url((const unsigned char *)head, strlen(head), out, cap);
     if (!k || k + 2 >= cap) { free(body); return -1; }
     out[k++] = '.';
