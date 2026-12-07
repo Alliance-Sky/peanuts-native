@@ -36,7 +36,7 @@ public final class OnlineAccount {
 
     /**
      * The chosen user's Online account row, at the end of their box: Nextendo's state in one line and its one action (Connect, Disconnect, Sign in again),
-     * or a ring while the sign-in runs. changed: the box is drawn again (after Disconnect, a sign-in); sink: the page's second screen, for the page after the
+     * or a ring with Cancel while the sign-in runs (only the code, this Cancel or the sign-in's 5 minutes end it). changed: the box is drawn again (after Disconnect, a sign-in); sink: the page's second screen, for the page after the
      * sign-in (null: none)
      */
     public static View row(Activity a, UsersPort.User u, int index, UsersPage.Sink sink, Runnable changed) {
@@ -60,10 +60,18 @@ public final class OnlineAccount {
         top.addView(words, PUi.weight());
         card.addView(top, PUi.fill());
         View action;
-        if (u.uid.equals(signingIn)) {
+        if (u.uid.equals(signingIn)) {   // the ring while the browser has the sign-in, and the player's own way out of it
             ProgressBar ring = PUi.progress(a);
             ring.setIndeterminate(true);
-            action = ring;
+            LinearLayout waiting = PUi.row(a);
+            waiting.setGravity(Gravity.CENTER_VERTICAL);
+            waiting.addView(ring, PUi.wrap());
+            Button cancel = PUi.button(a, NextendoText.CANCEL, PUi.Kind.TONAL, Feel.button(v -> Nextendo.cancelSignIn()));
+            cancel.setContentDescription(NextendoText.CANCEL_SPOKEN);
+            LinearLayout.LayoutParams lp = PUi.weight();
+            lp.leftMargin = PUi.dp(a, 12);
+            waiting.addView(cancel, lp);
+            action = waiting;
             card.setContentDescription(NextendoText.rowSpoken(s.line, null));
         } else if (s.action == null) {
             action = null;
@@ -156,16 +164,6 @@ public final class OnlineAccount {
     private static void front(Activity a) {
         try { a.startActivity(new Intent(a, a.getClass()).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)); }
         catch (RuntimeException e) { Log.w(TAG, "back to the app: " + e.getClass().getSimpleName()); }   // the page's own Back to Peanuts is left
-    }
-
-    /**
-     * MainActivity.onResume: back in Peanuts while a sign-in still waits for the browser's answer means the player left the browser (Back, or the tab closed);
-     * a second later, if it still waits, the sign-in ends with nothing shown. Coming back through the page's Back to Peanuts after signing in is not that:
-     * the answer arrived first, so nothing waits
-     */
-    public static void resumed() {
-        if (signingIn == null || !Nextendo.waitingForBrowser()) return;
-        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> { if (signingIn != null && Nextendo.waitingForBrowser()) Nextendo.cancelSignIn(); }, 1000);
     }
 
     // ---- A user removed ----

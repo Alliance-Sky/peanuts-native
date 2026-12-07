@@ -13,6 +13,8 @@ public final class NextendoText {
     public static final String NOT_CONNECTED = "Nextendo, not connected. For games' own online modes.";
     public static final String NO_APPLICATION = "This version of Peanuts can't sign in to Nextendo.";
     public static final String CONNECT = "Connect", DISCONNECT = "Disconnect", SIGN_IN_AGAIN = "Sign in again";
+    /** While the browser has the sign-in: the player's own way out of it */
+    public static final String CANCEL = "Cancel", CANCEL_SPOKEN = "Cancel the sign-in";
 
     /** The row's line for a connected account: its Nextendo name (blank while not known yet) */
     public static String connected(String username) { return username == null || username.isEmpty() ? "Nextendo, connected" : "Nextendo, " + username; }

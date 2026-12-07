@@ -38,6 +38,12 @@ class Wiring(unittest.TestCase):
             self.assertIn('"' + word + '"', fail, name)
         self.assertIn('if (Nextendo.CANCELLED.equals(why)) { changed.run(); return; }', src(ONLINE / 'OnlineAccount.java'))
 
+    def test_a_sign_in_survives_peanuts_coming_back(self):
+        self.assertNotIn('OnlineAccount.resumed', src(APP / 'main/java/dev/nxnative/android/MainActivity.java'), 'coming back to Peanuts ends no sign-in')
+        a = src(ONLINE / 'OnlineAccount.java')
+        self.assertIn('Feel.button(v -> Nextendo.cancelSignIn())', a, "the row's Cancel while the browser has the sign-in: the player's own way out")
+        self.assertEqual(sum(src(f).count('cancelSignIn()') for f in (APP / 'main/java').rglob('*.java')), 2, 'Nextendo.cancelSignIn: its definition and the Cancel button, nothing else')
+
     def test_users_page(self):
         u = src(USERS)
         box = u[u.index('    private View box(UsersPort.User u) {'):]
@@ -50,10 +56,6 @@ class Wiring(unittest.TestCase):
         acc = src(ONLINE / 'OnlineAccount.java')
         self.assertIn('if (!Nextendo.configured()) return;', acc[acc.index('public static void askAfterAdd('):])
         self.assertIn('NOTICE_SEEN', acc[acc.index('static void connect('):])
-        self.assertIn('dev.peanuts.online.OnlineAccount.resumed();', src(MAIN))
-        resumed = acc[acc.index('    public static void resumed() {'):]
-        self.assertIn('Nextendo.waitingForBrowser()', resumed[:600])
-        self.assertIn('Nextendo.cancelSignIn()', resumed[:600])
         for f in ONLINE.glob('*.java'):
             self.assertNotIn('TYPE_TEXT_VARIATION_PASSWORD', src(f), f.name)
 
