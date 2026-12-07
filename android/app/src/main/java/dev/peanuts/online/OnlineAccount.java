@@ -35,8 +35,9 @@ public final class OnlineAccount {
     // ---- The row ----
 
     /**
-     * The chosen user's Online account row, at the end of their box: Nextendo's state in one line and its one action (Connect, Disconnect, Sign in again),
-     * or a ring with Cancel while the sign-in runs (only the code, this Cancel or the sign-in's 5 minutes end it). changed: the box is drawn again (after Disconnect, a sign-in); sink: the page's second screen, for the page after the
+     * The chosen user's Online account row, at the end of their box: Nextendo's state in one line and its one action (Connect, Sign in again), or a ring
+     * with Cancel while the sign-in runs (only the code, this Cancel or the sign-in's 5 minutes end it). Connected, the whole row opens the account's own
+     * page (AccountPage: its settings, and Disconnect after a question). changed: the box is drawn again (after Disconnect, a sign-in); sink: the page's second screen, for the page after the
      * sign-in (null: none)
      */
     public static View row(Activity a, UsersPort.User u, int index, UsersPage.Sink sink, Runnable changed) {
@@ -73,15 +74,22 @@ public final class OnlineAccount {
             waiting.addView(cancel, lp);
             action = waiting;
             card.setContentDescription(NextendoText.rowSpoken(s.line, null));
+        } else if (s.connected) {   // the whole row opens the account's page, where its settings and Disconnect are
+            action = null;
+            android.widget.ImageView chevron = new android.widget.ImageView(a);
+            chevron.setImageDrawable(PUi.icon(a, R.drawable.ic_chevron, R.color.bn_text_2));
+            chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            top.addView(chevron, new LinearLayout.LayoutParams(PUi.dp(a, 20), PUi.dp(a, 20)));
+            card.setFocusable(true);
+            card.setClickable(true);
+            card.setOnClickListener(Feel.row(v -> AccountPage.open(a, u, index, sink, changed)));
+            card.setContentDescription(NextendoText.rowSpoken(s.second != null ? s.line + " " + s.second : s.line, NextendoText.OPEN_ACCOUNT));
         } else if (s.action == null) {
             action = null;
             card.setFocusable(true);   // the D-pad still reaches the row, so TalkBack and the frame say why there is no button
             card.setContentDescription(NextendoText.rowSpoken(s.line, null));
         } else {
-            Button b = PUi.button(a, s.action, s.connected ? PUi.Kind.TONAL : PUi.Kind.PRIMARY, Feel.button(v -> {
-                if (s.connected) { Nextendo.signOut(a, u.uid); Log.i(TAG, "a user disconnected their Nextendo account"); changed.run(); }
-                else connect(a, u, index, sink, changed);
-            }));
+            Button b = PUi.button(a, s.action, PUi.Kind.PRIMARY, Feel.button(v -> connect(a, u, index, sink, changed)));
             b.setContentDescription(NextendoText.rowSpoken(s.second != null ? s.line + " " + s.second : s.line, s.action));
             action = b;
         }
@@ -98,7 +106,7 @@ public final class OnlineAccount {
 
     static State state(Context c, String uid) {
         if (!Nextendo.configured()) return new State(NextendoText.NO_APPLICATION, null, null, false);
-        if (Nextendo.signedIn(c, uid)) return new State(NextendoText.connected(Nextendo.username(c, uid)), NextendoText.refused(Nextendo.refused(c, uid)), NextendoText.DISCONNECT, true);
+        if (Nextendo.signedIn(c, uid)) return new State(NextendoText.connected(Nextendo.username(c, uid)), NextendoText.refused(Nextendo.refused(c, uid)), NextendoText.OPEN_ACCOUNT, true);
         if (Nextendo.expired(c, uid)) return new State(NextendoText.expired(Nextendo.username(c, uid) == null ? null : Nextendo.username(c, uid)), null, NextendoText.SIGN_IN_AGAIN, false);
         return new State(NextendoText.NOT_CONNECTED, null, NextendoText.CONNECT, false);
     }

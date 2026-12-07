@@ -29,6 +29,9 @@ public final class NextendoTextJvmTest {
         all.add(NextendoText.connected(user)); all.add(NextendoText.connected("")); all.add(NextendoText.expired(user));
         for (OnlineStatus.Reason r : OnlineStatus.Reason.values()) if (r.refusal()) all.add(NextendoText.refused(r));
         all.add(NextendoText.rowSpoken(NextendoText.connected(user), NextendoText.DISCONNECT));
+        all.add(NextendoText.accountOf(kai)); all.add(NextendoText.flagHelp(kai)); all.add(NextendoText.onNextendoLine(user)); all.add(NextendoText.onNextendoLine(""));
+        all.add(NextendoText.disconnectTitle(user, kai)); all.add(NextendoText.disconnectTitle(null, kai));
+        all.add(NextendoText.disconnectText(kai, false)); all.add(NextendoText.disconnectText(kai, true));
         all.add(NextendoText.askTitle(kai)); all.add(NextendoText.askText(kai));
         all.add(NextendoText.doneTitle(kai)); all.add(NextendoText.doneLine(kai, user)); all.add(NextendoText.doneLine(kai, null));
         all.add(NextendoText.flagTitle("Germany")); all.add(NextendoText.flagLine(kai)); all.add(NextendoText.onNextendo(user)); all.add(NextendoText.onNextendo(""));

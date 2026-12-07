@@ -42,7 +42,7 @@ final class SignInPage {
     /** The account is connected */
     static void done(Activity a, UsersPort.User u, int index, UsersPage.Sink sink, Runnable changed) {
         String username = Nextendo.username(a, u.uid);
-        LocalPage p = new LocalPage(a, NextendoText.ROW, u.name, true).onBack(changed);
+        LocalPage p = new LocalPage(a, NextendoText.ROW, u.name, true).onBack(changed).secondScreen();   // the user big on the second screen, not dimmed
         if (!p.wide) PUi.add(p.main, picture(a, u, index, 112, false), 4, PUi.wrap());
         PUi.add(p.main, LocalPage.label(a, NextendoText.DONE_EYEBROW), p.wide ? 4 : 16);
         TextView title = PUi.text(a, NextendoText.doneTitle(u.name), 24, R.color.bn_text, 800);
@@ -71,7 +71,7 @@ final class SignInPage {
                 games.removeAllViews();
                 if (ready.isEmpty()) { games.addView(PUi.small(a, NextendoText.READY_NONE)); return; }
                 LinearLayout list = PUi.listCard(a);
-                for (String[] g : ready) list.addView(gameRow(a, p, g[0], g[1]));
+                for (String[] g : ready) list.addView(gameRow(a, p::close, g[0], g[1]));
                 games.addView(list, PUi.fill());
             });
         }, "pn-online-ready").start();
@@ -97,7 +97,10 @@ final class SignInPage {
     // ---- Parts ----
 
     /** The user's picture with the globe badge; ring: one slow yellow ring around it that breathes once (no ring and no motion where animations are off) */
-    private static View picture(Context c, UsersPort.User u, int index, int sizeDp, boolean ring) {
+    static View picture(Context c, UsersPort.User u, int index, int sizeDp, boolean ring) { return picture(c, u, index, sizeDp, ring, true); }
+
+    /** The same; badge false: without the globe (the account page's second screen, where the line under the name says it) */
+    static View picture(Context c, UsersPort.User u, int index, int sizeDp, boolean ring, boolean badge) {
         FrameLayout f = new FrameLayout(c);
         View pic = UserFace.box(c, u.name, UserPictures.of(c.getFilesDir(), u.uid, index), sizeDp, Math.max(14, sizeDp / 7), false);
         f.addView(pic, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
@@ -116,18 +119,18 @@ final class SignInPage {
                 r.animate().alpha(1f).scaleX(1.03f).scaleY(1.03f).setDuration(900).withEndAction(() -> r.animate().scaleX(1f).scaleY(1f).alpha(0.7f).setDuration(900).start()).start();
             } else r.setAlpha(0.7f);
         }
-        TextView badge = PUi.text(c, "", 15, R.color.bn_on_banana, 400);
-        badge.setGravity(Gravity.CENTER);
+        f.setContentDescription(u.name);
+        if (!badge) return f;
+        TextView globe = PUi.text(c, "", 15, R.color.bn_on_banana, 400);
+        globe.setGravity(Gravity.CENTER);
         GradientDrawable dot = new GradientDrawable();
         dot.setShape(GradientDrawable.OVAL);
         dot.setColor(PUi.col(c, R.color.bn_banana));
-        badge.setBackground(dot);
-        badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        dev.peanuts.ui.Icons.tile(badge, "globe");
-        badge.setBackground(dot);   // the tile's own background is a tinted square; the badge is a round one
+        globe.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        dev.peanuts.ui.Icons.tile(globe, "globe");
+        globe.setBackground(dot);   // the tile's own background is a tinted square; the badge is a round one
         int b = PUi.dp(c, Math.max(30, sizeDp / 4));
-        f.addView(badge, new FrameLayout.LayoutParams(b, b, Gravity.BOTTOM | Gravity.END));
-        f.setContentDescription(u.name);
+        f.addView(globe, new FrameLayout.LayoutParams(b, b, Gravity.BOTTOM | Gravity.END));
         return f;
     }
 
@@ -150,9 +153,9 @@ final class SignInPage {
     }
 
     /** A game of the library that plays online: its icon, its name and Tested (or Not tested yet); A or a tap opens its page */
-    private static View gameRow(Activity a, LocalPage p, String titleId, String name) {
+    static View gameRow(Activity a, Runnable close, String titleId, String name) {
         String chip = Nextendo.tested(titleId) ? NextendoText.TESTED : NextendoText.NOT_TESTED;
-        PUi.Setting s = new PUi.Setting(a, "", name, Feel.row(v -> { p.close(); dev.nxnative.android.GamePagePort.open(a, titleId, null); })).value(chip).chevron(a);
+        PUi.Setting s = new PUi.Setting(a, "", name, Feel.row(v -> { close.run(); dev.nxnative.android.GamePagePort.open(a, titleId, null); })).value(chip).chevron(a);
         Bitmap icon = BitmapFactory.decodeFile(new File(dev.peanuts.PeanutsPrefs.iconsDir(a), titleId + ".png").getPath());
         if (icon != null) PUi.tileIcon((TextView) ((LinearLayout) s.view).getChildAt(0), icon);
         else UserFace.rowIcon(a, s.view, "game");
@@ -169,15 +172,15 @@ final class SignInPage {
 
     // ---- The flag ----
 
-    private static String flagTitle(Context c, String uid) {
+    static String flagTitle(Context c, String uid) {
         String cc = Nextendo.country(c, uid);
         return cc == null ? NextendoText.FLAG_NONE : NextendoText.flagTitle(countryName(cc));
     }
 
     static String countryName(String cc) { return new Locale.Builder().setRegion(cc).build().getDisplayCountry(); }
 
-    /** The flag's list: the phone's own first, then every country by its name; a pick is kept for this user (Nextendo.country) */
-    private static void pickFlag(Activity a, String uid, Runnable picked) {
+    /** The flag's list: the phone's own first, then every country by its name; a pick is kept for this user (Nextendo.country). Also the account page's Change flag (AccountPage) */
+    static void pickFlag(Activity a, String uid, Runnable picked) {
         String phone = Nextendo.phoneCountry(a);
         List<String[]> all = new ArrayList<>();
         for (String cc : Locale.getISOCountries()) all.add(new String[] {cc, countryName(cc)});

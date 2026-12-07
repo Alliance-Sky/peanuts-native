@@ -39,6 +39,25 @@ public final class NextendoText {
         }
     }
 
+    /** The connected row opens the account's page */
+    public static final String OPEN_ACCOUNT = "Opens the account's page";
+
+    // ---- The account's page (Settings › Users › a connected user's Online account) ----
+    public static String accountOf(String name) { return "Nextendo account of " + name; }
+    public static final String READY_STATE = "Ready for online play", STATE_HELD = "Held back by Nextendo", FLAG_NONE_SHORT = "None yet";
+    public static final String ACCOUNT = "Account", NEXTENDO_NAME = "Nextendo name", FRIEND_CODE = "Friend code";
+    public static final String ONLINE_PLAY = "Online play", GAMES = "Games that play online", GAMES_NONE = "None in the library";
+    public static final String FRIENDS_AND_ACTIVITY = "Friends and activity", FRIENDS = "Friends", SHOW_PLAYING = "Show friends what I play", PLAY_HISTORY = "Play history";
+    public static final String CHANGE_FLAG = "Change flag", PHONE_OWN = "Use the phone's own";
+    public static String flagHelp(String name) { return "Shown next to " + name + "'s name in online matches. Pick any country, or keep the phone's own."; }
+    public static String onNextendoLine(String account) { return (account == null || account.isEmpty() ? "Connected" : account) + " on Nextendo"; }
+    public static String disconnectTitle(String account, String name) { return "Disconnect " + (account == null || account.isEmpty() ? "Nextendo" : account) + " from " + name + "?"; }
+    public static String disconnectText(String name, boolean shared) {
+        return shared ? "The sign-in is removed from this device. Another user here plays with the same Nextendo account, so it stays signed in at Nextendo. "
+                        + name + " plays offline until you connect again."
+                      : "The sign-in is removed from this device and ended at Nextendo. " + name + " plays offline until you connect again. The Nextendo account itself stays as it is.";
+    }
+
     /** TalkBack: the row in one sentence */
     public static String rowSpoken(String line, String action) { return ROW + ". " + line + (action == null ? "" : ". " + action); }
 

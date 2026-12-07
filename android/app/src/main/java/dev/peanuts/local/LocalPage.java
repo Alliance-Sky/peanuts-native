@@ -15,6 +15,7 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -23,6 +24,7 @@ import android.widget.TextView;
 
 import dev.nxnative.android.R;
 import dev.peanuts.ui.BottomPanel;
+import dev.peanuts.ui.BottomScreen;
 import dev.peanuts.ui.Feel;
 import dev.peanuts.ui.Icons;
 import dev.peanuts.ui.PUi;
@@ -51,6 +53,8 @@ public final class LocalPage {
     private final java.util.List<View> buttons = new java.util.ArrayList<>();   // every button of the page, off while it works (busy)
     private final ProgressBar wait;
     private Runnable back;
+    private boolean second;   // the second screen shows this page's own view (secondScreen)
+    private int max;          // the column's widest, px (width)
 
     public LocalPage(Activity a, CharSequence title, CharSequence subtitle, boolean twoPanes) {
         this.a = a;
@@ -88,7 +92,7 @@ public final class LocalPage {
             root.addView(mainScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
             root.addView(keys, PUi.fill());
         }
-        int max = PUi.dp(a, wide ? 1100 : 640);
+        max = PUi.dp(a, wide ? 1100 : 640);
         root.setOnApplyWindowInsetsListener((v, in) -> {   // clear of the bars, a cutout and the keyboard; a readable width on a wide screen
             Insets i = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             int ime = in.getInsets(WindowInsets.Type.ime()).bottom;
@@ -112,8 +116,36 @@ public final class LocalPage {
     /** What going back does after the page closed (B, the system back, the arrow): the sheet or page it came from, built again; none by default */
     public LocalPage onBack(Runnable r) { back = r; return this; }
 
+    /** The second screen shows this page's own view (Peanuts Online's account page): lit while the page has the focus, dimmed for a dialog over it */
+    public LocalPage secondScreen() { second = true; return this; }
+
+    /** The theme's backdrop behind the page (its drifting peanuts, as Settings, Update and Who's playing) instead of the plain page colour */
+    public LocalPage themed() {
+        if (root.getParent() instanceof ViewGroup) ((ViewGroup) root.getParent()).removeView(root);
+        FrameLayout f = new FrameLayout(a);
+        f.addView(new dev.nxnative.android.BananaBackgroundView(a), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+        f.addView(root, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        d.setContentView(f);
+        return this;
+    }
+
+    /** The column's widest on a wide screen, dp (a one-column page that lays out two parts itself: the account page's passport and list) */
+    public LocalPage width(int dp) { max = PUi.dp(a, dp); root.requestApplyInsets(); return this; }
+
+    /** X or Y presses target from anywhere on the page, as the page's own buttons (target may be on the second screen) */
+    public void press(String key, View target) {
+        if ("X".equals(key)) faces.put(KeyEvent.KEYCODE_BUTTON_X, target);
+        if ("Y".equals(key)) faces.put(KeyEvent.KEYCODE_BUTTON_Y, target);
+    }
+
     /** Shows the page: the focus frame in its window, the first focus on first (its main button) or the page's first stop, and the column enters */
     public void show(View first) {
+        if (second) {
+            BottomScreen.pageFocus(a, true);   // before the owner loses the focus to the page: no dimming between the two
+            d.setOnDismissListener(x -> BottomScreen.pageClosed(a));
+            d.getWindow().getDecorView().getViewTreeObserver().addOnWindowFocusChangeListener(f -> { if (d.isShowing()) BottomScreen.pageFocus(a, f); });
+        }
         d.show();
         Window w = d.getWindow();
         if (w != null) padFocus(w);

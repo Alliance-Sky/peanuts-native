@@ -92,6 +92,24 @@ public final class Nextendo {
     }
     private static String name(Map<String, Object> r) { String n = NextendoJson.str(r, NextendoAccount.NAME, 32); return n == null || n.isEmpty() ? null : n; }
 
+    /** The account's friend code (from its game token), null while not known */
+    public static String friendCode(Context c, String uid) {
+        String f = NextendoJson.str(NextendoStore.read(c, uid), NextendoAccount.FRIEND_CODE, 32);
+        return f == null || f.isEmpty() ? null : f;
+    }
+
+    /** Whether another user here is signed in to the same Nextendo account: a sign-out then is not ended at Nextendo (NextendoAccount.signOut) */
+    public static boolean sharedAccount(Context c, String uid) {
+        long pid = NextendoJson.num(NextendoStore.read(c, uid), NextendoAccount.PID, 0);
+        if (pid <= 0) return false;
+        for (String o : NextendoStore.users(c)) {
+            if (o.equals(uid)) continue;
+            Map<String, Object> r = NextendoStore.read(c, o);
+            if (NextendoJson.num(r, NextendoAccount.PID, 0) == pid && NextendoAccount.refreshToken(r) != null) return true;
+        }
+        return false;
+    }
+
     /** Nextendo's last word on the account or this application that still holds (OnlineStatus.Reason.refusal()), null when none */
     public static OnlineStatus.Reason refused(Context c, String uid) { return NextendoAccount.refusal(NextendoStore.read(c, uid), System.currentTimeMillis()); }
 
