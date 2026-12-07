@@ -173,7 +173,14 @@ public final class NextendoText {
                         Way.BUILD, "Build");
             case BUILD_UNKNOWN: return new Say("Build the game first", "Peanuts doesn't know this game's build yet. Build it once, then it can go online.", Way.BUILD, "Build");
             case APP_SUSPENDED: return new Say("Turned away by Nextendo", refused(reason), Way.NONE, null);
-            case DISCORD_NOT_LINKED: return new Say("Nextendo needs your Discord linked", "Nextendo needs a linked Discord account and a checked e-mail address.", Way.NEXTENDO, "Open nextendo.network");
+            case APP_BLOCKED: return new Say("Peanuts is blocked on Nextendo", user + "'s Nextendo account blocked Peanuts. Allow it again under the account's apps.", Way.NEXTENDO, NEXTENDO);
+            case EMAIL_NOT_VERIFIED: return new Say("Confirm your e-mail on Nextendo", "Nextendo needs a confirmed e-mail address before online play.", Way.NEXTENDO, NEXTENDO);
+            case DISCORD_NOT_LINKED: return new Say("Nextendo needs your Discord linked", "Nextendo needs a linked Discord account before online play.", Way.NEXTENDO, NEXTENDO);
+            case ACCOUNT_SUSPENDED: return new Say("Account suspended on Nextendo", "Nextendo suspended " + user + "'s account. nextendo.network says more.", Way.NEXTENDO, NEXTENDO);
+            case ACCOUNT_CLOSED: return new Say("Account closed on Nextendo", user + "'s Nextendo account is closed. Connect another one under Settings, Users.", Way.NONE, null);
+            case ACCOUNT_UNKNOWN: return new Say("Sign in again", "Nextendo doesn't know " + user + "'s account anymore.", Way.SIGN_IN_AGAIN, SIGN_IN_AGAIN);
+            case ONLINE_ELSEWHERE: return new Say("Online on another device", user + "'s Nextendo account plays online somewhere else right now. Here it works a few minutes after that game ends.", Way.NONE, null);
+            case ACCOUNT_REFUSED: return new Say("Held back by Nextendo", "Nextendo holds " + user + "'s account back from online play right now. nextendo.network says why.", Way.NEXTENDO, NEXTENDO);
             case NO_GAME_TOKEN: return new Say("Renewing the online pass", user + "'s online pass needs renewing. Peanuts renews it while it has internet, then the game can go online.", Way.NONE, null);
             default: break;
         }

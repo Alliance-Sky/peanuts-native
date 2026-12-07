@@ -71,6 +71,11 @@ public final class NextendoTextJvmTest {
         rules(NextendoText.SECTION); rules(NextendoText.SWITCH_LINE); rules(NextendoText.playingAs(kai)); rules(NextendoText.playingLine(user));
         rules(NextendoText.noAccount(kai)); rules(NextendoText.version("4.0.1", null)); rules(NextendoText.version("4.0.1", "4.0.1")); rules(NextendoText.intro("A game"));
         check(NextendoText.say(true, OnlineStatus.Reason.SIGNED_OUT, 2, false, kai, null, "4.0.1", null).way == NextendoText.Way.TURN_ON, "turned off comes first");
+        for (OnlineStatus.Reason r : OnlineStatus.Reason.values()) {
+            NextendoText.Say x = NextendoText.say(false, r, 0, false, kai, user, "4.0.1", "4.0.1");
+            check((r == OnlineStatus.Reason.AVAILABLE) == x.sentence.startsWith("Ready to play online"), r + ": only AVAILABLE says ready");
+        }
+        check(NextendoText.say(false, OnlineStatus.Reason.EMAIL_NOT_VERIFIED, 0, false, kai, user, "4.0.1", null).way == NextendoText.Way.NEXTENDO, "an account matter opens nextendo.network");
         check(NextendoText.say(false, OnlineStatus.Reason.SIGNED_OUT, 2, false, kai, null, "4.0.1", null).way == NextendoText.Way.CONNECT, "then the account, before the mods");
         check(NextendoText.say(false, OnlineStatus.Reason.SIGNED_OUT, 0, true, kai, user, "4.0.1", null).way == NextendoText.Way.SIGN_IN_AGAIN, "a sign-in that ran out");
         NextendoText.Say up = NextendoText.say(false, OnlineStatus.Reason.NEEDS_UPDATE, 0, false, kai, user, "4.0.1", "4.0.0");
