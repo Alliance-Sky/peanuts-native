@@ -54,20 +54,24 @@ static int token_ok(const char *t) {   // the game token goes into the id_token'
     for (const char *c = t; *c; c++) if ((unsigned char)*c < 0x21 || *c == 0x7f || *c == '"' || *c == '\\') return 0;
     return 1;
 }
-static void id_init(void) {
+static int g_renewed;   // a renewed token came in (nxhost_nextendo_token): the start line's older one does not replace it. Under g_nex_mu
+static void id_init(void) {   // at the first sign-in, after start has set the environment
     const char *p = getenv("PN_NEXTENDO_PID"), *t = getenv("PN_NEXTENDO_TOKEN");
     if (p && *p) g_pid = strtoull(p, NULL, 0);
-    if (token_ok(t)) snprintf(g_nex, sizeof g_nex, "%s", t);
-    else if (t && *t) LOG("[RED] online: account: the game token from the launcher is not one (its length or characters): left out");
-    LOG("online: account: %s, %s", g_pid != 0xcafe ? "a Nextendo PID" : "no Nextendo PID (0xcafe: the servers will turn it away)", g_nex[0] ? "a game token" : "no game token");
+    pthread_mutex_lock(&g_nex_mu);
+    if (!g_renewed && token_ok(t)) snprintf(g_nex, sizeof g_nex, "%s", t);
+    else if (!g_renewed && t && *t) LOG("[RED] online: account: the game token from the launcher is not one (its length or characters): left out");
+    int have = g_nex[0] != 0;
+    pthread_mutex_unlock(&g_nex_mu);
+    LOG("online: account: %s, %s", g_pid != 0xcafe ? "a Nextendo PID" : "no Nextendo PID (0xcafe: the servers will turn it away)", have ? "a game token" : "no game token");
 }
 // A game token renewed during the run: Nextendo's game token lasts 24 hours and a start takes one with 4 left, so a run that outlives it would fail its next
 // sign-in (after a disconnect, or a new online session). The game's process asks Nextendo for a new one before the old one runs out and hands it here
-// (dev.nxnative.android.Native.nextendoToken, nxlaunch.c); the next id_token carries it. Never logged
+// (dev.nxnative.android.Native.nextendoToken, nxlaunch.c); the next id_token carries it. Never logged. It does not read the environment itself: a call before
+// start has set it would have settled the account (PID) on none for the whole run, so id_init stays the first sign-in's
 __attribute__((visibility("default"))) void nxhost_nextendo_token(const char *t) {
-    pthread_once(&g_id_once, id_init);
     if (!token_ok(t)) { LOG("[RED] online: account: a renewed game token that is not one (its length or characters): the old one stays"); return; }
-    pthread_mutex_lock(&g_nex_mu); snprintf(g_nex, sizeof g_nex, "%s", t); pthread_mutex_unlock(&g_nex_mu);
+    pthread_mutex_lock(&g_nex_mu); snprintf(g_nex, sizeof g_nex, "%s", t); g_renewed = 1; pthread_mutex_unlock(&g_nex_mu);
     LOG("online: account: a renewed game token");
 }
 

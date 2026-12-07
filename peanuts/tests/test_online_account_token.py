@@ -30,6 +30,9 @@ class Wiring(unittest.TestCase):
         renew = function(account, '__attribute__((visibility("default"))) void nxhost_nextendo_token(const char *t) {')
         self.assertIn('if (!token_ok(t))', renew)
         self.assertIn('pthread_mutex_lock(&g_nex_mu)', renew)
+        self.assertNotIn('g_id_once', renew)   # a renewal before start must not settle the account on an empty environment
+        init = function(account, 'static void id_init(void) {')
+        self.assertIn('if (!g_renewed && token_ok(t))', init)   # nor does the start line's older token replace a renewed one
         self.assertNotIn('%s", t)', renew.replace('snprintf(g_nex, sizeof g_nex, "%s", t)', ''))   # the token goes into g_nex only, never into a log line
         make = function(account, 'static int make_token(char *out, size_t cap) {')
         self.assertIn('memcpy(nex, g_nex, sizeof nex)', make)
