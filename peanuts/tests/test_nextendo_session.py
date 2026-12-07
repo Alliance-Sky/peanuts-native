@@ -1,0 +1,62 @@
+"""Online play on Nextendo Network while a game plays online (dev.peanuts.online.NextendoSession, OnlineBeat, NextendoProvider).
+
+- NextendoSessionJvmTest: against the account test's fake Nextendo, the device session's beat goes with the game token and never the access token, not for
+  a signed-out user or anything but a title ID; a 401 drops the kept game token; a 429 holds the next beats. No log line holds a token.
+- The sources: GameActivity's tick drives the beat only while the game runs in front (the same condition as the play time), the game's end sends one end;
+  the beats run in the launcher's process through a provider that is not exported and answers this app's own processes only; only a start that went
+  online beats, once a minute. The JVM part is skipped without a JDK."""
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+APP = ROOT / 'android/app/src'
+ONLINE = APP / 'main/java/dev/peanuts/online'
+JVM = APP / 'jvmtest/java/dev/peanuts/online'
+
+
+def src(p):
+    return Path(p).read_text(encoding='utf-8')
+
+
+class Sources(unittest.TestCase):
+    def test_the_game_drives_it(self):
+        g = src(APP / 'main/java/dev/nxnative/android/GameActivity.java')
+        running = 'started && resumedNow && !stopped && !paused && prewarmCover == null'
+        self.assertIn('dev.peanuts.launch.PlayTime.tick(this, titleId(), ' + running + ');', g)
+        self.assertIn('dev.peanuts.online.OnlineBeat.tick(this, titleId(), ' + running + ');', g, 'beats only while the game runs in front: paused or stopped, none')
+        self.assertIn('if (isFinishing()) dev.peanuts.online.OnlineBeat.end(this);', g)
+
+    def test_once_a_minute_for_an_online_start(self):
+        b = src(ONLINE / 'OnlineBeat.java')
+        self.assertIn('if (!running || busy || titleId == null || !dev.peanuts.play.PlayMode.online().on()) return;', b)
+        self.assertIn('(last != 0 && now - last < NextendoSession.EVERY_MS)', b)
+        self.assertIn('static final long EVERY_MS = 60_000;', src(ONLINE / 'NextendoSession.java'))
+
+    def test_in_the_launchers_process(self):
+        m = src(APP / 'main/AndroidManifest.xml')
+        line = next(l for l in m.splitlines() if 'dev.peanuts.online.NextendoProvider' in l)
+        self.assertIn('android:exported="false"', line)
+        self.assertNotIn('android:process', line, "the launcher's own process, where the account's refreshes run")
+        p = src(ONLINE / 'NextendoProvider.java')
+        self.assertIn('if (Binder.getCallingUid() != Process.myUid()) return null;', p)
+        self.assertIn('if (!Nextendo.user(uid) || getContext() == null) return null;', p)
+
+
+@unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
+class Jvm(unittest.TestCase):
+    def test_session_against_a_fake_nextendo(self):
+        srcs = [ONLINE / f for f in ('NextendoJson.java', 'NextendoApi.java', 'NextendoAccount.java', 'NextendoSignIn.java', 'NextendoCatalog.java',
+                                     'NextendoSession.java', 'OnlineStatus.java', 'Ed25519.java')] + [JVM / 'NextendoAccountJvmTest.java', JVM / 'NextendoSessionJvmTest.java']
+        with tempfile.TemporaryDirectory() as d:
+            c = subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', d] + [str(s) for s in srcs], capture_output=True, text=True)
+            self.assertEqual(c.returncode, 0, c.stderr)
+            r = subprocess.run(['java', '-cp', d, 'dev.peanuts.online.NextendoSessionJvmTest'], capture_output=True, text=True, timeout=120)
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertEqual(r.stdout.strip(), 'ok')
+
+
+if __name__ == '__main__':
+    unittest.main()

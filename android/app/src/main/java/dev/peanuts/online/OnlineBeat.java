@@ -1,0 +1,59 @@
+package dev.peanuts.online;
+
+import android.content.Context;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.util.Log;
+
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * The game's process, for a start that went online (PlayMode.online().on()): GameActivity's tick hands in whether the game runs in front, and this asks the
+ * launcher's process (NextendoProvider) for a beat once a minute while it does: nothing while the game is paused, stopped or the screen is off, at once again
+ * when it runs after a minute or more. The game's end sends "end". One call at a time, on a thread of its own; a beat that fails waits for the next minute.
+ */
+public final class OnlineBeat {
+    private OnlineBeat() {}
+
+    private static final String TAG = "peanuts-online";
+    private static final ExecutorService ONE = Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r, "nextendo-beat"); t.setDaemon(true); return t; });
+    private static long last;                 // elapsedRealtime of the last beat, 0 none (UI thread)
+    private static volatile boolean busy;
+    private static String uid, title;         // what the last beat was for (UI thread)
+
+    /** GameActivity's tick, twice a second on the UI thread: running while the game runs in front */
+    public static void tick(Context c, String titleId, boolean running) {
+        if (!running || busy || titleId == null || !dev.peanuts.play.PlayMode.online().on()) return;
+        String u = dev.peanuts.play.PlayMode.user();
+        long now = SystemClock.elapsedRealtime();
+        if (!Nextendo.user(u) || (last != 0 && now - last < NextendoSession.EVERY_MS)) return;
+        last = now;
+        uid = u;
+        title = titleId;
+        busy = true;
+        Context app = c.getApplicationContext();
+        ONE.execute(() -> { try { call(app, NextendoProvider.BEAT, titleId, u); } finally { busy = false; } });
+    }
+
+    /** The game ends (GameActivity.onDestroy while finishing): one "end" for the last beat's user, if there was a beat */
+    public static void end(Context c) {
+        if (last == 0) return;
+        String u = uid, t = title;
+        last = 0;
+        Context app = c.getApplicationContext();
+        ONE.execute(() -> call(app, NextendoProvider.END, t, u));
+    }
+
+    private static void call(Context app, String method, String titleId, String u) {
+        Bundle extras = new Bundle();
+        extras.putString(NextendoProvider.UID, u);
+        try {
+            Bundle b = app.getContentResolver().call(NextendoProvider.uri(app), method, titleId, extras);
+            String o = b == null ? "no answer" : b.getString(NextendoProvider.OUTCOME, "");
+            if (!"OK".equals(o)) Log.i(TAG, method + ": " + o);
+        } catch (RuntimeException e) {
+            Log.w(TAG, method + ": " + e.getClass().getSimpleName());
+        }
+    }
+}
