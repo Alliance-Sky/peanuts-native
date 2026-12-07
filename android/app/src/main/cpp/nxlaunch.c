@@ -316,6 +316,7 @@ static int g_win_ready;
 // PEANUTS begin: a start line into the run log with every device address as <lan> (a Peanuts Local join starts with DM_COOP=join:<address>:<port>; run logs
 // are what players attach to issues). The same rule as the host's own log lines (pn_local_ipv4_at)
 static void log_env(const char *k, const char *v) {
+    if (!strcmp(k, "PN_NEXTENDO_PID") || !strcmp(k, "PN_NEXTENDO_TOKEN")) v = "(hidden)";   // the Nextendo account never reaches a run log (dm/peanuts/net)
     flockfile(stderr);
     fprintf(stderr, "[nxlaunch] env %s=", k);
     for (const char *p = v; *p;) {
@@ -340,7 +341,7 @@ JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_start(JNIEnv *env, jclas
     }
     for (jsize i = 0, n = (*env)->GetArrayLength(env, envs); i < n; i++) {
         char *kv = jstr(env, (jstring)(*env)->GetObjectArrayElement(env, envs, i)); char *eq = strchr(kv, '=');
-        if (eq) { *eq = 0; setenv(kv, eq + 1, 1); log_env(kv, !strcmp(kv, "PN_NEXTENDO_PID") || !strcmp(kv, "PN_NEXTENDO_TOKEN") ? "(hidden)" : eq + 1); }   // PEANUTS: log_env, no device address in the run log; the Nextendo account stays out of it (dm/peanuts/net)
+        if (eq) { *eq = 0; setenv(kv, eq + 1, 1); log_env(kv, eq + 1); }   // PEANUTS: log_env, no device address in the run log
         free(kv);
     }
     pthread_mutex_lock(&g_win_mu);
