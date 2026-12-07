@@ -12,6 +12,7 @@ import java.util.concurrent.Executors;
  * The game's process, for a start that went online (PlayMode.online().on()): GameActivity's tick hands in whether the game runs in front, and this asks the
  * launcher's process (NextendoProvider) for a beat once a minute while it does: nothing while the game is paused, stopped or the screen is off, at once again
  * when it runs after a minute or more. The game's end sends "end". One call at a time, on a thread of its own; a beat that fails waits for the next minute.
+ * A beat that renewed the game token hands it to the running host (OnlineBridge.nextendoToken), so a long session signs in again with a valid one.
  */
 public final class OnlineBeat {
     private OnlineBeat() {}
@@ -52,6 +53,8 @@ public final class OnlineBeat {
             Bundle b = app.getContentResolver().call(NextendoProvider.uri(app), method, titleId, extras);
             String o = b == null ? "no answer" : b.getString(NextendoProvider.OUTCOME, "");
             if (!"OK".equals(o)) Log.i(TAG, method + ": " + o);
+            String renewed = b == null ? null : b.getString(NextendoProvider.NX2);
+            if (renewed != null) dev.nxnative.android.OnlineBridge.nextendoToken(renewed);   // the host's next sign-in takes the renewed game token
         } catch (RuntimeException e) {
             Log.w(TAG, method + ": " + e.getClass().getSimpleName());
         }

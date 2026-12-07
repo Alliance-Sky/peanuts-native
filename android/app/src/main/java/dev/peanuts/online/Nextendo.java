@@ -170,6 +170,36 @@ public final class Nextendo {
         } catch (Throwable t) { return ""; }
     }
 
+    // ---- For other parts of Peanuts that call Nextendo themselves (the Mod browser adds its scopes in its own commits) ----
+
+    /** Whether the user's sign-in allows a scope */
+    public static boolean granted(Context c, String uid, String scope) { return NextendoAccount.granted(NextendoStore.read(c, uid), scope); }
+
+    /**
+     * An access token for the user when the sign-in allows the scope, refreshed when needed, one refresh at a time with the account's own (the launcher's
+     * process makes it; from another process through NextendoProvider). rejected: the token Nextendo just answered 401 to (a fresh one comes back once; a
+     * second 401 means the sign-in no longer allows it), or null. Blocking: null on the UI thread. null when there is none (signed out, the scope not
+     * granted, no network, Nextendo's rate limit). Never log it, never put it in an address
+     */
+    public static String accessToken(Context c, String uid, String scope, String rejected) {
+        if (!user(uid) || scope == null) return null;
+        if (Looper.myLooper() == Looper.getMainLooper()) { Log.w(TAG, "an access token was asked on the UI thread: none"); return null; }
+        if (launcherProcess(c)) return accessTokenHere(c, uid, scope, rejected);
+        Bundle e = new Bundle();
+        e.putString(NextendoProvider.UID, uid);
+        e.putString(NextendoProvider.REJECTED, rejected);
+        try { Bundle b = c.getContentResolver().call(NextendoProvider.uri(c), NextendoProvider.TOKEN, scope, e); return b == null ? null : b.getString(NextendoProvider.TOKEN); }
+        catch (RuntimeException x) { Log.w(TAG, "an access token: " + x.getClass().getSimpleName()); return null; }
+    }
+
+    /** accessToken in the launcher's process */
+    static String accessTokenHere(Context c, String uid, String scope, String rejected) {
+        NextendoAccount a = core(c);
+        if (scope == null || !a.granted(uid, scope)) return null;
+        NextendoAccount.Answer t = a.token(uid, rejected);
+        return t.ok() ? t.token : null;
+    }
+
     // ---- A start ----
 
     /**

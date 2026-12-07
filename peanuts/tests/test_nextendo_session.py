@@ -6,6 +6,7 @@
 - The sources: GameActivity's tick drives the beat only while the game runs in front (the same condition as the play time), the game's end sends one end;
   the beats run in the launcher's process through a provider that is not exported and answers this app's own processes only; only a start that went
   online beats, once a minute. The JVM part is skipped without a JDK."""
+import re
 import shutil
 import subprocess
 import tempfile
@@ -35,6 +36,29 @@ class Sources(unittest.TestCase):
         self.assertIn('if (!running || busy || titleId == null || !dev.peanuts.play.PlayMode.online().on()) return;', b)
         self.assertIn('(last != 0 && now - last < NextendoSession.EVERY_MS)', b)
         self.assertIn('static final long EVERY_MS = 60_000;', src(ONLINE / 'NextendoSession.java'))
+
+    def test_a_renewed_token_reaches_the_host(self):
+        b = src(ONLINE / 'OnlineBeat.java')
+        self.assertIn('if (renewed != null) dev.nxnative.android.OnlineBridge.nextendoToken(renewed);', b)
+        bridge = src(APP / 'main/java/dev/nxnative/android/OnlineBridge.java')
+        self.assertIn('try { Native.nextendoToken(token); } catch (UnsatisfiedLinkError e)', bridge)
+        self.assertIn('static native void nextendoToken(String token);', src(APP / 'main/java/dev/nxnative/android/Native.java'))
+        s = src(ONLINE / 'NextendoSession.java')
+        self.assertIn('static final long RENEW_IN_RUN_MS = 3 * 3600_000L, RETRY_MS = 10 * 60_000L;', s)
+        for f in (b, bridge, s, src(ONLINE / 'NextendoProvider.java')):
+            for line in f.splitlines():
+                if 'Log.' in line or 'log.line(' in line:
+                    code = re.sub(r'"(?:[^"\\]|\\.)*"', '""', line)   # the line's own words are no token
+                    self.assertNotRegex(code[code.index('Log.') if 'Log.' in code else code.index('log.line('):], r'\b(renewed|token|nx2|bearer)\b', 'no token in a log line: ' + line.strip())
+
+    def test_an_access_token_for_other_parts(self):
+        n = src(ONLINE / 'Nextendo.java')
+        token = n[n.index('    public static String accessToken('):n.index('    // ---- A start ----')]
+        self.assertIn('if (Looper.myLooper() == Looper.getMainLooper())', token, 'never on the UI thread')
+        self.assertIn('if (launcherProcess(c)) return accessTokenHere(c, uid, scope, rejected);', token, "the launcher's process refreshes; others ask it")
+        self.assertIn('NextendoProvider.TOKEN, scope, e)', token)
+        self.assertIn('if (scope == null || !a.granted(uid, scope)) return null;', token, 'only a scope the sign-in allows')
+        self.assertIn('else if (TOKEN.equals(method)) b.putString(TOKEN, Nextendo.accessTokenHere(', src(ONLINE / 'NextendoProvider.java'))
 
     def test_in_the_launchers_process(self):
         m = src(APP / 'main/AndroidManifest.xml')

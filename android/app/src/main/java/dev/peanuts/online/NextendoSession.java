@@ -3,6 +3,7 @@ package dev.peanuts.online;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * While a game plays online on Nextendo, its device session: POST /api/nex-session with the game token, so the account's page on nextendo.network shows
@@ -10,7 +11,8 @@ import java.util.Map;
  * presence: POST /api/presence with the account's access token, so friends see the game ("Peanuts (Unofficial)"); without a new word within 90 seconds the
  * player is offline again, and the game's end says offline at once. Every {@link #EVERY_MS} while the game runs in front, nothing while it is paused or the
  * screen is off, at once again when it runs after a longer pause (OnlineBeat drives it from the game; it runs in the launcher's process, NextendoProvider).
- * A 401 with the game token drops it, so the next start takes a new one. Plain Java (NextendoSessionJvmTest).
+ * A 401 with the game token drops it, so the next start takes a new one. A long session's game token is renewed on the way when it runs low (a start takes
+ * one with 4 hours left), and the new one goes to the running host (OnlineBeat, Native.nextendoToken). Plain Java (NextendoSessionJvmTest).
  */
 final class NextendoSession {
     private NextendoSession() {}
@@ -21,11 +23,34 @@ final class NextendoSession {
     /** Presence's status: offline, playing */
     static final long OFFLINE = 0, PLAYING = 2;
 
-    /** One beat for a user playing a title online */
-    static NextendoAccount.Outcome beat(NextendoAccount a, String uid, String titleId) {
-        if (titleId == null || !titleId.matches("[0-9A-Fa-f]{16}")) return NextendoAccount.Outcome.REFUSED;
+    /** A running game's token is renewed when less than this is left (the host's id_tokens last 3 hours), at most every RETRY_MS while that fails */
+    static final long RENEW_IN_RUN_MS = 3 * 3600_000L, RETRY_MS = 10 * 60_000L;
+    /** When a renewal was last tried, a user (the launcher's process) */
+    static final Map<String, Long> TRIED = new ConcurrentHashMap<>();
+
+    /** A beat's outcome (the device session's), and the game token when this beat renewed it (for the running host), else null */
+    static final class Beat {
+        final NextendoAccount.Outcome outcome;
+        final String renewed;
+        Beat(NextendoAccount.Outcome outcome, String renewed) { this.outcome = outcome; this.renewed = renewed; }
+    }
+
+    /** One beat for a user playing a title online: the game token renewed first when it runs low, then the device session and presence */
+    static Beat beat(NextendoAccount a, String uid, String titleId) {
+        if (titleId == null || !titleId.matches("[0-9A-Fa-f]{16}")) return new Beat(NextendoAccount.Outcome.REFUSED, null);
         Map<String, Object> g = NextendoAccount.game(a.read(uid));
-        if (g == null) return NextendoAccount.Outcome.SIGNED_OUT;
+        if (g == null) return new Beat(NextendoAccount.Outcome.SIGNED_OUT, null);
+        String renewed = null, old = NextendoJson.str(g, NextendoAccount.NX2, 8192);
+        long now = a.api.now();
+        if (NextendoJson.num(g, NextendoAccount.UNTIL, 0) - now < RENEW_IN_RUN_MS && now - TRIED.getOrDefault(uid, 0L) > RETRY_MS) {
+            TRIED.put(uid, now);
+            if (a.gameToken(uid).ok()) {
+                Map<String, Object> g2 = NextendoAccount.game(a.read(uid));
+                String n = NextendoJson.str(g2, NextendoAccount.NX2, 8192);
+                if (n != null && !n.equals(old)) { renewed = n; g = g2; a.api.log.line(false, "the running game's token renewed"); }
+            }
+            if (g == null) return new Beat(NextendoAccount.Outcome.SIGNED_OUT, null);
+        }
         NextendoAccount.Answer h = a.once("POST", "/api/nex-session", NextendoJson.str(g, NextendoAccount.NX2, 8192), null, null);
         if (h.code() == 401) a.dropGame(uid);
         else if (!h.ok()) a.api.log.line(true, "device session: " + h);
@@ -33,7 +58,7 @@ final class NextendoSession {
             NextendoAccount.Answer p = a.authed(uid, PRESENCE, "POST", "/api/presence", null, presence(PLAYING, titleId));
             if (!p.ok()) a.api.log.line(true, "presence: " + p);
         }
-        return h.outcome;
+        return new Beat(h.outcome, renewed);
     }
 
     /** The game's end: presence offline at once when the sign-in allows it (the device session needs no word: it ages out on Nextendo's side) */
