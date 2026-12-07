@@ -133,6 +133,8 @@ public final class NextendoText {
     public static final String SECTION = "Online play with Nextendo";
     public static final String SWITCH = "Online play";
     public static final String SWITCH_LINE = "The game's own online menu plays on Nextendo, with players worldwide. Off: this game stays offline.";
+    /** The tile while the page reads the game's version for the first time (the area shows a ring) */
+    public static final String READING_VERSION = "Checking the game's version";
     public static String playingAs(String name) { return "Playing as " + name; }
     public static String playingLine(String account) { return "Nextendo account " + account + ". Who plays is chosen on Home."; }
     public static String noAccount(String name) { return name + " has no online account."; }

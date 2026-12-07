@@ -94,7 +94,9 @@ public final class OnlineArea {
     /** The tile's line (GamePage); each time the page lays, the game's files are read again, and again lays it anew only when they say something else (a mod turned off) */
     public static CharSequence tileLine(Activity a, String titleId, Runnable again) {
         if (again != null) readFiles(a, titleId, again);
-        return say(a, titleId).tile;
+        NextendoText.Say say = say(a, titleId);
+        // the first read still runs: the version is not known yet, so the tile waits for it (again lays it anew) instead of asking for a build it may not need
+        return again != null && read.get(titleId) == null && say.way == NextendoText.Way.BUILD ? NextendoText.READING_VERSION : say.tile;
     }
 
     // ---- The area ----
