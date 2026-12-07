@@ -11,6 +11,7 @@ public final class NextendoText {
     // ---- Settings › Users: the chosen user's Online account row ----
     public static final String ROW = "Online account";
     public static final String NOT_CONNECTED = "Nextendo, not connected. For games' own online modes.";
+    public static final String PEANUTS_ONLINE = "Peanuts Online", NOT_CONNECTED_SHORT = "Nextendo, not connected";   // a phone: the user's Peanuts Online button
     public static final String NO_APPLICATION = "This version of Peanuts can't sign in to Nextendo.";
     public static final String CONNECT = "Connect", DISCONNECT = "Disconnect", SIGN_IN_AGAIN = "Sign in again";
     /** While the browser has the sign-in: the player's own way out of it */

@@ -270,7 +270,7 @@ public final class UsersPage {
 
     /**
      * Change picture, Rename, Show saves, Switch to, Remove user. A wide screen puts them in two rows under the cards, a phone one under another in the open
-     * row. The user's Online account row (Nextendo, dev.peanuts.online.OnlineAccount) is the box's end
+     * row. The user's Online account (Nextendo, dev.peanuts.online.OnlineAccount) is the box's end: a card on a wide screen, one more button on a phone
      */
     private View box(UsersPort.User u) {
         LinearLayout b = new LinearLayout(a);
@@ -295,7 +295,7 @@ public final class UsersPage {
             buttons(b, switchTo);
             buttons(b, remove);
         }
-        PUi.add(b, dev.peanuts.online.OnlineAccount.row(a, u, index, sink, this::refresh), 12);
+        PUi.add(b, dev.peanuts.online.OnlineAccount.row(a, u, index, wide, sink, this::refresh), wide ? 12 : 8);
         return b;
     }
 

@@ -42,7 +42,7 @@ class Wiring(unittest.TestCase):
         self.assertNotIn('OnlineAccount.resumed', src(APP / 'main/java/dev/nxnative/android/MainActivity.java'), 'coming back to Peanuts ends no sign-in')
         a = src(ONLINE / 'OnlineAccount.java')
         self.assertIn('Feel.button(v -> Nextendo.cancelSignIn())', a, "the row's Cancel while the browser has the sign-in: the player's own way out")
-        self.assertEqual(sum(src(f).count('cancelSignIn()') for f in (APP / 'main/java').rglob('*.java')), 2, 'Nextendo.cancelSignIn: its definition and the Cancel button, nothing else')
+        self.assertEqual(sum(src(f).count('cancelSignIn()') for f in (APP / 'main/java').rglob('*.java')), 3, "Nextendo.cancelSignIn: its definition and the Cancel buttons (a wide screen's card, a phone's button), nothing else")
 
     def test_the_account_page(self):
         acc = src(ONLINE / 'OnlineAccount.java')
@@ -71,6 +71,17 @@ class Wiring(unittest.TestCase):
                 self.assertNotRegex(re.sub(r'"(?:[^"\\]|\\.)*"', '""', line), r'\b(cc|country|code|account)\b', 'nothing of the account in the log: ' + line.strip())
         self.assertIn('"unlink":', src(ROOT / 'peanuts/scripts/icons.py'), "Disconnect's icon is a Peanuts icon")
 
+    def test_a_phone_has_peanuts_online_as_one_more_button(self):
+        acc = src(ONLINE / 'OnlineAccount.java')
+        self.assertIn('if (!wide) return phoneRow(a, u, index, sink, changed);', acc)
+        phone = acc[acc.index('    private static View phoneRow('):acc.index('    /** What the row says and offers')]
+        self.assertIn('Icons.get(a, "peanuts_online",', phone, "Peanuts Online's own icon")
+        self.assertIn('NextendoText.PEANUTS_ONLINE', phone)
+        self.assertIn('Feel.button(v -> connect(a, u, index, sink, changed))', phone, 'not connected: Connect on its right')
+        self.assertIn('r.setOnClickListener(Feel.button(v -> AccountPage.open(a, u, index, sink, changed)));', phone, "connected: the button opens the account's page")
+        self.assertIn('Feel.button(v -> Nextendo.cancelSignIn())', phone, 'a running sign-in: Cancel there too')
+        self.assertNotIn('signOut', phone, 'Disconnect lives on the page')
+
     def test_a_page_with_its_own_second_screen_keeps_it_lit(self):
         lp = src(APP / 'main/java/dev/peanuts/local/LocalPage.java')
         themed = lp[lp.index('    public LocalPage themed() {'):]
@@ -87,7 +98,7 @@ class Wiring(unittest.TestCase):
         u = src(USERS)
         box = u[u.index('    private View box(UsersPort.User u) {'):]
         box = box[:box.index('\n    }\n')]
-        self.assertTrue(box.rstrip().endswith('PUi.add(b, dev.peanuts.online.OnlineAccount.row(a, u, index, sink, this::refresh), 12);\n        return b;'.rstrip()))
+        self.assertTrue(box.rstrip().endswith('PUi.add(b, dev.peanuts.online.OnlineAccount.row(a, u, index, wide, sink, this::refresh), wide ? 12 : 8);\n        return b;'.rstrip()))
         add = u[u.index('    private void addUser() {'):]
         self.assertLess(add.index('refresh();'), add.index('OnlineAccount.askAfterAdd('))
         rm = u[u.index('    private void remove(UsersPort.User u) {'):]

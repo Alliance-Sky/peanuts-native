@@ -9,6 +9,7 @@ import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
@@ -40,7 +41,8 @@ public final class OnlineAccount {
      * page (AccountPage: its settings, and Disconnect after a question). changed: the box is drawn again (after Disconnect, a sign-in); sink: the page's second screen, for the page after the
      * sign-in (null: none)
      */
-    public static View row(Activity a, UsersPort.User u, int index, UsersPage.Sink sink, Runnable changed) {
+    public static View row(Activity a, UsersPort.User u, int index, boolean wide, UsersPage.Sink sink, Runnable changed) {
+        if (!wide) return phoneRow(a, u, index, sink, changed);
         LinearLayout card = PUi.card(a);
         LinearLayout top = PUi.row(a);
         top.setGravity(Gravity.CENTER_VERTICAL);
@@ -95,6 +97,59 @@ public final class OnlineAccount {
         }
         if (action != null) PUi.add(card, action, 10, action instanceof ProgressBar ? PUi.wrap() : PUi.fill());
         return card;
+    }
+
+    /**
+     * A phone held upright, where the open user's buttons stand one under another: Peanuts Online is one more of them, its icon and the account's line,
+     * Connect on its right. Connected, the whole button opens the account's page; while the browser has the sign-in, the ring and Cancel stand there
+     */
+    private static View phoneRow(Activity a, UsersPort.User u, int index, UsersPage.Sink sink, Runnable changed) {
+        State s = state(a, u.uid);
+        LinearLayout r = PUi.row(a);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setMinimumHeight(PUi.dp(a, 60));
+        r.setPadding(PUi.dp(a, 14), PUi.dp(a, 6), PUi.dp(a, 8), PUi.dp(a, 6));
+        r.setBackground(dev.peanuts.ui.ThemeParts.pressable(a, dev.peanuts.ui.ThemeParts.Part.BUTTON, PUi.col(a, R.color.bn_tint), PUi.dp(a, 14), 0, 0));   // as the box's tonal buttons
+        ImageView icon = new ImageView(a);
+        icon.setImageDrawable(dev.peanuts.ui.Icons.get(a, "peanuts_online", dev.peanuts.ui.Icons.Ink.NORMAL));
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        r.addView(icon, new LinearLayout.LayoutParams(PUi.dp(a, 24), PUi.dp(a, 24)));
+        LinearLayout words = new LinearLayout(a);
+        words.setOrientation(LinearLayout.VERTICAL);
+        words.setPadding(PUi.dp(a, 12), 0, PUi.dp(a, 8), 0);
+        words.addView(PUi.text(a, NextendoText.PEANUTS_ONLINE, 15, R.color.bn_text, 600));
+        words.addView(PUi.small(a, NextendoText.NOT_CONNECTED.equals(s.line) ? NextendoText.NOT_CONNECTED_SHORT : s.line));   // Connect beside it says the rest
+        if (s.second != null) PUi.add(words, PUi.text(a, s.second, 13, R.color.bn_danger, 400), 2);
+        r.addView(words, PUi.weight());
+        String spoken = s.second != null ? s.line + " " + s.second : s.line;
+        if (u.uid.equals(signingIn)) {
+            ProgressBar ring = PUi.progress(a);
+            ring.setIndeterminate(true);
+            r.addView(ring, new LinearLayout.LayoutParams(PUi.dp(a, 28), PUi.dp(a, 28)));
+            Button cancel = PUi.button(a, NextendoText.CANCEL, PUi.Kind.SOFT, Feel.button(v -> Nextendo.cancelSignIn()));
+            cancel.setContentDescription(NextendoText.CANCEL_SPOKEN);
+            LinearLayout.LayoutParams lp = PUi.wrap();
+            lp.leftMargin = PUi.dp(a, 8);
+            r.addView(cancel, lp);
+            r.setContentDescription(NextendoText.rowSpoken(s.line, null));
+        } else if (s.connected) {
+            ImageView chevron = new ImageView(a);
+            chevron.setImageDrawable(PUi.icon(a, R.drawable.ic_chevron, R.color.bn_text_2));
+            chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            r.addView(chevron, new LinearLayout.LayoutParams(PUi.dp(a, 20), PUi.dp(a, 20)));
+            r.setFocusable(true);
+            r.setClickable(true);
+            r.setOnClickListener(Feel.button(v -> AccountPage.open(a, u, index, sink, changed)));
+            r.setContentDescription(NextendoText.rowSpoken(spoken, NextendoText.OPEN_ACCOUNT));
+        } else if (s.action == null) {
+            r.setFocusable(true);   // the D-pad still reaches it, so TalkBack and the frame say why there is no button
+            r.setContentDescription(NextendoText.rowSpoken(s.line, null));
+        } else {
+            Button b = PUi.button(a, s.action, PUi.Kind.PRIMARY, Feel.button(v -> connect(a, u, index, sink, changed)));
+            b.setContentDescription(NextendoText.rowSpoken(spoken, s.action));
+            r.addView(b, PUi.wrap());
+        }
+        return r;
     }
 
     /** What the row says and offers for a user (plain facts from Nextendo: no network) */
