@@ -20,9 +20,21 @@ public final class OnlineStatus {
         CATALOG_UNKNOWN,      // Nextendo's game list has not been read yet (the launcher reads it with an internet connection)
         BUILD_UNKNOWN,        // the installed version of the game is not known yet (not built)
         NEEDS_UPDATE,         // Nextendo plays another version than the installed one: requiredVersion
-        APP_SUSPENDED,        // Nextendo turned this application, or this account's access to it, away
-        DISCORD_NOT_LINKED,   // Nextendo needs a linked Discord account and a verified e-mail address
-        NO_GAME_TOKEN,        // signed in, but no game token with 4 hours left (the launcher renews it with an internet connection)
+        APP_SUSPENDED,        // Nextendo turned this application away (app_suspended)
+        APP_BLOCKED,          // the player blocked this application on nextendo.network (app_blocked)
+        EMAIL_NOT_VERIFIED,   // the account's e-mail address is not confirmed (online-status: unverified)
+        DISCORD_NOT_LINKED,   // the account has no linked Discord account (discord_unlinked)
+        ACCOUNT_SUSPENDED,    // the account is suspended (suspended)
+        ACCOUNT_CLOSED,       // the account is closed (disabled)
+        ACCOUNT_UNKNOWN,      // Nextendo does not know the account (unknown)
+        ONLINE_ELSEWHERE,     // the account plays online on another device right now (elsewhere): over within minutes of that game's end
+        ACCOUNT_REFUSED,      // Nextendo holds the account back for another reason
+        NO_GAME_TOKEN;        // signed in, but no game token with 4 hours left (the launcher renews it with an internet connection)
+
+        /** A refusal of this application rather than of the account */
+        public boolean app() { return this == APP_SUSPENDED || this == APP_BLOCKED; }
+        /** One of Nextendo's refusals (the application's or the account's): kept with the account, asked again before a start */
+        public boolean refusal() { return compareTo(APP_SUSPENDED) >= 0 && compareTo(ACCOUNT_REFUSED) <= 0; }
     }
 
     /** A game in Nextendo's signed catalog: whether it plays online there, and the exact versions it accepts */
@@ -66,7 +78,7 @@ public final class OnlineStatus {
         else if (game == null || !game.enabled) r = Reason.NOT_VERIFIED;
         else if (installed == null || installed.trim().isEmpty()) r = Reason.BUILD_UNKNOWN;
         else if (!accepts(game, installed)) r = Reason.NEEDS_UPDATE;
-        else if (refused == Reason.APP_SUSPENDED || refused == Reason.DISCORD_NOT_LINKED) r = refused;
+        else if (refused != null && refused.refusal()) r = refused;
         else if (tokenMsLeft < MIN_TOKEN_MS) r = Reason.NO_GAME_TOKEN;
         else r = Reason.AVAILABLE;
         return new OnlineStatus(r, offered, tested, version);
@@ -81,14 +93,20 @@ public final class OnlineStatus {
     private static String trim(String v) { String t = v.trim(); while (t.endsWith(".0") && t.indexOf('.') != t.lastIndexOf('.')) t = t.substring(0, t.length() - 2); return t; }
 
     /**
-     * What a refusal from Nextendo means for the account: /api/online-status's reason, or a token route's error code ("app_suspended", "app_blocked"). null for
-     * anything that is no account state (a version, being online elsewhere, an unknown word)
+     * What a refusal word from Nextendo means: /api/online-status's reason (unknown, disabled, suspended, unverified, discord_unlinked, elsewhere) or a token
+     * route's code (app_suspended, app_blocked). null for an empty or unknown word (the caller decides: ACCOUNT_REFUSED when online-status said no)
      */
     public static Reason refusal(String word) {
         String w = word == null ? "" : word.trim().toLowerCase(Locale.ROOT);
         switch (w) {
-            case "discord_unlinked": case "unverified": return Reason.DISCORD_NOT_LINKED;
-            case "suspended": case "disabled": case "app_suspended": case "app_blocked": return Reason.APP_SUSPENDED;
+            case "unverified": return Reason.EMAIL_NOT_VERIFIED;
+            case "discord_unlinked": return Reason.DISCORD_NOT_LINKED;
+            case "suspended": return Reason.ACCOUNT_SUSPENDED;
+            case "disabled": return Reason.ACCOUNT_CLOSED;
+            case "unknown": return Reason.ACCOUNT_UNKNOWN;
+            case "elsewhere": return Reason.ONLINE_ELSEWHERE;
+            case "app_suspended": return Reason.APP_SUSPENDED;
+            case "app_blocked": return Reason.APP_BLOCKED;
             default: return null;
         }
     }

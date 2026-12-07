@@ -7,14 +7,16 @@ import android.security.keystore.KeyProperties;
 import android.util.Base64;
 import android.util.Log;
 
-import org.json.JSONObject;
-
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.security.KeyStore;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
@@ -37,33 +39,34 @@ final class NextendoStore {
     // ---- A user's record ----
 
     /** The user's record, or an empty one (no account) */
-    static JSONObject read(Context c, String uid) {
+    static Map<String, Object> read(Context c, String uid) {
         File f = file(c, uid);
-        if (f == null || !f.isFile()) return new JSONObject();
+        if (f == null || !f.isFile()) return new LinkedHashMap<>();
         try {
             String s = new String(Files.readAllBytes(f.toPath()), StandardCharsets.US_ASCII).trim();
             String[] p = s.split(":");
-            if (p.length != 3 || !p[0].equals("1")) return new JSONObject();
+            if (p.length != 3 || !p[0].equals("1")) return new LinkedHashMap<>();
             Cipher ci = Cipher.getInstance("AES/GCM/NoPadding");
             ci.init(Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128, Base64.decode(p[1], Base64.NO_WRAP)));
-            return new JSONObject(new String(ci.doFinal(Base64.decode(p[2], Base64.NO_WRAP)), StandardCharsets.UTF_8));
+            Map<String, Object> rec = NextendoJson.object(new String(ci.doFinal(Base64.decode(p[2], Base64.NO_WRAP)), StandardCharsets.UTF_8));
+            return rec == null ? new LinkedHashMap<>() : rec;
         } catch (Exception e) {
             Log.w(TAG, "an online account record does not read (" + e.getClass().getSimpleName() + "): as none");
-            return new JSONObject();
+            return new LinkedHashMap<>();
         }
     }
 
     /** Writes the user's record whole (a temporary file renamed over it); an empty record removes the file */
-    static void write(Context c, String uid, JSONObject rec) throws IOException {
+    static void write(Context c, String uid, Map<String, Object> rec) throws IOException {
         File f = file(c, uid);
         if (f == null) throw new IOException("not a Peanuts user");
-        if (rec.length() == 0) { if (f.exists() && !f.delete()) throw new IOException("cannot remove an account record"); return; }
+        if (rec.isEmpty()) { if (f.exists() && !f.delete()) throw new IOException("cannot remove an account record"); return; }
         File dir = f.getParentFile(), tmp = new File(f.getPath() + ".tmp");
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("cannot make the accounts folder");
         try {
             Cipher ci = Cipher.getInstance("AES/GCM/NoPadding");
             ci.init(Cipher.ENCRYPT_MODE, key());
-            byte[] ct = ci.doFinal(rec.toString().getBytes(StandardCharsets.UTF_8));
+            byte[] ct = ci.doFinal(NextendoJson.write(rec).getBytes(StandardCharsets.UTF_8));
             String out = "1:" + Base64.encodeToString(ci.getIV(), Base64.NO_WRAP) + ":" + Base64.encodeToString(ct, Base64.NO_WRAP);
             try (FileOutputStream o = new FileOutputStream(tmp)) { o.write(out.getBytes(StandardCharsets.US_ASCII)); o.getFD().sync(); }
         } catch (IOException e) {
@@ -71,7 +74,37 @@ final class NextendoStore {
         } catch (Exception e) {
             throw new IOException("cannot encrypt the account record: " + e.getClass().getSimpleName());
         }
-        if (!tmp.renameTo(f)) { tmp.delete(); throw new IOException("cannot replace the account record"); }
+        if (!tmp.renameTo(f)) { if (!tmp.delete()) Log.w(TAG, "a temporary account file stays"); throw new IOException("cannot replace the account record"); }
+    }
+
+    /** The Peanuts users with a record here */
+    static List<String> users(Context c) {
+        List<String> out = new ArrayList<>();
+        File[] all = new File(c.getApplicationContext().getFilesDir(), DIR).listFiles();
+        if (all != null) for (File f : all) {
+            String n = f.getName();
+            if (n.endsWith(".acct") && Nextendo.user(n.substring(0, n.length() - 5))) out.add(n.substring(0, n.length() - 5));
+        }
+        return out;
+    }
+
+    /** The records as the account's rules read and write them (NextendoAccount) */
+    static NextendoAccount.Records records(Context c) {
+        Context app = c.getApplicationContext();
+        return new NextendoAccount.Records() {
+            @Override public Map<String, Object> read(String uid) { return NextendoStore.read(app, uid); }
+            @Override public void write(String uid, Map<String, Object> rec) throws IOException { NextendoStore.write(app, uid, rec); }
+            @Override public List<String> users() { return NextendoStore.users(app); }
+        };
+    }
+
+    /** Nextendo's Retry-After as the calls keep it (NextendoApi.Wait): the device-wide value below */
+    static NextendoApi.Wait waits(Context c) {
+        Context app = c.getApplicationContext();
+        return new NextendoApi.Wait() {
+            @Override public long until() { return waitUntil(app); }
+            @Override public void until(long ms) { waitUntil(app, ms); }
+        };
     }
 
     /** The record's file for a Peanuts user ID; null for anything else (Nextendo.user) */

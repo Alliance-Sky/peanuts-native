@@ -8,43 +8,30 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.util.Base64;
 import android.util.Log;
 
-import org.json.JSONObject;
-
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.InetAddress;
-import java.net.ServerSocket;
-import java.net.Socket;
-import java.net.SocketException;
-import java.net.SocketTimeoutException;
-import java.net.URL;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 /**
  * Online play on Nextendo Network, the account side (peanuts/docs/PLAY-TOGETHER.md, contract 2): what the frontend asks ({@link #status}, {@link #signIn},
  * {@link #signOut}, {@link #CONSENT}) and what a start takes ({@link #prepare} in the launcher, {@link #envLines} for PlayMode). No UI here. Written from
- * Nextendo's public integration guide (wiki.nextendo.network/integration and /developers):
+ * Nextendo's public integration guide (wiki.nextendo.network/integration and /developers). The rules are plain Java and tested against a fake server
+ * (NextendoAccount, NextendoApi, NextendoSignIn, NextendoCatalog); this class is their Android side: the records, the browser, the threads.
  * <ul>
  * <li>One account per Peanuts user, kept encrypted by NextendoStore. Sign-in is OAuth 2.0 with PKCE in a browser tab on nextendo.network (the password is
  *     only ever typed there), back to a loopback port this app opens for it; Nextendo accepts any port of the registered http://127.0.0.1/callback. Scopes:
  *     game.matchmaking (the game token) and identity (the account's name). Every call sends the build's client ID.</li>
- * <li>Tokens: the access token lasts an hour and is never kept; the refresh token lasts 30 days and is replaced at each use; the game token (nx2) lasts 24
- *     hours and is opaque. A start gets it only with 4 hours left. Every refresh runs in the launcher's process, one at a time; the game's process only
- *     reads. After each game token the account's state is asked (/api/online-status: e-mail, Discord, suspended), so the frontend can say why before a game
- *     fails. A 429 is honoured: nothing is asked before its Retry-After. Sign-out revokes at Nextendo.</li>
+ * <li>Tokens: the access token lasts an hour and lives in memory only; the refresh token lasts 30 days and is replaced at each use; the game token (nx2)
+ *     lasts 24 hours and is opaque. A start gets it only with 4 hours left. Every refresh runs in the launcher's process, one at a time a user; the game's
+ *     process only reads. After each game token the account's state is asked (/api/online-status), so the frontend can say why before a game fails, and a
+ *     kept refusal is asked again before a start. A 429 is honoured: nothing is asked before its Retry-After. Sign-out revokes at Nextendo (unless another
+ *     user here keeps the same Nextendo account).</li>
  * <li>Versions come from Nextendo's signed game catalog (NextendoCatalog); whether Peanuts plays a game online at all from its profile (online_play row).</li>
  * </ul>
  */
@@ -52,20 +39,31 @@ public final class Nextendo {
     private Nextendo() {}
 
     static final String TAG = "peanuts-online";
-    static final String BASE = "https://nextendo.network", SCOPES = "game.matchmaking identity", CALLBACK = "/callback";
+    static final String BASE = "https://nextendo.network", SCOPES = NextendoAccount.MATCHMAKING + " " + NextendoAccount.IDENTITY;
     private static final String CLIENT_ID = dev.nxnative.android.BuildConfig.NEXTENDO_CLIENT_ID;
-    private static final int HTTP_MS = 20_000, BROWSER_MS = 5 * 60_000;
+    private static final int BROWSER_MS = 5 * 60_000;
     private static final long RENEW_BELOW_MS = 12 * 3600_000L;
     private static final Handler UI = new Handler(Looper.getMainLooper());
     private static final AtomicBoolean busy = new AtomicBoolean();
-    private static final Object ACCOUNTS = new Object();   // every write of a record, and every refresh, under this
+    static final NextendoApi.Log LOG = (warn, text) -> { if (warn) Log.w(TAG, text); else Log.i(TAG, text); };
+    private static volatile NextendoAccount core;
 
     /** What the frontend shows before the first sign-in on a device (its words: NextendoText.NOTICE) */
     public static final String CONSENT = String.join(" ", NextendoText.NOTICE);
 
     // ---- signIn's answers (done gets null when signed in) ----
     public static final String CANCELLED = "cancelled", NO_APPLICATION = "no_application", BUSY = "busy", TIMEOUT = "timeout", DENIED = "denied",
-            MISMATCH = "mismatch", NO_TOKENS = "no_tokens", NO_GAME_TOKEN = "no_game_token", NETWORK = "network";
+            MISMATCH = "mismatch", NO_TOKENS = "no_tokens", NO_GAME_TOKEN = "no_game_token", NETWORK = "network";   // CANCELLED to MISMATCH: NextendoSignIn's own words
+
+    /** The account's rules with this phone's records, one for the process */
+    static NextendoAccount core(Context c) {
+        NextendoAccount a = core;
+        if (a != null) return a;
+        synchronized (Nextendo.class) {
+            if (core == null) core = new NextendoAccount(new NextendoApi(BASE, CLIENT_ID, LOG, NextendoStore.waits(c), System::currentTimeMillis), NextendoStore.records(c));
+            return core;
+        }
+    }
 
     // ---- What the frontend asks ----
 
@@ -76,38 +74,36 @@ public final class Nextendo {
     public static boolean user(String uid) { return uid != null && uid.matches("[0-9a-f]{32}"); }
 
     /** The user has a Nextendo account here (a refresh token is kept) */
-    public static boolean signedIn(Context c, String uid) { return !NextendoStore.read(c, uid).optString("refresh").isEmpty(); }
+    public static boolean signedIn(Context c, String uid) { return NextendoAccount.refreshToken(NextendoStore.read(c, uid)) != null; }
 
     /** The user's sign-in ran out (Nextendo refused the refresh token: unused 30 days, or the access removed there); the account's name is still known */
-    public static boolean expired(Context c, String uid) { JSONObject r = NextendoStore.read(c, uid); return r.optString("refresh").isEmpty() && !r.optString("name").isEmpty(); }
+    public static boolean expired(Context c, String uid) {
+        Map<String, Object> r = NextendoStore.read(c, uid);
+        return NextendoAccount.refreshToken(r) == null && name(r) != null;
+    }
 
     /** The account's Nextendo name, kept from the game tokens: its stable label (games show the Settings › Users name). "" not known yet, null signed out */
     public static String username(Context c, String uid) {
-        JSONObject r = NextendoStore.read(c, uid);
-        if (r.optString("refresh").isEmpty() && r.optString("name").isEmpty()) return null;
-        return r.optString("name");
+        Map<String, Object> r = NextendoStore.read(c, uid);
+        String n = name(r);
+        if (NextendoAccount.refreshToken(r) == null && n == null) return null;
+        return n == null ? "" : n;
     }
+    private static String name(Map<String, Object> r) { String n = NextendoJson.str(r, NextendoAccount.NAME, 32); return n == null || n.isEmpty() ? null : n; }
 
-    /** Nextendo's last word on the account (Discord not linked or e-mail not verified, suspended), null when none */
-    public static OnlineStatus.Reason refused(Context c, String uid) {
-        String w = NextendoStore.read(c, uid).optString("refused");
-        try { return w.isEmpty() ? null : OnlineStatus.Reason.valueOf(w); } catch (IllegalArgumentException e) { return null; }
-    }
+    /** Nextendo's last word on the account or this application that still holds (OnlineStatus.Reason.refusal()), null when none */
+    public static OnlineStatus.Reason refused(Context c, String uid) { return NextendoAccount.refusal(NextendoStore.read(c, uid), System.currentTimeMillis()); }
 
     /** The flag games show beside the user's name (PN_NEXTENDO_COUNTRY): the one the user chose, else the phone's; null when neither is known */
     public static String country(Context c, String uid) {
-        String cc = NextendoStore.read(c, uid).optString("country");
-        return cc.matches("[A-Z]{2}") ? cc : phoneCountry(c);
+        String cc = NextendoJson.str(NextendoStore.read(c, uid), NextendoAccount.COUNTRY, 2);
+        return cc != null && cc.matches("[A-Z]{2}") ? cc : phoneCountry(c);
     }
     /** Chooses the user's flag; null goes back to the phone's. Kept with the account (a user without one keeps nothing) */
     public static void country(Context c, String uid, String cc) {
         if (!user(uid)) return;
-        synchronized (ACCOUNTS) {
-            JSONObject r = NextendoStore.read(c, uid);
-            if (r.length() == 0) return;
-            try { if (cc != null && cc.matches("[A-Z]{2}")) r.put("country", cc); else r.remove("country"); NextendoStore.write(c, uid, r); }
-            catch (Exception e) { Log.w(TAG, "flag not kept: " + e.getClass().getSimpleName()); }
-        }
+        try { core(c).update(uid, false, r -> { if (cc != null && cc.matches("[A-Z]{2}")) r.put(NextendoAccount.COUNTRY, cc); else r.remove(NextendoAccount.COUNTRY); }); }
+        catch (IOException e) { Log.w(TAG, "flag not kept: " + e.getClass().getSimpleName()); }
     }
     /** The phone's country: its SIM's, else the mobile network's, else the region setting's (roaming keeps the home flag) */
     public static String phoneCountry(Context c) {
@@ -124,15 +120,15 @@ public final class Nextendo {
 
     /** Whether a start of the title goes online as the user, and why not. Reads only what is kept (no network): fine on the UI thread */
     public static OnlineStatus status(Context c, String uid, String titleId) {
-        JSONObject r = NextendoStore.read(c, uid);
-        NextendoCatalog.Catalog cat = NextendoCatalog.read(c);
-        JSONObject game = r.optJSONObject("game");
-        long left = game == null ? 0 : Math.max(0, game.optLong("until") - System.currentTimeMillis());
-        OnlineStatus.Reason refused = null;
-        try { if (!r.optString("refused").isEmpty()) refused = OnlineStatus.Reason.valueOf(r.optString("refused")); } catch (IllegalArgumentException ignored) { /* an older word */ }
-        return OnlineStatus.decide(configured(), !r.optString("refresh").isEmpty(), onlinePlay(titleId), cat != null, NextendoCatalog.game(cat, titleId),
-                NextendoStore.installed(c, titleId), left, refused);
+        long now = System.currentTimeMillis();
+        Map<String, Object> r = NextendoStore.read(c, uid), game = NextendoAccount.game(r);
+        NextendoCatalog.Catalog cat = catalog(c);
+        long left = game == null ? 0 : Math.max(0, NextendoJson.num(game, NextendoAccount.UNTIL, 0) - now);
+        return OnlineStatus.decide(configured(), NextendoAccount.refreshToken(r) != null, onlinePlay(titleId), cat != null, NextendoCatalog.game(cat, titleId),
+                NextendoStore.installed(c, titleId), left, NextendoAccount.refusal(r, now));
     }
+
+    private static NextendoCatalog.Catalog catalog(Context c) { return NextendoCatalog.read(NextendoStore.plain(c, NextendoCatalog.FILE), System.currentTimeMillis()); }
 
     /** Whether Peanuts plays the game online at all: its profile has an online_play row (the game page's area, the quick menu's card) */
     public static boolean offered(String titleId) { String v = onlinePlay(titleId).trim(); return !v.isEmpty() && !v.equals("0"); }
@@ -157,16 +153,21 @@ public final class Nextendo {
     // ---- A start ----
 
     /**
-     * The launcher, before a start and whenever it comes to the front: the catalog when it is due, and the user's game token when less than 12 hours of it
-     * are left (with the account's state after it). done gets the title's status on the UI thread. Outside the launcher's process nothing is asked
+     * The launcher, before a start and whenever it comes to the front: the catalog when it is due, the user's game token when less than 12 hours of it are
+     * left (with the account's state after it), and Nextendo's kept refusal asked again. done gets the title's status on the UI thread. Outside the launcher's
+     * process nothing is asked
      */
     public static void prepare(Context c, String uid, String titleId, Consumer<OnlineStatus> done) {
         Context app = c.getApplicationContext();
-        NextendoCatalog.Catalog cat = NextendoCatalog.read(app);
-        JSONObject r = NextendoStore.read(app, uid), game = r.optJSONObject("game");
-        boolean catalogDue = configured() && (cat == null || cat.due(System.currentTimeMillis()));
-        boolean tokenDue = !r.optString("refresh").isEmpty() && (game == null || game.optLong("until") - System.currentTimeMillis() < RENEW_BELOW_MS);
-        if (!launcherProcess(app) || (!catalogDue && !tokenDue) || waiting(app) || !busy.compareAndSet(false, true)) {
+        long now = System.currentTimeMillis();
+        NextendoCatalog.Catalog cat = catalog(app);
+        Map<String, Object> r = NextendoStore.read(app, uid), game = NextendoAccount.game(r);
+        boolean signed = NextendoAccount.refreshToken(r) != null;
+        boolean catalogDue = configured() && (cat == null || cat.due(now));
+        boolean tokenDue = signed && (game == null || NextendoJson.num(game, NextendoAccount.UNTIL, 0) - now < RENEW_BELOW_MS);
+        boolean recheck = signed && !tokenDue && NextendoAccount.recheck(r, now);
+        NextendoAccount a = core(app);
+        if (!launcherProcess(app) || (!catalogDue && !tokenDue && !recheck) || a.api.waiting() || !busy.compareAndSet(false, true)) {
             OnlineStatus s = status(app, uid, titleId);
             UI.post(() -> done.accept(s));
             return;
@@ -174,8 +175,9 @@ public final class Nextendo {
         new Thread(() -> {
             try {
                 if (catalogDue) fetchCatalog(app);
-                if (tokenDue) synchronized (ACCOUNTS) { String access = refresh(app, uid); if (access != null) gameToken(app, uid, access); }
-            } catch (Exception e) {
+                if (tokenDue) a.gameToken(uid);
+                else if (recheck) a.checkOnline(uid);
+            } catch (RuntimeException e) {
                 Log.w(TAG, "renewing: " + e.getClass().getSimpleName());
             } finally {
                 busy.set(false);
@@ -193,11 +195,11 @@ public final class Nextendo {
         List<String> out = new ArrayList<>();
         OnlineStatus s = status(c, uid, titleId);
         if (!s.available()) return out;
-        JSONObject game = NextendoStore.read(c, uid).optJSONObject("game");
-        if (game == null || game.optString("nx2").isEmpty() || game.optLong("pid") == 0) return out;
+        Map<String, Object> game = NextendoAccount.game(NextendoStore.read(c, uid));
+        if (game == null) return out;
         out.add(OnlineEnv.ONLINE + "=1");
-        out.add(OnlineEnv.PID + "=" + game.optLong("pid"));
-        out.add(OnlineEnv.TOKEN + "=" + game.optString("nx2"));
+        out.add(OnlineEnv.PID + "=" + NextendoJson.num(game, NextendoAccount.PID, 0));
+        out.add(OnlineEnv.TOKEN + "=" + NextendoJson.str(game, NextendoAccount.NX2, 8192));
         String cc = country(c, uid);
         if (cc != null) out.add(OnlineEnv.COUNTRY + "=" + cc);
         return out;
@@ -205,116 +207,63 @@ public final class Nextendo {
 
     // ---- Sign in and out ----
 
-    private static volatile ServerSocket listening;   // the sign-in's loopback while it waits for the browser
-    private static volatile boolean cancelled;
+    private static volatile NextendoSignIn signing;   // the sign-in that waits for the browser
 
     /**
      * The sign-in for a user: Nextendo's page in a browser tab, the answer on a loopback port, then the tokens. done gets null (signed in) or one of the
-     * answers above (NO_GAME_TOKEN with ":" and the reason when Nextendo gave a reason), on the UI thread
+     * answers above (NO_GAME_TOKEN with ":" and the reason when Nextendo gave one), on the UI thread
      */
     public static void signIn(Activity a, String uid, Consumer<String> done) {
         if (!configured()) { done.accept(NO_APPLICATION); return; }
         if (!user(uid) || !launcherProcess(a)) { done.accept(MISMATCH); return; }
         if (!busy.compareAndSet(false, true)) { done.accept(BUSY); return; }
-        cancelled = false;
         Context app = a.getApplicationContext();
         new Thread(() -> {
             String why;
             try { why = runSignIn(a, app, uid); }
-            catch (IOException e) { why = NETWORK; Log.w(TAG, "sign-in: " + e.getClass().getSimpleName()); }
-            catch (Exception e) { why = NETWORK; Log.w(TAG, "sign-in: " + e.getClass().getSimpleName()); }
-            finally { busy.set(false); listening = null; }
+            catch (IOException | RuntimeException e) { why = NETWORK; Log.w(TAG, "sign-in: " + e.getClass().getSimpleName()); }
+            finally { busy.set(false); signing = null; }
             String answer = why;
             UI.post(() -> done.accept(answer));
         }, "nextendo-signin").start();
     }
 
     /** Whether a sign-in still waits for the browser's answer */
-    public static boolean waitingForBrowser() { return listening != null; }
+    public static boolean waitingForBrowser() { return signing != null; }
 
     /** Ends a sign-in that still waits for the browser (the player came back without signing in): its done gets CANCELLED. Nothing once the answer came */
-    public static void cancelSignIn() {
-        ServerSocket s = listening;
-        if (s == null) return;
-        cancelled = true;
-        try { s.close(); } catch (IOException e) { Log.w(TAG, "cancel: " + e.getClass().getSimpleName()); }
-    }
+    public static void cancelSignIn() { NextendoSignIn s = signing; if (s != null) s.cancel(); }
 
-    /** Forgets the user's account here and revokes its sign-in at Nextendo (in the background; Nextendo always answers 200) */
+    /** Forgets the user's account here at once and revokes its sign-in at Nextendo in the background (Nextendo always answers 200) */
     public static void signOut(Context c, String uid) {
         if (!user(uid)) return;
-        Context app = c.getApplicationContext();
+        NextendoAccount a = core(c);
         String refresh;
-        synchronized (ACCOUNTS) {
-            refresh = NextendoStore.read(app, uid).optString("refresh");
-            try { NextendoStore.write(app, uid, new JSONObject()); } catch (IOException e) { Log.w(TAG, "sign-out: " + e.getMessage()); }
-        }
-        if (!refresh.isEmpty()) new Thread(() -> {
-            try { call(app, "POST", "/api/oauth/revoke", null, "token=" + enc(refresh) + "&token_type_hint=refresh_token&client_id=" + enc(CLIENT_ID)); }
-            catch (Exception e) { Log.w(TAG, "revoke: " + e.getClass().getSimpleName()); }
-        }, "nextendo-revoke").start();
+        try { refresh = a.signOut(uid); } catch (IOException e) { Log.w(TAG, "sign-out: " + e.getMessage()); return; }
+        if (refresh != null) new Thread(() -> a.revoke(refresh), "nextendo-revoke").start();
     }
 
-    private static String runSignIn(Activity a, Context app, String uid) throws Exception {
-        SecureRandom rnd = new SecureRandom();
-        String verifier = b64(bytes(rnd, 48)), state = b64(bytes(rnd, 18));
-        String challenge = b64(MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(StandardCharsets.US_ASCII)));
-        try (ServerSocket server = new ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))) {
-            server.setSoTimeout(BROWSER_MS);
-            String redirect = "http://127.0.0.1:" + server.getLocalPort() + CALLBACK;
-            Uri page = Uri.parse(BASE + "/api/oauth/authorize").buildUpon()
-                    .appendQueryParameter("response_type", "code").appendQueryParameter("client_id", CLIENT_ID)
-                    .appendQueryParameter("redirect_uri", redirect).appendQueryParameter("scope", SCOPES).appendQueryParameter("state", state)
-                    .appendQueryParameter("code_challenge", challenge).appendQueryParameter("code_challenge_method", "S256").build();
-            UI.post(() -> { try { a.startActivity(browser(page)); } catch (RuntimeException e) { Log.w(TAG, "no browser: " + e.getClass().getSimpleName()); cancelSignIn(); } });
-            Uri answer = null;
-            while (answer == null) {
-                listening = server;
-                Socket s;
-                try { s = server.accept(); }
-                catch (SocketTimeoutException e) { return TIMEOUT; }
-                catch (SocketException e) { if (cancelled) return CANCELLED; throw e; }
-                finally { listening = null; }
-                try { answer = answer(s, state, app.getPackageName()); } finally { s.close(); }
-            }
-            if (answer.getQueryParameter("error") != null) { Log.i(TAG, "sign-in refused on Nextendo's page: " + answer.getQueryParameter("error")); return DENIED; }
-            if (!state.equals(answer.getQueryParameter("state")) || answer.getQueryParameter("code") == null) return MISMATCH;
-            synchronized (ACCOUNTS) {
-                Reply t = call(app, "POST", "/api/oauth/token", null, "grant_type=authorization_code&code=" + enc(answer.getQueryParameter("code"))
-                        + "&client_id=" + enc(CLIENT_ID) + "&redirect_uri=" + enc(redirect) + "&code_verifier=" + enc(verifier));
-                if (t.code != 200 || t.json == null || t.json.optString("refresh_token").isEmpty() || t.json.optString("access_token").isEmpty()) {
-                    Log.w(TAG, "the code exchange was refused (HTTP " + t.code + " " + t.word() + ")");
-                    return NO_TOKENS;
-                }
-                JSONObject rec = NextendoStore.read(app, uid);
-                rec.put("refresh", t.json.getString("refresh_token"));
-                rec.remove("refused");
-                NextendoStore.write(app, uid, rec);
-                String why = gameToken(app, uid, t.json.getString("access_token"));
-                NextendoCatalog.Catalog cat = NextendoCatalog.read(app);
-                if (cat == null || cat.due(System.currentTimeMillis())) fetchCatalog(app);   // the first sign-in on a device: the versions for the games' pages
-                return why == null ? null : NO_GAME_TOKEN + ":" + why;
-            }
+    private static String runSignIn(Activity a, Context app, String uid) throws IOException {
+        NextendoAccount acct = core(app);
+        if (acct.api.waiting()) return NETWORK;
+        try (NextendoSignIn si = new NextendoSignIn(new SecureRandom())) {
+            signing = si;
+            Uri page = Uri.parse(si.page(BASE, CLIENT_ID, SCOPES));
+            UI.post(() -> { try { a.startActivity(browser(page)); } catch (RuntimeException e) { Log.w(TAG, "no browser: " + e.getClass().getSimpleName()); si.cancel(); } });
+            NextendoSignIn.Result answer = si.await(BROWSER_MS, ok -> page(ok, app.getPackageName()));
+            signing = null;
+            String ended = answer.why;
+            if (answer.code == null) { Log.i(TAG, "sign-in ended without a code: " + ended); return ended; }
+            NextendoAccount.Answer t = acct.exchange(uid, answer.code, si.redirect, si.verifier, SCOPES);
+            if (!t.ok()) return t.outcome == NextendoAccount.Outcome.WAITING || t.outcome == NextendoAccount.Outcome.NETWORK
+                    || t.outcome == NextendoAccount.Outcome.UNAVAILABLE ? NETWORK : NO_TOKENS;
         }
-    }
-
-    /** Reads the browser's request: the answer's URI for /callback (after Peanuts' own page), null for anything else (/favicon.ico) */
-    private static Uri answer(Socket s, String state, String pkg) throws IOException {
-        s.setSoTimeout(10_000);
-        InputStream in = s.getInputStream();
-        ByteArrayOutputStream line = new ByteArrayOutputStream();
-        for (int b; (b = in.read()) >= 0 && b != '\n' && line.size() < 8192; ) line.write(b);
-        String[] req = line.toString("US-ASCII").trim().split(" ");
-        Uri u = req.length > 1 && req[1].startsWith("/") ? Uri.parse("http://127.0.0.1" + req[1]) : null;
-        boolean back = u != null && CALLBACK.equals(u.getPath());
-        boolean ok = back && u.getQueryParameter("code") != null && state.equals(u.getQueryParameter("state"));
-        byte[] body = (back ? Nextendo.page(ok, pkg) : "").getBytes(StandardCharsets.UTF_8);
-        OutputStream out = s.getOutputStream();
-        out.write(((back ? "HTTP/1.1 200 OK" : "HTTP/1.1 404 Not Found") + "\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: "
-                + body.length + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
-        out.write(body);
-        out.flush();
-        return back ? u : null;
+        NextendoAccount.Answer g = acct.gameToken(uid);
+        NextendoCatalog.Catalog cat = catalog(app);
+        if (cat == null || cat.due(System.currentTimeMillis())) fetchCatalog(app);   // the first sign-in on a device: the versions for the games' pages
+        OnlineStatus.Reason r = refused(app, uid);
+        if (r != null) return NO_GAME_TOKEN + ":" + r.name();
+        return g.ok() ? null : NO_GAME_TOKEN + ":" + g.outcome.name();
     }
 
     /** The browser's page at the end: what happened, in Peanuts' look, and Back to Peanuts (a link to the app's own launcher entry, for the player's tap) */
@@ -340,119 +289,14 @@ public final class Nextendo {
         return i;
     }
 
-    // ---- Tokens (callers hold ACCOUNTS) ----
-
-    /** A fresh access token from the user's refresh token (which Nextendo replaces); null when there is none or Nextendo refused it (then: expired) */
-    private static String refresh(Context app, String uid) throws Exception {
-        JSONObject rec = NextendoStore.read(app, uid);
-        String rt = rec.optString("refresh");
-        if (rt.isEmpty()) return null;
-        Reply t = call(app, "POST", "/api/oauth/token", null, "grant_type=refresh_token&refresh_token=" + enc(rt) + "&client_id=" + enc(CLIENT_ID));
-        if (t.code == 400 && "invalid_grant".equals(t.word())) {
-            Log.i(TAG, "a sign-in ran out (the refresh token was refused): signed out, the account's name kept");
-            rec.remove("refresh"); rec.remove("game");
-            NextendoStore.write(app, uid, rec);
-            return null;
-        }
-        if (t.code == 403 && "app_suspended".equals(t.json == null ? null : t.json.optString("code"))) { refuse(app, uid, OnlineStatus.Reason.APP_SUSPENDED); return null; }
-        if (t.code != 200 || t.json == null || t.json.optString("access_token").isEmpty()) { Log.w(TAG, "refresh: HTTP " + t.code + " " + t.word()); return null; }
-        if (!t.json.optString("refresh_token").isEmpty()) { rec.put("refresh", t.json.getString("refresh_token")); NextendoStore.write(app, uid, rec); }
-        return t.json.getString("access_token");
-    }
-
-    /** The user's game token from an access token, then the account's state; null when kept, else why not (a Reason's name, or the HTTP status) */
-    private static String gameToken(Context app, String uid, String access) throws Exception {
-        Reply g = call(app, "GET", "/api/nex-token", access, null);
-        if (g.code != 200 || g.json == null || g.json.optString("nex_token").isEmpty() || g.json.optLong("pid") == 0) {
-            OnlineStatus.Reason r = g.json == null ? null : OnlineStatus.refusal(g.json.optString("code", g.json.optString("error")));
-            if (r != null) refuse(app, uid, r);
-            Log.w(TAG, "no game token (HTTP " + g.code + " " + g.word() + ")" + (g.code == 403 ? ": game.matchmaking not granted, or not enabled on the application" : ""));
-            return r != null ? r.name() : "HTTP_" + g.code;
-        }
-        JSONObject rec = NextendoStore.read(app, uid);
-        long ttl = Math.max(60, g.json.optLong("expires_in", 86400));
-        rec.put("game", new JSONObject().put("nx2", g.json.getString("nex_token")).put("pid", g.json.getLong("pid")).put("until", System.currentTimeMillis() + ttl * 1000));
-        if (!g.json.optString("username").isEmpty()) rec.put("name", g.json.getString("username"));
-        rec.remove("refused");
-        NextendoStore.write(app, uid, rec);
-        Log.i(TAG, "game token kept for " + ttl / 3600 + " h");
-        Reply o = call(app, "GET", "/api/online-status", g.json.getString("nex_token"), null);   // the account's own state, with the game token alone
-        if (o.code == 200 && o.json != null && !o.json.optBoolean("allow", true)) {
-            OnlineStatus.Reason r = OnlineStatus.refusal(o.json.optString("reason"));
-            Log.i(TAG, "Nextendo holds the account back: " + o.json.optString("reason"));
-            if (r != null) { refuse(app, uid, r); return r.name(); }
-        }
-        return null;
-    }
-
-    private static void refuse(Context app, String uid, OnlineStatus.Reason r) throws Exception {
-        JSONObject rec = NextendoStore.read(app, uid);
-        if (rec.length() == 0) return;
-        rec.put("refused", r.name());
-        NextendoStore.write(app, uid, rec);
-    }
-
     private static void fetchCatalog(Context app) {
-        try {
-            Reply r = call(app, "GET", NextendoCatalog.PATH, null, null);
-            if (r.code == 200 && r.json != null) NextendoCatalog.take(app, r.json, System.currentTimeMillis());
-            else Log.w(TAG, "game catalog: HTTP " + r.code);
-        } catch (Exception e) {
-            Log.w(TAG, "game catalog: " + e.getClass().getSimpleName());
-        }
+        NextendoAccount.Answer r = core(app).once("GET", NextendoCatalog.PATH, null, null, null);
+        if (!r.ok() || r.reply.json == null) { Log.w(TAG, "game catalog: " + r); return; }
+        NextendoCatalog.Catalog cat = NextendoCatalog.check(r.reply.json, NextendoCatalog.PUBLIC_KEY, System.currentTimeMillis(), LOG);
+        if (cat == null) return;
+        try { NextendoCatalog.write(NextendoStore.plain(app, NextendoCatalog.FILE), cat); } catch (IOException e) { Log.w(TAG, "game catalog not kept: " + e.getMessage()); }
     }
 
     /** The launcher's own process (#1195: refreshes run there alone) */
     static boolean launcherProcess(Context c) { return c.getPackageName().equals(Application.getProcessName()); }
-
-    // ---- HTTP to nextendo.network (its public certificate, checked by the system as for any site) ----
-
-    static final class Reply {
-        final int code;
-        final JSONObject json;
-        Reply(int code, JSONObject json) { this.code = code; this.json = json; }
-        /** The error word of a refusal (OAuth's "error"), "" none */
-        String word() { return json == null ? "" : json.optString("error"); }
-    }
-
-    private static boolean waiting(Context c) { return NextendoStore.waitUntil(c) > System.currentTimeMillis(); }
-
-    /** One call: form is a POST body (x-www-form-urlencoded) or null; bearer the token for Authorization or null. A 429 keeps its Retry-After */
-    private static Reply call(Context c, String method, String path, String bearer, String form) throws IOException {
-        if (waiting(c)) throw new IOException("Nextendo asked to wait");
-        HttpURLConnection h = (HttpURLConnection) new URL(BASE + path).openConnection();
-        try {
-            h.setConnectTimeout(HTTP_MS);
-            h.setReadTimeout(HTTP_MS);
-            h.setInstanceFollowRedirects(false);
-            h.setRequestMethod(method);
-            h.setRequestProperty("X-Nextendo-Client-Id", CLIENT_ID);
-            h.setRequestProperty("Accept", "application/json");
-            if (bearer != null) h.setRequestProperty("Authorization", "Bearer " + bearer);
-            if (form != null) {
-                h.setDoOutput(true);
-                h.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
-                try (OutputStream o = h.getOutputStream()) { o.write(form.getBytes(StandardCharsets.UTF_8)); }
-            }
-            int code = h.getResponseCode();
-            if (code == 429) {
-                long s = 60;
-                try { s = Math.max(1, Long.parseLong(h.getHeaderField("Retry-After").trim())); } catch (RuntimeException ignored) { /* none, or a date: a minute */ }
-                NextendoStore.waitUntil(c, System.currentTimeMillis() + s * 1000);
-                Log.w(TAG, path + ": Nextendo's rate limit, waiting " + s + " s");
-            }
-            InputStream in = code < 400 ? h.getInputStream() : h.getErrorStream();
-            ByteArrayOutputStream b = new ByteArrayOutputStream();
-            if (in != null) try (InputStream i = in) { byte[] buf = new byte[8192]; for (int n; (n = i.read(buf)) > 0 && b.size() < (1 << 20); ) b.write(buf, 0, n); }
-            JSONObject json = null;
-            try { json = new JSONObject(b.toString("UTF-8")); } catch (Exception e) { /* not JSON: the code says enough */ }
-            return new Reply(code, json);
-        } finally {
-            h.disconnect();
-        }
-    }
-
-    private static String enc(String s) throws IOException { return URLEncoder.encode(s, "UTF-8"); }
-    private static byte[] bytes(SecureRandom r, int n) { byte[] b = new byte[n]; r.nextBytes(b); return b; }
-    private static String b64(byte[] b) { return Base64.encodeToString(b, Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP); }
 }

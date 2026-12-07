@@ -47,11 +47,17 @@ public final class OnlineStatusJvmTest {
                 && "1.0.0".equals(d(true, true, "tested", true, new OnlineStatus.Game(true, Arrays.asList("1.0.0", "1.0.1"), ""), "1.0.1", 20 * H, null).requiredVersion),
                 "no recommended: the first accepted");
 
-        check(OnlineStatus.refusal("discord_unlinked") == Reason.DISCORD_NOT_LINKED && OnlineStatus.refusal("unverified") == Reason.DISCORD_NOT_LINKED, "Discord, e-mail");
-        check(OnlineStatus.refusal("suspended") == Reason.APP_SUSPENDED && OnlineStatus.refusal("app_suspended") == Reason.APP_SUSPENDED
-                && OnlineStatus.refusal("app_blocked") == Reason.APP_SUSPENDED && OnlineStatus.refusal("disabled") == Reason.APP_SUSPENDED, "turned away");
-        check(OnlineStatus.refusal("elsewhere") == null && OnlineStatus.refusal("") == null && OnlineStatus.refusal(null) == null, "no account state");
-
+        check(OnlineStatus.refusal("discord_unlinked") == Reason.DISCORD_NOT_LINKED && OnlineStatus.refusal("unverified") == Reason.EMAIL_NOT_VERIFIED, "Discord, e-mail");
+        check(OnlineStatus.refusal("suspended") == Reason.ACCOUNT_SUSPENDED && OnlineStatus.refusal("disabled") == Reason.ACCOUNT_CLOSED
+                && OnlineStatus.refusal("unknown") == Reason.ACCOUNT_UNKNOWN && OnlineStatus.refusal(" Elsewhere ") == Reason.ONLINE_ELSEWHERE, "the account's state");
+        check(OnlineStatus.refusal("app_suspended") == Reason.APP_SUSPENDED && OnlineStatus.refusal("app_blocked") == Reason.APP_BLOCKED, "the application turned away");
+        check(OnlineStatus.refusal("") == null && OnlineStatus.refusal(null) == null && OnlineStatus.refusal("new_word") == null, "no known word");
+        for (Reason r : Reason.values())
+            check(r.refusal() == (OnlineStatus.refusal(r.name().toLowerCase(java.util.Locale.ROOT)) != null || r == Reason.APP_SUSPENDED || r == Reason.APP_BLOCKED
+                    || r == Reason.EMAIL_NOT_VERIFIED || r == Reason.DISCORD_NOT_LINKED || r == Reason.ACCOUNT_SUSPENDED || r == Reason.ACCOUNT_CLOSED
+                    || r == Reason.ACCOUNT_UNKNOWN || r == Reason.ONLINE_ELSEWHERE || r == Reason.ACCOUNT_REFUSED), r + ": a refusal of Nextendo's, or not");
+        for (Reason r : new Reason[] {Reason.EMAIL_NOT_VERIFIED, Reason.ACCOUNT_SUSPENDED, Reason.ACCOUNT_CLOSED, Reason.ACCOUNT_UNKNOWN, Reason.ONLINE_ELSEWHERE, Reason.ACCOUNT_REFUSED, Reason.APP_BLOCKED})
+            is(d(true, true, "tested", true, GAME, "4.0.1", 20 * H, r), r, r + " holds the start back");
         check("DE".equals(OnlineStatus.country("de", "fr", "US")), "the SIM's country first");
         check("FR".equals(OnlineStatus.country("", "fr", "US")), "then the mobile network's");
         check("US".equals(OnlineStatus.country(null, "", "US")), "then the region's");

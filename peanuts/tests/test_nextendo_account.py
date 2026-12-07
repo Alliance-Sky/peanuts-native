@@ -3,6 +3,11 @@
 - OnlineStatusJvmTest: the decision in the order a player fixes things (application, the game's profile row, the account, the catalog, the installed
   version against the catalog's exact versions, Nextendo's refusals, the game token's hours), Nextendo's refusal words, the flag's order; the keys' names are OnlineEnv's.
 - Ed25519JvmTest: the catalog's signature check against the JDK's own Ed25519 and RFC 8032.
+- NextendoAccountJvmTest: the account's rules (NextendoAccount, NextendoApi, NextendoSignIn, NextendoCatalog, NextendoJson) against a fake Nextendo on
+  127.0.0.1: every kind of 401 (one refresh, one more try, then sign in again, no loop), refresh rotation with two callers at once, 429 with Retry-After
+  (no call meanwhile), 503 and no network (nothing kept changes), each online-status reason, the signed catalog (another key, a changed payload, out of
+  date, a wrong version), the loopback (cancelled, timed out, another state, refused on Nextendo's page, a late answer on a closed port), two users with
+  two accounts or one, a sign-out during a refresh, untrusted answers (depth, size, types). No log line holds a token.
 - The sources: one account per user, encrypted under a Keystore key; every call to nextendo.network over https with the client ID; the sign-in on a
   loopback port with PKCE and state; the catalog taken only after its signature checks; no version and no title in the code (the profile's online_play row
   and the signed catalog say them); the launcher-only keys refused from every file and setting; the account never in the run log; the client ID a build
@@ -39,26 +44,38 @@ class Sources(unittest.TestCase):
 
     def test_calls(self):
         n = src(ONLINE / 'Nextendo.java')
+        api = src(ONLINE / 'NextendoApi.java')
+        sign = src(ONLINE / 'NextendoSignIn.java')
         self.assertIn('static final String BASE = "https://nextendo.network"', n)
-        self.assertEqual(n.count('new URL('), 1, 'one place makes every call')
-        self.assertIn('h.setRequestProperty("X-Nextendo-Client-Id", CLIENT_ID);', n)
-        self.assertIn('SCOPES = "game.matchmaking identity"', n)
-        self.assertIn('appendQueryParameter("code_challenge_method", "S256")', n)
-        self.assertIn('new ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))', n)
-        self.assertIn('if (!state.equals(answer.getQueryParameter("state"))', n)
-        self.assertIn('NextendoStore.waitUntil(c, System.currentTimeMillis() + s * 1000);', n)
-        for line in n.splitlines():   # nothing secret in a log line: no token or code variable outside the line's text
-            if 'Log.' in line:
-                code = re.sub(r'"(?:[^"\\]|\\.)*"', '""', line)
-                self.assertNotRegex(code, r'Log\.\w\(TAG,[^;]*\b(refresh|rt|nx2|access|verifier|answer\.getQueryParameter\(""\))\b[^;]*\);', line.strip())
+        self.assertEqual(sum(src(f).count('new URL(') for f in ONLINE.glob('*.java')), 1, 'one place makes every call')
+        self.assertIn('new URL(base + path)', api)
+        self.assertIn(r'if (!base.startsWith("https://") && !base.matches("http://127\\.0\\.0\\.1:[0-9]+"))', api, "https only (the JVM test's fake on 127.0.0.1 aside)")
+        self.assertIn('h.setRequestProperty("X-Nextendo-Client-Id", clientId);', api)
+        self.assertIn('h.setInstanceFollowRedirects(false);', api)
+        self.assertIn('wait.until(now() + s * 1000);', api, "a 429's Retry-After holds every call")
+        self.assertIn('if (waiting()) throw new Waiting();', api)
+        self.assertIn('SCOPES = NextendoAccount.MATCHMAKING + " " + NextendoAccount.IDENTITY', n)
+        self.assertIn('"code_challenge", challenge, "code_challenge_method", "S256"', sign)
+        self.assertIn('new ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))', sign)
+        self.assertIn('MessageDigest.isEqual(state.getBytes(StandardCharsets.US_ASCII)', sign, 'the state compared in constant time')
+        for word in ('CANCELLED', 'TIMEOUT', 'DENIED', 'MISMATCH'):   # signIn's answers carry the loopback's own words
+            self.assertEqual(re.search(word + r' = "([a-z_]+)"', n).group(1), re.search(word + r' = "([a-z_]+)"', sign).group(1), word)
+        secret = r'(?<![\w.])(refresh|rt|nrt|nx2|access|at|token|bearer|verifier|code|answer|form|body)\b|\.(token|verifier|state)\b|answer\.code'   # a variable, or a token field (an HTTP status t.code is no secret)
+        for f in ONLINE.glob('*.java'):   # nothing secret in a log line: no token, code or body variable outside the line's text
+            for line in src(f).splitlines():
+                if 'Log.' in line or 'log.line(' in line:
+                    code = re.sub(r'"(?:[^"\\]|\\.)*"', '""', line)
+                    code = code[code.index('Log.') if 'Log.' in code else code.index('log.line('):]
+                    self.assertNotRegex(code, secret, f.name + ': ' + line.strip())
 
     def test_catalog(self):
         c = src(ONLINE / 'NextendoCatalog.java')
         self.assertIn('xI+atR6VesrCH89ZDZD4t3WQLcYOFEhk5F0HLMzgWk4=', c)
-        take = c[c.index('    static boolean take('):]
-        self.assertLess(take.index('Ed25519.verify(PUBLIC_KEY, payload, sig)'), take.index('new JSONObject(new String(payload'), 'checked before it is read')
-        self.assertIn('"game_catalog".equals(doc.optString("document_type"))', take)
-        self.assertIn('expires <= now', take)
+        check = c[c.index('    static Catalog check('):]
+        self.assertLess(check.index('Ed25519.verify(key, payload, sig)'), check.index('NextendoJson.object(new String(payload'), 'checked before it is read')
+        self.assertIn('"game_catalog".equals(NextendoJson.str(doc, "document_type", 64))', check)
+        self.assertIn('expires <= now', check)
+        self.assertIn('NextendoCatalog.check(r.reply.json, NextendoCatalog.PUBLIC_KEY,', src(ONLINE / 'Nextendo.java'), "the phone checks with Nextendo's own key")
 
     def test_no_game_in_the_code(self):
         for f in ONLINE.glob('*.java'):
@@ -97,6 +114,10 @@ class Jvm(unittest.TestCase):
 
     def test_ed25519(self):
         self.run_test('dev.peanuts.online.Ed25519JvmTest', [ONLINE / 'Ed25519.java', JVM / 'Ed25519JvmTest.java'])
+
+    def test_account_against_a_fake_nextendo(self):
+        self.run_test('dev.peanuts.online.NextendoAccountJvmTest', [ONLINE / f for f in ('NextendoJson.java', 'NextendoApi.java', 'NextendoAccount.java',
+                      'NextendoSignIn.java', 'NextendoCatalog.java', 'OnlineStatus.java', 'Ed25519.java')] + [JVM / 'NextendoAccountJvmTest.java'])
 
 
 if __name__ == '__main__':
