@@ -9,7 +9,6 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
-import android.widget.GridLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -29,9 +28,10 @@ import dev.peanuts.ui.UiPort;
 
 /**
  * A user's profile picture (Settings › Users › Change picture): one of the player's Miis, drawn from the firmware's parts, or one of the firmware's own pictures,
- * on a background colour. The page lists them (New Mii first), each on the chosen background; a bar under them holds the background colours, Edit this Mii and
- * Use this picture, so the D-pad reaches everything. A second screen shows the pick big. New Mii and Edit this Mii open the Mii editor, which comes back here
- * with that Mii picked.
+ * on a background colour. The page lists them (New Mii first), each on the chosen background, in as many columns as the width holds. A bar holds the background
+ * colours, Edit this Mii and Use this picture, so the D-pad reaches everything: under the pictures on a phone; beside them on a wide screen, as a panel of the
+ * page's height with the pick big at its top and Use this picture at its foot. A second screen shows the pick big too. New Mii and Edit this Mii open the Mii
+ * editor, which comes back here with that Mii picked.
  */
 public final class PictureActivity extends Activity {
     public static final String EXTRA_UID = "dev.peanuts.user.uid", EXTRA_INDEX = "dev.peanuts.user.index";
@@ -46,6 +46,7 @@ public final class PictureActivity extends Activity {
     private final Map<String, View> cells = new HashMap<>();
     private FrameLayout barHolder;
     private TextView barLabel;
+    private FrameLayout preview;   // a wide screen: the pick big at the top of the panel
     private View edit, use;
     private final List<View> swatches = new java.util.ArrayList<>();
 
@@ -88,23 +89,21 @@ public final class PictureActivity extends Activity {
     private void build() {
         frame.removeAllViews();
         cells.clear();
-        LinearLayout content = PUi.page(this, frame, 760);
+        LinearLayout content = PUi.page(this, frame, wide ? 4000 : 760);   // beside the panel the page keeps its gutter only: the width limit counts the whole screen
         View seg = UiPort.segmented(this, new String[] {"Miis", "Firmware"}, tab, k -> { tab = k; build(); });
         LinearLayout head = PUi.header(this, PUi.back(this, v -> finish()), "Picture", null);
         head.addView(seg, new LinearLayout.LayoutParams(PUi.dp(this, wide ? 290 : 220), ViewGroup.LayoutParams.WRAP_CONTENT));
         content.addView(head);
         PUi.add(content, PUi.small(this, name), 0);
-        int cols = Bottom.columns(this, wide ? 112 : 100, 4, 0, 8);   // as many as fit: nothing beside the grid any more
-        GridLayout grid = new GridLayout(this);
-        grid.setColumnCount(cols);
+        TileGrid grid = new TileGrid(this, wide ? 112 : 100, 8, 8);   // its columns from its own width, so the panel beside it never cuts a tile
         View focus = null;
         if (tab == 0) {
-            grid.addView(newMii(), cell());
+            grid.addView(newMii());
             List<MiiStore.Mii> miis = MiiStore.load(getFilesDir());
             for (MiiStore.Mii m : miis) {
                 String id = MiiStore.hex(m.createId);
                 View c = card("mii:" + id, m.name, UserPictures.mii(id, pick.background));
-                grid.addView(c, cell());
+                grid.addView(c);
                 if (("mii:" + id).equals(pick.source)) focus = c;
             }
         } else {
@@ -115,7 +114,7 @@ public final class PictureActivity extends Activity {
             }
             for (String n : pics) {
                 View c = card("fw:" + n, null, UserPictures.firmware(n, pick.background));
-                grid.addView(c, cell());
+                grid.addView(c);
                 if (("fw:" + n).equals(pick.source)) focus = c;
             }
         }
@@ -127,14 +126,6 @@ public final class PictureActivity extends Activity {
         Feel.page(content, 1);
     }
 
-    private GridLayout.LayoutParams cell() {
-        GridLayout.LayoutParams lp = new GridLayout.LayoutParams(GridLayout.spec(GridLayout.UNDEFINED), GridLayout.spec(GridLayout.UNDEFINED));
-        lp.width = PUi.dp(this, wide ? 112 : 100);   // fixed, so a short list keeps the grid's columns
-        int h = PUi.dp(this, 4);
-        lp.setMargins(h, h, h, h);
-        return lp;
-    }
-
     private static GradientDrawable cardBg(Context c, boolean on) {
         return PUi.round(PUi.col(c, R.color.bn_card), PUi.dp(c, 18), PUi.col(c, on ? R.color.bn_banana : R.color.bn_card_stroke), PUi.dp(c, on ? 2 : 1));
     }
@@ -143,6 +134,7 @@ public final class PictureActivity extends Activity {
     private View card(String source, String label, UserPictures.Picture p) {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
+        c.setGravity(Gravity.CENTER_HORIZONTAL);
         int pad = PUi.dp(this, 6);
         c.setPadding(pad, pad, pad, label != null ? PUi.dp(this, 8) : pad);
         c.setBackground(cardBg(this, source.equals(pick.source)));
@@ -204,13 +196,19 @@ public final class PictureActivity extends Activity {
         bottom.refresh();
     }
 
-    // ---- The bar under the pictures: the background, Edit this Mii, Use this picture ----
+    // ---- The bar: the background, Edit this Mii, Use this picture; on a wide screen a panel with the pick big at its top ----
 
     private View bar() {
         swatches.clear();
         LinearLayout card = PUi.card(this);
         int p = PUi.dp(this, 14);
         card.setPadding(p, PUi.dp(this, 12), p, p);
+        preview = null;
+        if (wide) {   // the height the colours and the buttons leave
+            preview = new FrameLayout(this);
+            preview.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> { if (r - l != or - ol || b - t != ob - ot) v.post(this::showPreview); });
+            card.addView(preview, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        }
         barLabel = PUi.section(this, "");
         card.addView(barLabel);
         LinearLayout row = new LinearLayout(this);
@@ -230,9 +228,9 @@ public final class PictureActivity extends Activity {
         PUi.add(card, row, 8);
         edit = PUi.button(this, "Edit this Mii", PUi.Kind.TONAL, Feel.button(v -> { if (pick.mii() != null) MiiEditor.edit(this, EDIT, pick.mii()); }));
         use = PUi.button(this, "Use this picture", PUi.Kind.PRIMARY, Feel.heavy(v -> use()));
-        if (wide) {   // a column: one button under the other
-            PUi.add(card, use, 12);
-            PUi.add(card, edit, 8);
+        if (wide) {   // a column at the panel's foot: Use this picture last
+            PUi.add(card, edit, 12);
+            PUi.add(card, use, 8);
         } else {
             LinearLayout buttons = new LinearLayout(this);
             buttons.setOrientation(LinearLayout.HORIZONTAL);
@@ -243,7 +241,7 @@ public final class PictureActivity extends Activity {
             PUi.add(card, buttons, 12);
         }
         markBar();
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, wide ? ViewGroup.LayoutParams.MATCH_PARENT : ViewGroup.LayoutParams.WRAP_CONTENT);
         int m = PUi.dp(this, 12);
         if (wide) lp.setMargins(0, m, m, m); else lp.setMargins(m, 0, m, m);
         card.setLayoutParams(lp);
@@ -260,6 +258,25 @@ public final class PictureActivity extends Activity {
         }
         edit.setVisibility(pick.mii() != null ? View.VISIBLE : View.GONE);
         use.setEnabled(!pick.none());
+        showPreview();
+    }
+
+    /** The panel's top: the pick on its background as big as the panel's width and the height left allow, its name under it */
+    private void showPreview() {
+        if (preview == null || preview.getHeight() == 0) return;   // laid out later: the layout listener calls again
+        preview.removeAllViews();
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.CENTER);
+        float d = getResources().getDisplayMetrics().density;
+        int size = Math.max(48, (int) (Math.min(preview.getWidth(), preview.getHeight() - PUi.dp(this, 36)) / d));
+        col.addView(UserFace.box(this, name, pick, size, 22, false));
+        TextView n = PUi.text(this, shownName(), 17, R.color.bn_text, 800);
+        n.setSingleLine(true);
+        n.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        n.setGravity(Gravity.CENTER);
+        PUi.add(col, n, 8, PUi.wrap());
+        preview.addView(col, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
     }
 
     // ---- The second screen: the pick big ----
