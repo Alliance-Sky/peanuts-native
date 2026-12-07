@@ -95,6 +95,23 @@ final class NextendoStore {
             @Override public Map<String, Object> read(String uid) { return NextendoStore.read(app, uid); }
             @Override public void write(String uid, Map<String, Object> rec) throws IOException { NextendoStore.write(app, uid, rec); }
             @Override public List<String> users() { return NextendoStore.users(app); }
+            @Override public NextendoAccount.Records.Held refreshLock(String uid) throws IOException { return lock(app, uid); }
+        };
+    }
+
+    /** The user's refresh lock (files/nextendo/&lt;uid&gt;.lock), across the app's processes: a refresh in one waits for a refresh in another */
+    static NextendoAccount.Records.Held lock(Context c, String uid) throws IOException {
+        File f = file(c, uid);
+        if (f == null) throw new IOException("not a Peanuts user");
+        File dir = f.getParentFile(), l = new File(dir, uid + ".lock");
+        if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("cannot make the accounts folder");
+        java.io.RandomAccessFile raf = new java.io.RandomAccessFile(l, "rw");
+        java.nio.channels.FileLock held;
+        try { held = raf.getChannel().lock(); }
+        catch (IOException | RuntimeException e) { raf.close(); throw e; }
+        return () -> {
+            try { held.release(); } catch (IOException e) { Log.w(TAG, "a refresh lock: " + e.getClass().getSimpleName()); }
+            try { raf.close(); } catch (IOException e) { Log.w(TAG, "a refresh lock: " + e.getClass().getSimpleName()); }
         };
     }
 

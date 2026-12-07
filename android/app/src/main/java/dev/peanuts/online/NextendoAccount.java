@@ -15,8 +15,9 @@ import java.util.function.Consumer;
  * The account's rules on Nextendo, plain Java (NextendoAccountJvmTest runs every one against a fake server). Nextendo.java is the Android side around it.
  * <ul>
  * <li>Tokens: the access token lives in memory only, for its hour; the refresh token is kept and replaced at each use (Nextendo rotates it). One refresh at a
- *     time a user, so two callers never spend the same refresh token: the second waits and takes the first one's access token. A sign-out during a refresh
- *     wins: the refresh's new token is not kept.</li>
+ *     time a user, across the app's processes too (Records.refreshLock), so two callers never spend the same refresh token: the second waits and takes the
+ *     first one's access token, or the refresh token it left. A refusal of a refresh token that was replaced meanwhile asks again with the new one instead of
+ *     signing out. A sign-out during a refresh wins: the refresh's new token is not kept.</li>
  * <li>A route that answers 401 gets one fresh access token and one more try; a second 401 means the sign-in no longer allows it: the feature's scope is
  *     dropped (the player signs in again to allow it), for the game token the sign-in. Nextendo's 401 never says why, so nothing loops.</li>
  * <li>A 429 holds every call on the device for its Retry-After (NextendoApi). A 5xx or a lost connection changes nothing kept.</li>
@@ -33,6 +34,10 @@ final class NextendoAccount {
         void write(String uid, Map<String, Object> rec) throws IOException;
         /** The users that have a record */
         List<String> users();
+        /** Waits until no other process of the app refreshes this user's sign-in, and holds that until released (a file lock on the phone) */
+        Held refreshLock(String uid) throws IOException;
+        /** A lock that is held */
+        interface Held { void release(); }
     }
 
     /** What a call on a user's behalf came to */
@@ -125,33 +130,46 @@ final class NextendoAccount {
             long g = gen(uid);
             Access a = access.get(uid);
             if (a != null && a.gen == g && a.until - api.now() > 60_000 && !a.token.equals(rejected)) return new Answer(Outcome.OK, null, a.token);
-            String rt = refreshToken(read(uid));
-            if (rt == null) return of(Outcome.SIGNED_OUT);
-            NextendoApi.Reply t;
-            try { t = api.call("POST", "/api/oauth/token", null, form("grant_type", "refresh_token", "refresh_token", rt, "client_id", api.clientId), null); }
-            catch (NextendoApi.Waiting e) { return of(Outcome.WAITING); }
-            catch (IOException e) { api.log.line(true, "refresh: no answer (" + e.getClass().getSimpleName() + ")"); return of(Outcome.NETWORK); }
-            if (t.code == 400 && "invalid_grant".equals(t.error())) {
-                api.log.line(false, "a sign-in ran out (Nextendo refused the refresh token): signed out here, the account's name kept");
-                forgetSignIn(uid, g);
-                return new Answer(Outcome.SIGN_IN_AGAIN, t, null);
-            }
-            Outcome o = failure(t);
-            if (o != null) { if (o == Outcome.APP_SUSPENDED) refuse(uid, OnlineStatus.refusal(t.reason())); return new Answer(o, t, null); }
-            String at = NextendoJson.str(t.json, "access_token", 4096), nrt = NextendoJson.str(t.json, "refresh_token", 4096);
-            if (!t.ok() || at == null || at.isEmpty()) { api.log.line(true, "refresh: HTTP " + t.code + " " + t.error()); return new Answer(Outcome.REFUSED, t, null); }
-            long ttl = Math.max(60, Math.min(3600, NextendoJson.num(t.json, "expires_in", 3600)));
-            String scope = scopes(t.json);
-            synchronized (write) {
-                Map<String, Object> rec = read(uid);
-                if (gen(uid) != g || refreshToken(rec) == null) { api.log.line(false, "signed out during a refresh: its new token is not kept"); return of(Outcome.SIGNED_OUT); }
-                if (nrt != null && !nrt.isEmpty()) rec.put(REFRESH, nrt);
-                if (scope != null) rec.put(SCOPE, scope);
-                try { records.write(uid, rec); } catch (IOException e) { api.log.line(true, "the new refresh token is not kept: " + e.getMessage()); }
-            }
-            access.put(uid, new Access(at, api.now() + ttl * 1000, g));
-            return new Answer(Outcome.OK, t, at);
+            Records.Held held;
+            try { held = records.refreshLock(uid); }   // the app's other processes refresh one at a time with this one
+            catch (IOException | RuntimeException e) { api.log.line(true, "refresh: the sign-in's lock is not free (" + e.getClass().getSimpleName() + ")"); return of(Outcome.NETWORK); }
+            try { return refresh(uid, g, false); } finally { held.release(); }
         }
+    }
+
+    /** One refresh under the user's lock: the refresh token as kept now (another process may have replaced it), spent, the new one kept only in its place */
+    private Answer refresh(String uid, long g, boolean again) {
+        String rt = refreshToken(read(uid));
+        if (rt == null) return of(Outcome.SIGNED_OUT);
+        NextendoApi.Reply t;
+        try { t = api.call("POST", "/api/oauth/token", null, form("grant_type", "refresh_token", "refresh_token", rt, "client_id", api.clientId), null); }
+        catch (NextendoApi.Waiting e) { return of(Outcome.WAITING); }
+        catch (IOException e) { api.log.line(true, "refresh: no answer (" + e.getClass().getSimpleName() + ")"); return of(Outcome.NETWORK); }
+        if (t.code == 400 && "invalid_grant".equals(t.error())) {
+            String kept = refreshToken(read(uid));
+            if (!again && kept != null && !kept.equals(rt)) {   // replaced while this one was out: the new one is asked, nobody is signed out
+                api.log.line(false, "the refresh token was replaced meanwhile: asking again with the new one");
+                return refresh(uid, g, true);
+            }
+            api.log.line(false, "a sign-in ran out (Nextendo refused the refresh token): signed out here, the account's name kept");
+            forgetSignIn(uid, g, rt);
+            return new Answer(Outcome.SIGN_IN_AGAIN, t, null);
+        }
+        Outcome o = failure(t);
+        if (o != null) { if (o == Outcome.APP_SUSPENDED) refuse(uid, OnlineStatus.refusal(t.reason())); return new Answer(o, t, null); }
+        String at = NextendoJson.str(t.json, "access_token", 4096), nrt = NextendoJson.str(t.json, "refresh_token", 4096);
+        if (!t.ok() || at == null || at.isEmpty()) { api.log.line(true, "refresh: HTTP " + t.code + " " + t.error()); return new Answer(Outcome.REFUSED, t, null); }
+        long ttl = Math.max(60, Math.min(3600, NextendoJson.num(t.json, "expires_in", 3600)));
+        String scope = scopes(t.json);
+        synchronized (write) {
+            Map<String, Object> rec = read(uid);
+            if (gen(uid) != g || !rt.equals(refreshToken(rec))) { api.log.line(false, "signed out or in again during a refresh: its new token is not kept"); return of(Outcome.SIGNED_OUT); }
+            if (nrt != null && !nrt.isEmpty()) rec.put(REFRESH, nrt);
+            if (scope != null) rec.put(SCOPE, scope);
+            try { records.write(uid, rec); } catch (IOException e) { api.log.line(true, "the new refresh token is not kept: " + e.getMessage()); }
+        }
+        access.put(uid, new Access(at, api.now() + ttl * 1000, g));
+        return new Answer(Outcome.OK, t, at);
     }
 
     /** A token answer's scopes as kept (space separated), or null when it names none */
@@ -188,7 +206,7 @@ final class NextendoAccount {
         r = once(method, path, t2.token, form, json);
         if (r.code() != 401) return r;
         api.log.line(true, NextendoApi.route(path) + ": 401 with a fresh token: the sign-in no longer allows " + scope);
-        if (MATCHMAKING.equals(scope)) forgetSignIn(uid, gen(uid));
+        if (MATCHMAKING.equals(scope)) forgetSignIn(uid, gen(uid), null);
         else try { update(uid, false, r2 -> r2.put(SCOPE, without(NextendoJson.str(r2, SCOPE, 1024), scope))); } catch (IOException e) { api.log.line(true, "scope not dropped: " + e.getMessage()); }
         access.remove(uid);
         return new Answer(Outcome.SIGN_IN_AGAIN, r.reply, null);
@@ -279,14 +297,17 @@ final class NextendoAccount {
         catch (IOException e) { api.log.line(true, "revoke: " + e.getClass().getSimpleName()); }
     }
 
-    /** Drops the refresh token and the game token, keeps the name: "sign in again" (only when no sign-out or new sign-in came since g) */
-    private void forgetSignIn(String uid, long g) {
+    /**
+     * Drops the refresh token and the game token, keeps the name: "sign in again". Only when no sign-out or new sign-in came since g, and, with spent, only
+     * while that is still the kept refresh token
+     */
+    private void forgetSignIn(String uid, long g, String spent) {
         access.remove(uid);
         synchronized (write) {
             if (gen(uid) != g) return;
             try {
                 Map<String, Object> rec = read(uid);
-                if (rec.isEmpty()) return;
+                if (rec.isEmpty() || (spent != null && !spent.equals(refreshToken(rec)))) return;
                 rec.remove(REFRESH);
                 rec.remove(GAME);
                 records.write(uid, rec);

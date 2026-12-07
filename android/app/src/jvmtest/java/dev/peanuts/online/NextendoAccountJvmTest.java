@@ -105,6 +105,7 @@ public final class NextendoAccountJvmTest {
         final Map<String, String> nx2 = new ConcurrentHashMap<>();     // nx2 -> account
         volatile String scope = "game.matchmaking identity";
         volatile long refreshDelayMs;
+        final AtomicInteger refusedRefresh = new AtomicInteger();   // refresh tokens Nextendo did not know (spent or never given)
         String newRefresh(long pid) { String t = "rt-" + next.incrementAndGet() + "-SECRET"; refresh.put(t, pid); return t; }
         String newAccess(long pid) { String t = "at-" + next.incrementAndGet() + "-SECRET"; access.put(t, pid); return t; }
         Out tokens(long pid) {
@@ -114,6 +115,7 @@ public final class NextendoAccountJvmTest {
             if ("refresh_token".equals(in.form.get("grant_type"))) {
                 if (refreshDelayMs > 0) try { Thread.sleep(refreshDelayMs); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
                 Long pid = refresh.remove(in.form.get("refresh_token"));
+                if (pid == null) refusedRefresh.incrementAndGet();
                 return pid == null ? new Out(400, "{\"error\":\"invalid_grant\"}") : tokens(pid);
             }
             if ("authorization_code".equals(in.form.get("grant_type"))) {
@@ -137,6 +139,45 @@ public final class NextendoAccountJvmTest {
         @Override public Map<String, Object> read(String uid) { Map<String, Object> r = recs.get(uid); return r == null ? new LinkedHashMap<>() : NextendoJson.object(NextendoJson.write(r)); }
         @Override public void write(String uid, Map<String, Object> rec) { if (rec.isEmpty()) recs.remove(uid); else recs.put(uid, NextendoJson.object(NextendoJson.write(rec))); }
         @Override public List<String> users() { return new ArrayList<>(recs.keySet()); }
+        @Override public Held refreshLock(String uid) { return () -> { }; }
+    }
+
+    /** The records as files in a folder, with the phone's kind of lock (a FileChannel lock a user), for several processes at once */
+    static final class Files2 implements NextendoAccount.Records {
+        final File dir;
+        Files2(File dir) { this.dir = dir; }
+        @Override public Map<String, Object> read(String uid) {
+            File f = new File(dir, uid + ".json");
+            try { Map<String, Object> r = f.isFile() ? NextendoJson.object(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8)) : null; return r == null ? new LinkedHashMap<>() : r; }
+            catch (IOException e) { return new LinkedHashMap<>(); }
+        }
+        @Override public void write(String uid, Map<String, Object> rec) throws IOException {
+            File f = new File(dir, uid + ".json"), tmp = new File(dir, uid + ".json." + ProcessHandle.current().pid());
+            if (rec.isEmpty()) { Files.deleteIfExists(f.toPath()); return; }
+            Files.write(tmp.toPath(), NextendoJson.write(rec).getBytes(StandardCharsets.UTF_8));
+            Files.move(tmp.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        }
+        @Override public List<String> users() {
+            List<String> out = new ArrayList<>();
+            File[] all = dir.listFiles();
+            if (all != null) for (File f : all) if (f.getName().endsWith(".json")) out.add(f.getName().substring(0, f.getName().length() - 5));
+            return out;
+        }
+        @Override public Held refreshLock(String uid) throws IOException {
+            java.io.RandomAccessFile raf = new java.io.RandomAccessFile(new File(dir, uid + ".lock"), "rw");
+            java.nio.channels.FileLock l = raf.getChannel().lock();
+            return () -> { try { l.release(); raf.close(); } catch (IOException e) { throw new java.io.UncheckedIOException(e); } };
+        }
+    }
+
+    /** Another process of the app: one cold refresh of the user's sign-in (args: folder, fake's address, user); prints its outcome and its log lines */
+    public static final class Child {
+        public static void main(String[] args) {
+            NextendoAccount a = new NextendoAccount(api(args[1]), new Files2(new File(args[0])));
+            NextendoAccount.Answer t = a.token(args[2], null);
+            System.out.println("OUTCOME " + t.outcome);
+            synchronized (LOG) { for (String l : LOG) System.out.println("LOG " + l); }
+        }
     }
 
     static final List<String> LOG = Collections.synchronizedList(new ArrayList<>());
@@ -180,6 +221,8 @@ public final class NextendoAccountJvmTest {
         loopback();
         twoUsers();
         signOutDuringRefresh();
+        replacedMeanwhile();
+        otherProcesses();
         synchronized (LOG) { for (String l : LOG) check(!l.contains("SECRET") && !l.contains("verifier") , "a token in the log: " + l); }
         System.out.println("ok");
     }
@@ -576,6 +619,63 @@ public final class NextendoAccountJvmTest {
             check(a.gameToken(B).ok(), "B still plays");
             check(a.gameToken(A).outcome == NextendoAccount.Outcome.SIGNED_OUT, "A is signed out");
         } finally { f.stop(); }
+    }
+
+    // ---- The app's processes ----
+
+    /** Another process replaced the refresh token while this one's was out: Nextendo refuses the spent one, the new one is asked, nobody is signed out */
+    static void replacedMeanwhile() throws IOException {
+        Accounts acc = new Accounts();
+        Fake f = fake(acc);
+        try {
+            Mem m = new Mem();
+            signedIn(f, m, A);
+            AtomicInteger first = new AtomicInteger();
+            f.routes.put("/api/oauth/token", in -> {
+                if (first.getAndIncrement() == 0) {   // the other process got in first: it spent this token and kept a new one
+                    Long pid = acc.refresh.remove(in.form.get("refresh_token"));
+                    Map<String, Object> rec = m.read(A);
+                    rec.put(NextendoAccount.REFRESH, acc.newRefresh(pid));
+                    m.write(A, rec);
+                    return new Out(400, "{\"error\":\"invalid_grant\"}");
+                }
+                return acc.token(in);
+            });
+            NextendoAccount cold = new NextendoAccount(api(f.base()), m);
+            NextendoAccount.Answer t = cold.token(A, null);
+            check(t.ok() && f.count("/api/oauth/token") == 3, "asked again with the new token: " + t);
+            check(acc.refresh.containsKey(NextendoAccount.refreshToken(m.read(A))) && acc.refresh.size() == 1, "still signed in, the newest token kept");
+        } finally { f.stop(); }
+    }
+
+    /** Three processes refresh the same sign-in at once: one at a time through the lock, each with the token the one before left, none refused */
+    static void otherProcesses() throws Exception {
+        Accounts acc = new Accounts();
+        Fake f = fake(acc);
+        File dir = Files.createTempDirectory("records").toFile();
+        try {
+            Files2 recs = new Files2(dir);
+            NextendoAccount a = new NextendoAccount(api(f.base()), recs);
+            check(a.exchange(A, "code-SECRET", "http://127.0.0.1:5555/callback", "verifier", "game.matchmaking identity").ok(), "signed in");
+            acc.refreshDelayMs = 300;
+            String javaBin = new File(new File(System.getProperty("java.home"), "bin"), "java").getPath();
+            List<Process> kids = new ArrayList<>();
+            for (int i = 0; i < 3; i++)
+                kids.add(new ProcessBuilder(javaBin, "-cp", System.getProperty("java.class.path"), Child.class.getName(), dir.getPath(), f.base(), A).redirectErrorStream(true).start());
+            for (Process k : kids) {
+                check(k.waitFor(60, java.util.concurrent.TimeUnit.SECONDS), "a process did not finish");
+                String out = new String(k.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+                check(out.contains("OUTCOME OK"), "each process refreshed: " + out);
+                for (String l : out.split("\n")) check(!l.contains("SECRET"), "a token in a process's log: " + l);
+            }
+            check(f.count("/api/oauth/token") == 4 && acc.refusedRefresh.get() == 0, "three refreshes one after another, none with a spent token");
+            check(acc.refresh.containsKey(NextendoAccount.refreshToken(recs.read(A))) && acc.refresh.size() == 1, "the newest refresh token is kept");
+        } finally {
+            f.stop();
+            File[] all = dir.listFiles();
+            if (all != null) for (File x : all) check(x.delete(), "clean up");
+            check(dir.delete(), "clean up the folder");
+        }
     }
 
     // ---- A sign-out while a refresh is out ----
