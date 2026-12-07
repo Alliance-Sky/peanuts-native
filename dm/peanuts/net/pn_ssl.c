@@ -172,11 +172,32 @@ static Result handshake(conn_t *c) {
         mbedtls_ssl_get_version(&c->ssl), mbedtls_ssl_get_ciphersuite(&c->ssl), subj, pn_trust_how(&c->trust));
     return c->last = RES_OK;
 }
-static void first_line(const char *what, conn_t *c, const char *b, size_t n, int request) {   // an HTTP request's method and path (no query: it can carry tokens), or the answer's status line
-    if (n < 5) return;
+// An HTTP request's method and path, or the answer's status line, into the run log, which players share on issues: no query (it can carry tokens), and each path
+// segment that may name a player or an account (5 or more digits, or 16 or more letters and digits in a row: an ID, a key, a token) as <id>
+static int id_like(const char *s, size_t n) {
+    size_t digits = 0, run = 0, longest = 0;
+    for (size_t i = 0; i < n; i++) {
+        char ch = s[i]; int alnum = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
+        digits += ch >= '0' && ch <= '9';
+        run = alnum ? run + 1 : 0; if (run > longest) longest = run;
+    }
+    return digits >= 5 || longest >= 16;
+}
+static int starts(const char *b, size_t n, const char *p) { size_t l = strlen(p); return n >= l && !memcmp(b, p, l); }
+static void first_line(const char *what, conn_t *c, const char *b, size_t n, int request) {
     size_t k = 0; while (k < n && k < 120 && b[k] != '\r' && b[k] != '\n' && !(request && b[k] == '?')) k++;
-    if (request ? (!memcmp(b, "GET ", 4) || !memcmp(b, "POST ", 5) || !memcmp(b, "PUT ", 4) || !memcmp(b, "DELETE ", 7)) : !memcmp(b, "HTTP/", 5))
-        LOG("online: ssl %llu %s %s: %.*s", (unsigned long long)c->id, what, c->host, (int)k, b);
+    if (!(request ? starts(b, n, "GET ") || starts(b, n, "POST ") || starts(b, n, "PUT ") || starts(b, n, "DELETE ") : starts(b, n, "HTTP/"))) return;
+    char out[160]; size_t o = 0;
+    for (size_t i = 0; i < k && o + 6 < sizeof out;) {
+        if (!request || b[i] != '/') { out[o++] = b[i++]; continue; }
+        size_t j = i + 1; while (j < k && b[j] != '/' && b[j] != ' ') j++;   // one path segment, b[i + 1 .. j)
+        out[o++] = '/';
+        if (id_like(b + i + 1, j - i - 1)) { memcpy(out + o, "<id>", 4); o += 4; }
+        else { size_t m = j - i - 1, room = sizeof out - 6 - o; if (m > room) m = room; memcpy(out + o, b + i + 1, m); o += m; }
+        i = j;
+    }
+    out[o] = 0;
+    LOG("online: ssl %llu %s %s: %s", (unsigned long long)c->id, what, c->host, out);
 }
 static Result tls_read(conn_t *c, char *b, int *out, unsigned n, int peek) {
     if (out) *out = 0;

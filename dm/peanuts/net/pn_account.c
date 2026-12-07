@@ -175,7 +175,7 @@ PN_FORCE_BIG("_ZN2nn7account29LoadCachedNintendoAccountInfoEPNS0_25CachedNintend
     static _Atomic int once;
     if (ok && info) {
         memset(info, 0, 0x24); memcpy((char *)info + 0x20, cc, 2);
-        if (!atomic_exchange(&once, 1)) LOG("online: account LoadCachedNintendoAccountInfo: country %s", cc);
+        if (!atomic_exchange(&once, 1)) LOG("online: account LoadCachedNintendoAccountInfo: the account's country (PN_NEXTENDO_COUNTRY; not written to the log)");
         return RES_OK;
     }
     Result r = UP(Result (*)(void *, const void *, void *, uint64_t), "_ZN2nn7account29LoadCachedNintendoAccountInfoEPNS0_25CachedNintendoAccountInfoERKNS0_10UserHandleEPvm")(info, u, buf, n);
