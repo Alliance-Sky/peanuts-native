@@ -24,7 +24,9 @@ import java.util.function.Function;
  * One sign-in's loopback, plain Java (NextendoAccountJvmTest drives it as a browser would): OAuth 2.0 with PKCE (S256) and a state, Nextendo's page in the
  * browser, the answer on a port of 127.0.0.1 this opens for it (Nextendo accepts any port of the registered http://127.0.0.1/callback). Only a /callback
  * with this sign-in's state ends it: an answer with another state (an old tab, another app on the phone) gets the browser's "didn't finish" page and the
- * wait goes on, so nothing on the phone can end or steer the sign-in; the wait ends at its time, or when the player cancels it.
+ * wait goes on, so nothing on the phone can end or steer the sign-in. The wait ends on the code (the port closes at once), the player's own Cancel, or its
+ * time; Peanuts coming to the front is no Back (a notification, the other screen or an intent bring it up while the player still signs in), so it ends
+ * nothing.
  */
 final class NextendoSignIn implements AutoCloseable {
     static final String CALLBACK = "/callback";
@@ -56,7 +58,7 @@ final class NextendoSignIn implements AutoCloseable {
                 "state", state, "code_challenge", challenge, "code_challenge_method", "S256");
     }
 
-    /** Ends a wait (the player came back without signing in): await answers CANCELLED */
+    /** Ends a wait at once (the player's own Cancel): await answers CANCELLED */
     void cancel() {
         cancelled = true;
         try { server.close(); } catch (IOException e) { /* closed */ }

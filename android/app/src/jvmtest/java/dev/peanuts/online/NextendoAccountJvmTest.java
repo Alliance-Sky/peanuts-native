@@ -569,6 +569,36 @@ public final class NextendoAccountJvmTest {
             check(r.code == null && NextendoSignIn.TIMEOUT.equals(r.why), "timed out");
             check(browse(p, "/callback?code=late&state=" + si.state) == null, "a late answer finds the port closed");
         }
+        try (NextendoSignIn si = new NextendoSignIn(new SecureRandom())) {   // a slow sign-in: the code comes late
+            Thread b = new Thread(() -> { try { Thread.sleep(2500); } catch (InterruptedException e) { return; } browse(port(si), "/callback?code=late-SECRET&state=" + si.state); });
+            b.start();
+            NextendoSignIn.Result r = si.await(10_000, page);
+            b.join();
+            check("late-SECRET".equals(r.code), "a late code is taken: " + r.why);
+        }
+        try (NextendoSignIn si = new NextendoSignIn(new SecureRandom())) {   // the open port is safe because state and PKCE are checked
+            String[] pages = new String[4];
+            int p = port(si);
+            Thread b = new Thread(() -> {
+                pages[0] = browse(p, "/callback?code=forged-SECRET&state=" + si.state.substring(1) + "x");   // another state
+                pages[1] = browse(p, "/callback?code=forged-SECRET");                                         // no state
+                pages[2] = browse(p, "/callback?code=real-SECRET&state=" + si.state);                        // the browser's answer
+                pages[3] = browse(p, "/callback?code=again-SECRET&state=" + si.state);                       // a second one after it
+            });
+            b.start();
+            NextendoSignIn.Result r = si.await(10_000, page);
+            b.join();
+            check("real-SECRET".equals(r.code), "requests with another state or none do not end the wait, the real answer does: " + r.why);
+            check(pages[0].contains("NOT-FINISHED") && pages[1].contains("NOT-FINISHED") && pages[2].contains("SIGNED-IN"), "the refused ones get the didn't-finish page");
+            check(pages[3] == null, "a second request after the code finds the port closed");
+        }
+        try (NextendoSignIn si = new NextendoSignIn(new SecureRandom())) {   // Back without a code: only the player's Cancel or the time ends it
+            long t0 = System.currentTimeMillis();
+            new Thread(() -> { try { Thread.sleep(1500); } catch (InterruptedException e) { return; } si.cancel(); }).start();
+            NextendoSignIn.Result r = si.await(10_000, page);
+            check(r.code == null && NextendoSignIn.CANCELLED.equals(r.why) && System.currentTimeMillis() - t0 >= 1400, "nothing ends the wait before the Cancel: " + r.why);
+            check(browse(port(si), "/callback?code=x&state=" + si.state) == null, "then the port is closed");
+        }
         try (NextendoSignIn si = new NextendoSignIn(new SecureRandom())) {
             new Thread(() -> { try { Thread.sleep(200); } catch (InterruptedException e) { return; } si.cancel(); }).start();
             NextendoSignIn.Result r = si.await(5000, page);

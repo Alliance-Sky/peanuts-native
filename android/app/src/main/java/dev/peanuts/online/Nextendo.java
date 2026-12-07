@@ -231,7 +231,7 @@ public final class Nextendo {
     /** Whether a sign-in still waits for the browser's answer */
     public static boolean waitingForBrowser() { return signing != null; }
 
-    /** Ends a sign-in that still waits for the browser (the player came back without signing in): its done gets CANCELLED. Nothing once the answer came */
+    /** Ends a sign-in that still waits for the browser at once (the player's own Cancel): its done gets CANCELLED. Nothing once the answer came. Nothing else ends it but the answer or its 5 minutes */
     public static void cancelSignIn() { NextendoSignIn s = signing; if (s != null) s.cancel(); }
 
     /** Forgets the user's account here at once and revokes its sign-in at Nextendo in the background (Nextendo always answers 200) */
