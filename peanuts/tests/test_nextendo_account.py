@@ -10,8 +10,8 @@
   two accounts or one, a sign-out during a refresh, untrusted answers (depth, size, types). No log line holds a token.
 - The sources: one account per user, encrypted under a Keystore key; every call to nextendo.network over https with the client ID; the sign-in on a
   loopback port with PKCE and state; the catalog taken only after its signature checks; no version and no title in the code (the profile's online_play row
-  and the signed catalog say them); the launcher-only keys refused from every file and setting; the account never in the run log; the client ID a build
-  property. The JVM parts are skipped without a JDK."""
+  and the signed catalog say them); the launcher-only keys refused from every file and setting; the account never in the run log; the client ID from
+  its own file, which CODEOWNERS protects. The JVM parts are skipped without a JDK."""
 import re
 import shutil
 import subprocess
@@ -97,6 +97,16 @@ class Sources(unittest.TestCase):
         g = src(ROOT / 'android/app/build.gradle')
         self.assertIn("providers.gradleProperty('nxNextendoClientId')", g)
         self.assertIn("buildConfigField 'String', 'NEXTENDO_CLIENT_ID'", g)
+
+    def test_client_id_file(self):
+        g = src(ROOT / 'android/app/build.gradle')
+        self.assertIn("def nxNextendoIdLines = file('nextendo-client-id').readLines()*.trim().findAll { it && !it.startsWith('#') }", g)
+        self.assertIn("def nxNextendoClientId = providers.gradleProperty('nxNextendoClientId').getOrElse(nxNextendoIdLines[0]).trim()", g,
+                      'the file gives the ID; the property only overrides it for a test build')
+        ids = [l.strip() for l in src(ROOT / 'android/app/nextendo-client-id').splitlines() if l.strip() and not l.strip().startswith('#')]
+        self.assertEqual(len(ids), 1, 'one client ID')
+        self.assertRegex(ids[0], r'^nxc_[A-Za-z0-9_-]{4,64}$')
+        self.assertIn('\n/android/app/nextendo-client-id @igawa6 @davdxpx\n', src(ROOT / '.github/CODEOWNERS'), 'only the listed accounts change it')
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
