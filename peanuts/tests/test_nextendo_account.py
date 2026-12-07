@@ -54,7 +54,7 @@ class Sources(unittest.TestCase):
         self.assertIn('h.setInstanceFollowRedirects(false);', api)
         self.assertIn('wait.until(now() + s * 1000);', api, "a 429's Retry-After holds every call")
         self.assertIn('if (waiting()) throw new Waiting();', api)
-        self.assertIn('SCOPES = NextendoAccount.MATCHMAKING + " " + NextendoAccount.IDENTITY', n)
+        self.assertRegex(n, r'SCOPES = NextendoAccount\.MATCHMAKING \+ " " \+ NextendoAccount\.IDENTITY(?: \+ " " \+ \w+\.[A-Z_]+)*;', 'each scope comes in with the feature that uses it')
         self.assertIn('"code_challenge", challenge, "code_challenge_method", "S256"', sign)
         self.assertIn('new ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))', sign)
         self.assertIn('MessageDigest.isEqual(state.getBytes(StandardCharsets.US_ASCII)', sign, 'the state compared in constant time')

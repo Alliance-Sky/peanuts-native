@@ -1,7 +1,8 @@
 """Online play on Nextendo Network while a game plays online (dev.peanuts.online.NextendoSession, OnlineBeat, NextendoProvider).
 
 - NextendoSessionJvmTest: against the account test's fake Nextendo, the device session's beat goes with the game token and never the access token, not for
-  a signed-out user or anything but a title ID; a 401 drops the kept game token; a 429 holds the next beats. No log line holds a token.
+  a signed-out user or anything but a title ID; a 401 drops the kept game token; a 429 holds the next beats. Presence only with its scope and the access
+  token: the title while it plays, offline at the end; a presence that stays 401 drops only presence. No log line holds a token.
 - The sources: GameActivity's tick drives the beat only while the game runs in front (the same condition as the play time), the game's end sends one end;
   the beats run in the launcher's process through a provider that is not exported and answers this app's own processes only; only a start that went
   online beats, once a minute. The JVM part is skipped without a JDK."""
