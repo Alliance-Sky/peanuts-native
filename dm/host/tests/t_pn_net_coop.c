@@ -38,6 +38,8 @@ static int checks, failures;
 #define CHECK(c, text) do { checks++; if (!(c)) { failures++; fprintf(stderr, "FAIL: %s\n", text); } } while (0)
 static int virt(int fd) { return fd >= COOP_FD_BASE && fd < COOP_FD_BASE + DM_COOP_FD_MAX && dm_coop_vfd(fd); }
 static int android(int fd) { return fd >= FD_FIRST && pn_sock_host(fd) >= 0; }
+static int g_wait_fd; static long g_wait_r = -2;
+static void *blocked_recv(void *unused) { (void)unused; char b[8]; g_wait_r = pn_sk2_Recv(g_wait_fd, b, sizeof b, 0); return NULL; }
 
 int main(int argc, char **argv) {
     const char *mode = argc > 1 ? argv[1] : "coop";
@@ -53,6 +55,31 @@ int main(int argc, char **argv) {
     int u = pn_sk_Socket(2, 2, 17);
     CHECK(android(u) && u < COOP_FD_BASE, "a datagram socket with the LDN not open is Android's");
     pn_sk_Close(u);
+    {   // a Close while another thread waits in Recv: the waiting call ends (end of stream), and Android's socket is not handed out again until it has
+        int w = pn_sk_Socket(2, 2, 17); unsigned char lo[16] = {16, 2, 0, 0, 127, 0, 0, 1};
+        CHECK(pn_sk2_Bind(w, lo, sizeof lo) == 0, "a blocking datagram socket on 127.0.0.1");
+        int wh = pn_sock_host(w); pthread_t th; g_wait_fd = w;
+        pthread_create(&th, NULL, blocked_recv, NULL);
+        int inflight = 0;   // until the Recv holds the socket (pn_net.c fd_get): a fixed sleep raced a loaded machine, where the Close came first
+        for (int i = 0; i < 1000 && !inflight; i++) {
+            pthread_mutex_lock(&g_fd_mu); inflight = w >= 0 && w < FD_MAX && g_use[w] > 0; pthread_mutex_unlock(&g_fd_mu);
+            if (!inflight) dm_guest_sleep_ns(10000000);
+        }
+        CHECK(inflight, "the Recv is in its call (within 10 s)");
+        dm_guest_sleep_ns(20000000);   // and in its wait: a Close before the wait is the same case, it only shortens the test
+        // a second call in flight that the test ends itself: the Close wakes the Recv at once, so after it the socket's end would race the checks below
+        int held = fd_get(w);
+        CHECK(held == wh, "a second call holds the socket");
+        CHECK(pn_sk_Close(w) == 0, "Close while a Recv waits on the socket");
+        pthread_join(th, NULL);
+        CHECK(g_wait_r == -1, "the waiting Recv ends (EBADF: its socket is gone, as Horizon cancels it)");
+        CHECK(fcntl(wh, F_GETFD) != -1, "Android's socket stays open while a call still holds it");
+        int w2 = pn_sk_Socket(2, 2, 17);
+        CHECK(w2 >= 0 && pn_sock_host(w2) != wh, "the held Android socket is not handed out again while a call runs");
+        int slot = w; fd_put(&slot);
+        CHECK(fcntl(wh, F_GETFD) == -1 && errno == EBADF, "the last call's end closed Android's socket");
+        pn_sk_Close(w2);
+    }
     if (!coop) {
         uint8_t key[0x40] = {0}, uid[16] = {1}, zero[0x40] = {0};
         CHECK(pn_fr_Key(key, uid, 1) == RES_OK && !memcmp(key, zero, sizeof key), "online alone: the play history key is left as the game passed it");

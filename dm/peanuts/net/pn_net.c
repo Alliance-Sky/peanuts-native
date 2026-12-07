@@ -129,11 +129,15 @@ static _Atomic uint64_t g_tx[FD_MAX], g_rx[FD_MAX];  // bytes sent and received,
 static _Atomic int g_nb[FD_MAX], g_stream[FD_MAX];   // the game's socket is non-blocking (O_NONBLOCK, SOCK_NONBLOCK); a TCP socket
 static _Atomic int64_t g_rto[FD_MAX], g_sto[FD_MAX]; // SO_RCVTIMEO / SO_SNDTIMEO in ms (0: none, wait for good)
 static pthread_mutex_t g_fd_mu = PTHREAD_MUTEX_INITIALIZER;
+// A call on a game's socket holds its slot while it runs (HOST_FD: fd_get, and fd_put when the call returns). A Close that comes meanwhile frees the game's number
+// at once but only shuts Android's socket down: the calls in flight wake at its end, and the last of them closes it. Until then neither the slot nor Android's number
+// is handed out again, so a call that was waiting never reads or writes a socket that took the same number (on Horizon, Close cancels the waiting call)
+static int g_use[FD_MAX], g_dead[FD_MAX];            // calls in flight on the slot; Android's socket the last of them closes (+1; 0 = none). Under g_fd_mu
 static int fd_new(int h, int nb, int stream) {
     pthread_mutex_lock(&g_fd_mu);
     for (int g = FD_FIRST; g < FD_MAX; g++)
         if (g >= COOP_FD_BASE && g < COOP_FD_BASE + DM_COOP_FD_MAX) g = COOP_FD_BASE + DM_COOP_FD_MAX - 1;   // the co-op module's virtual descriptors (below)
-        else if (!atomic_load(&g_fd[g])) {
+        else if (!atomic_load(&g_fd[g]) && !g_use[g] && !g_dead[g]) {
             atomic_store(&g_tx[g], 0); atomic_store(&g_rx[g], 0); atomic_store(&g_nb[g], nb); atomic_store(&g_stream[g], stream);
             atomic_store(&g_rto[g], 0); atomic_store(&g_sto[g], 0); atomic_store(&g_fd[g], h + 1);
             pthread_mutex_unlock(&g_fd_mu); return g;
@@ -143,6 +147,17 @@ static int fd_new(int h, int nb, int stream) {
     return fail_with(EMFILE);
 }
 static int fd_host(int g) { return g >= FD_FIRST && g < FD_MAX ? atomic_load(&g_fd[g]) - 1 : -1; }
+static int fd_get(int g) {   // Android's descriptor behind g for one call, held until fd_put; -1 when g is not ours
+    pthread_mutex_lock(&g_fd_mu); int h = fd_host(g); if (h >= 0) g_use[g]++; pthread_mutex_unlock(&g_fd_mu); return h;
+}
+static void fd_put(int *g) {   // the end of fd_get's call (a cleanup: every return of the call passes here)
+    if (*g < 0) return;
+    pthread_mutex_lock(&g_fd_mu); int d = -1;
+    if (--g_use[*g] == 0 && g_dead[*g]) { d = g_dead[*g] - 1; g_dead[*g] = 0; }
+    pthread_mutex_unlock(&g_fd_mu);
+    if (d >= 0) close(d);
+}
+static int gone(int g, int h) { if (atomic_load(&g_fd[g]) == h + 1) return 0; errno = EBADF; return 1; }   // the game closed g while this call waited on it (sk_close)
 int pn_sock_host(int g) { return fd_host(g); }
 int pn_sock_nonblocking(int g) { return fd_host(g) >= 0 && atomic_load(&g_nb[g]); }
 
@@ -276,17 +291,20 @@ static int sk_close(int g, const char *name) {
     TRACE("Close(%d) via %s, from %s", gettid(), g, name, where());
     if (coop_fd(g)) return (int)coop_ret(coop_vnet_close(dm_coop_node(), g));
     pthread_mutex_lock(&g_fd_mu);
-    int h = fd_host(g); if (h >= 0) atomic_store(&g_fd[g], 0);
+    int h = fd_host(g), busy = 0;
+    if (h >= 0) { atomic_store(&g_fd[g], 0); if (g_use[g]) { g_dead[g] = h + 1; busy = 1; } }
     pthread_mutex_unlock(&g_fd_mu);
     if (h >= 0) {
-        LOG("online: close %d (sent %llu, received %llu bytes)", g, (unsigned long long)atomic_load(&g_tx[g]), (unsigned long long)atomic_load(&g_rx[g]));
+        LOG("online: close %d (sent %llu, received %llu bytes)%s", g, (unsigned long long)atomic_load(&g_tx[g]), (unsigned long long)atomic_load(&g_rx[g]),
+            busy ? "; a call on it is still waiting: it ends, then the socket closes" : "");
+        if (busy) { shutdown(h, SHUT_RDWR); return 0; }   // fd_put of the last call closes it
         return close(h) ? fail() : 0;
     }
     int (*up)(int) = (int (*)(int))pn_upstream(name);   // upstream's eventfds
     return up ? up(g) : fail_with(EBADF);
 }
 int pn_sock_close(int g) { return sk_close(g, "nnsocketClose"); }
-#define HOST_FD(g, h) int h = fd_host(g); if (h < 0) return fail_with(EBADF)
+#define HOST_FD(g, h) int h##_slot __attribute__((cleanup(fd_put))) = -1; int h = fd_get(g); if (h < 0) return fail_with(EBADF); h##_slot = g
 static int sk_bind(int g, const void *a, unsigned n) {
     if (coop_fd(g)) return (int)coop_ret(coop_vnet_bind(dm_coop_node(), g, a, n));
     HOST_FD(g, h); struct sockaddr_in s; if (sa_in(a, n, &s)) return -1;
@@ -319,6 +337,7 @@ static int sk_accept(int g, void *a, unsigned *n) {
         int ev = pn_wait_fd(h, POLLIN, end < 0 ? -1 : end - mono_ms());
         if (ev < 0) return fail();
         if (!ev) return fail_with(EAGAIN);   // SO_RCVTIMEO passed
+        if (gone(g, h)) return fail();
         l = sizeof s;
     }
     if (c < 0) return fail();
@@ -419,7 +438,7 @@ static long sk_recvfrom_(int g, void *b, unsigned long n, int f, void *a, unsign
         if (r >= 0) { sa_out(&s, a, al); return count(g_rx, g, (long)got + r); }
         if (!wait || !would_block()) break;
         int w = io_wait(h, POLLIN, end);
-        if (w <= 0) break;
+        if (w <= 0 || gone(g, h)) break;   // a datagram socket that was shut down still answers EAGAIN: the wait ends here
         l = sizeof s;
     }
     if (got) { sa_out(&s, a, al); return count(g_rx, g, (long)got); }   // part of a MSG_WAITALL receive, then a timeout or an error
@@ -437,7 +456,7 @@ static long sk_sendto_(int g, const void *b, unsigned long n, int f, const void 
                    : send(h, (const char *)b + sent, n - sent, msg_host(f) | MSG_NOSIGNAL | MSG_DONTWAIT);
         if (r >= 0) { sent += (unsigned long)r; if (!all || sent >= n) return count(g_tx, g, (long)sent); continue; }
         if (!wait || !would_block()) break;
-        if (io_wait(h, POLLOUT, end) <= 0) break;
+        if (io_wait(h, POLLOUT, end) <= 0 || gone(g, h)) break;
     }
     if (sent) return count(g_tx, g, (long)sent);   // part of a blocking send, then a timeout or an error
     return fail();
@@ -453,14 +472,15 @@ static int sk_poll_(void *fds, uint64_t n, int ms) {
     for (uint64_t i = 0; i < n; i++) if (p[i].fd >= 0) { if (fd_host(p[i].fd) >= 0) ours++; else other++; }
     if (!ours) return dm_sk_poll(fds, n, ms);
     struct pollfd st[64], *hp = n <= 64 ? st : calloc(n, sizeof *hp);
-    g_pollfd ost[16], *op = !other ? NULL : other <= 16 ? ost : calloc(other, sizeof *op);
-    if (!hp || (other && !op)) { if (hp != st) free(hp); if (op != ost) free(op); return fail_with(ENOBUFS); }
+    g_pollfd ost[16], *op = n <= 16 ? ost : calloc(n, sizeof *op);   // n entries: a socket closed after the count above is upstream's in the fill below
+    if (!hp || !op) { if (hp != st) free(hp); if (op != ost) free(op); return fail_with(ENOBUFS); }
     uint64_t no = 0;
     for (uint64_t i = 0; i < n; i++) {
         int h = p[i].fd >= 0 ? fd_host(p[i].fd) : -1;
         hp[i] = (struct pollfd){h, h >= 0 ? p[i].events : 0, 0};   // poll events: Linux's numbers on both sides
         if (h < 0 && p[i].fd >= 0) op[no++] = (g_pollfd){p[i].fd, p[i].events, 0};
     }
+    other = no;
     int64_t end = ms < 0 ? -1 : mono_ms() + ms; int r;
     for (;;) {
         int ssl = 0;
@@ -482,7 +502,7 @@ static int sk_poll_(void *fds, uint64_t n, int ms) {
         if (r || (end >= 0 && mono_ms() >= end)) break;
     }
     if (hp != st) free(hp);
-    if (op && op != ost) free(op);
+    if (op != ost) free(op);
     return r;
 }
 static int sk_select_(int nfds, uint64_t *r, uint64_t *w, uint64_t *e, const int64_t *tv) {   // fd_set: 1024 bits; timeval: {i64 seconds, i64 microseconds}
@@ -491,11 +511,12 @@ static int sk_select_(int nfds, uint64_t *r, uint64_t *w, uint64_t *e, const int
     for (int k = 0; k < 3; k++) for (int fd = 0; sets[k] && fd < nfds; fd++) if (sets[k][fd >> 6] >> (fd & 63) & 1) { if (fd_host(fd) >= 0) ours = 1; else other = 1; }
     if (!ours) return dm_sk_select(nfds, r, w, e, tv);
     struct pollfd *hp = calloc(1024, sizeof *hp); int *gfd = calloc(1024, sizeof *gfd), np = 0;
-    uint64_t (*os)[16] = other ? calloc(3, sizeof *os) : NULL;   // upstream's descriptors of the three sets, looked at between slices
-    if (!hp || !gfd || (other && !os)) { free(hp); free(gfd); free(os); return fail_with(ENOBUFS); }
+    uint64_t (*os)[16] = calloc(3, sizeof *os);   // upstream's descriptors of the three sets, looked at between slices (also one closed after the count above)
+    if (!hp || !gfd || !os) { free(hp); free(gfd); free(os); return fail_with(ENOBUFS); }
+    other = 0;
     for (int fd = 0; fd < nfds; fd++) {
         short ev = 0; int mine = fd_host(fd) >= 0;
-        for (int k = 0; k < 3; k++) if (sets[k] && sets[k][fd >> 6] >> (fd & 63) & 1) { if (mine) ev |= k == 0 ? POLLIN : k == 1 ? POLLOUT : POLLPRI; else os[k][fd >> 6] |= 1ull << (fd & 63); }
+        for (int k = 0; k < 3; k++) if (sets[k] && sets[k][fd >> 6] >> (fd & 63) & 1) { if (mine) ev |= k == 0 ? POLLIN : k == 1 ? POLLOUT : POLLPRI; else { os[k][fd >> 6] |= 1ull << (fd & 63); other = 1; } }
         if (ev) { hp[np] = (struct pollfd){fd_host(fd), ev, 0}; gfd[np++] = fd; }
     }
     int64_t ms = tv ? tv[0] * 1000 + tv[1] / 1000 : -1, end = ms < 0 ? -1 : mono_ms() + ms; int bits = 0, got = 0;
