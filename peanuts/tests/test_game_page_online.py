@@ -49,6 +49,10 @@ class Wiring(unittest.TestCase):
         self.assertIn('if (old == null || old.mods != got.mods || !java.util.Objects.equals(old.installed, got.installed)) done.run();', read, 'laid again only on a change')
         self.assertIn('case BUILD: openArea.accept(dev.peanuts.ui.GameAreas.BUILD); break;', a)
         self.assertIn('case MODS: openArea.accept(dev.peanuts.ui.GameAreas.MODS); break;', a)
+        way = a[a.index('    private static void wayOut('):]
+        way = way[:way.index('\n    }\n')]
+        self.assertIn('case CONNECT: case SIGN_IN_AGAIN: connect(a, uid, again); break;', way, 'Connect signs in the user the page was laid out for')
+        self.assertNotIn('defaultUid', way, 'not whoever is the default when the button is pressed')
         self.assertIn('getSharedPreferences(PREFS, Context.MODE_MULTI_PROCESS)', a)
         self.assertIn('.commit();', a[a.index('static void on(Context c, String titleId, boolean on)'):][:200])
 

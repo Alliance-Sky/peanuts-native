@@ -130,7 +130,7 @@ public final class OnlineArea {
             NextendoText.Say say = say(a, titleId);
             TextView line = PUi.body(a, say.sentence);
             state.addView(line);
-            Button out = say.action == null ? null : PUi.button(a, say.action, PUi.Kind.PRIMARY, Feel.button(v -> wayOut(a, say.way, titleId, again, openArea)));
+            Button out = say.action == null ? null : PUi.button(a, say.action, PUi.Kind.PRIMARY, Feel.button(v -> wayOut(a, uid, say.way, titleId, again, openArea)));
             if (out != null) { out.setContentDescription(say.sentence + " " + say.action); PUi.add(state, out, 10); }
             else { state.setFocusable(true); state.setContentDescription(say.sentence); }
         }
@@ -170,9 +170,10 @@ public final class OnlineArea {
     }
 
     /** The way out of a state: what its button does */
-    private static void wayOut(Activity a, NextendoText.Way way, String titleId, Runnable again, Consumer<String> openArea) {
+    /** The button under the state: for the user the page was laid out for (a Who's playing switch since then lays it anew) */
+    private static void wayOut(Activity a, String uid, NextendoText.Way way, String titleId, Runnable again, Consumer<String> openArea) {
         switch (way) {
-            case CONNECT: case SIGN_IN_AGAIN: connect(a, UsersPort.defaultUid(a), again); break;
+            case CONNECT: case SIGN_IN_AGAIN: connect(a, uid, again); break;
             case BUILD: openArea.accept(dev.peanuts.ui.GameAreas.BUILD); break;
             case MODS: openArea.accept(dev.peanuts.ui.GameAreas.MODS); break;
             case TURN_ON: on(a, titleId, true); again.run(); break;
