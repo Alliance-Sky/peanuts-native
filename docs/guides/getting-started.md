@@ -49,7 +49,7 @@ A computer is recommended for Mario Kart World (`0400C3F00006E000`).
 
 ## Next
 
-- Settings (the gear at the top of Home) holds the defaults for every game: **Overlay**, **On-screen controls**,
+- Settings (the gear at the top of Home) holds the defaults for every game: **Overlay**, **On-screen controller**,
   **Resolution**, **Frame rate cap**, **Frame generation**, **Button mapping** and more. A game's own settings
   (its ⋯ button: the **Performance** and **Game** tabs) override them.
 - Back up your saves now and then: [Saves](saves.md).

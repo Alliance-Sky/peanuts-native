@@ -122,9 +122,8 @@ public final class SettingsSectionsJvmTest {
         SettingsSections.Place mode = SettingsSections.place("Console mode", null);
         eq("docked", SettingsSections.icon(mode, "Console mode", "Docked", null));
         eq("console", SettingsSections.icon(mode, "Console mode", "Handheld", null));
-        SettingsSections.Place eye = SettingsSections.place("Show / hide button", null);
-        eq("eye", SettingsSections.icon(eye, "Show / hide button", null, true));   // PEANUTS: struck through while it is off
-        eq("eye-off", SettingsSections.icon(eye, "Show / hide button", null, false));
+        eq("touch-controls", SettingsSections.icon(SettingsSections.place("On-screen controller", null), "On-screen controller", null, null));   // its own page
+        eq("controls/Touch", SettingsSections.place("On-screen controller", null));
         eq("docked", SettingsSections.icon(mode, "Console mode", "Each game's own (most: Docked)", null));   // PEANUTS: no word of its own: the table's
         eq("upscale", SettingsSections.icon(SettingsSections.place("Upscaler", null), "Upscaler", "FSR", null));   // PEANUTS: a row that does not follow its value
         eq("null", String.valueOf(SettingsSections.icon(SettingsSections.place("Not in the table", null), "Not in the table", "On", null)));
