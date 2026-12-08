@@ -93,13 +93,15 @@ final class AccountPage {
         LinearLayout play = group(a);
         TextView[] flagValue = new TextView[1];
         Runnable[] refresh = new Runnable[1];
+        Second second = new Second();
         refresh[0] = () -> {   // a new flag: the row, the pill and the second screen say it
             flagValue[0].setText(flagName(a, uid));
             flagPill(a, flagPill, uid);
-            showSecond(a, p, u, index, sink, account, refresh[0]);
+            showSecond(a, p, u, index, sink, account, second, refresh[0]);
         };
         View flagRow = line(play, a, NextendoText.FLAG_PICK, flagName(a, uid), Feel.row(v -> SignInPage.pickFlag(a, uid, refresh[0])));
         flagValue[0] = flagRow.findViewWithTag("value");
+        flagRow.setOnFocusChangeListener((v, has) -> second.flag(has));   // the second screen's flag card only while this row has focus
         View gamesRow = line(play, a, NextendoText.GAMES, "", null);
         TextView gamesValue = gamesRow.findViewWithTag("value");
         new Thread(() -> {   // the library is read off the UI thread
@@ -150,7 +152,7 @@ final class AccountPage {
             PUi.add(p.main, list, 18);
             PUi.add(p.main, disconnect, 24);
         }
-        showSecond(a, p, u, index, sink, account, refresh[0]);
+        showSecond(a, p, u, index, sink, account, second, refresh[0]);
         p.show(flagRow);
     }
 
@@ -324,31 +326,55 @@ final class AccountPage {
 
     // ---- The second screen ----
 
-    /** The user big with the ring, the account, and the flag with Change flag (X) and Use the phone's own (Y); refresh redraws both screens */
-    private static void showSecond(Activity a, LocalPage p, UsersPort.User u, int index, UsersPage.Sink sink, String account, Runnable refresh) {
+    /**
+     * The second screen's parts and whether the flag row has focus on the top screen. Without it the user's block sits big in the middle; with it the
+     * block goes up and smaller and the flag's card comes in under it (and back again when focus leaves)
+     */
+    private static final class Second {
+        static final float BIG = 1.3f;
+        static final long MOTION_MS = 260;
+        View head, card;
+        boolean flag;
+
+        void flag(boolean on) {
+            if (flag == on) return;
+            flag = on;
+            if (head == null || card == null) return;
+            card.setVisibility(on ? View.VISIBLE : View.GONE);   // the root's LayoutTransition moves the block and fades the card
+            float s = on ? 1f : BIG;
+            head.animate().scaleX(s).scaleY(s).setDuration(MOTION_MS).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+        }
+    }
+
+    /** The user big with the ring and the account; under it, while the flag row has focus, the flag with Change flag (X) and Use the phone's own (Y) */
+    private static void showSecond(Activity a, LocalPage p, UsersPort.User u, int index, UsersPage.Sink sink, String account, Second second, Runnable refresh) {
         if (sink == null) return;
         sink.show("online-account:" + u.uid, c -> {
             LinearLayout root = new LinearLayout(c);
             root.setOrientation(LinearLayout.VERTICAL);
-            root.setGravity(Gravity.CENTER_HORIZONTAL);
+            root.setGravity(Gravity.CENTER);
             int pad = PUi.dp(c, 18);
             root.setPadding(pad, PUi.dp(c, 14), pad, pad);
-            root.addView(SignInPage.picture(c, u, index, 100, true, false), PUi.wrap());
+            LinearLayout head = new LinearLayout(c);
+            head.setOrientation(LinearLayout.VERTICAL);
+            head.setGravity(Gravity.CENTER_HORIZONTAL);
+            head.addView(SignInPage.picture(c, u, index, 100, true, false), PUi.wrap());
             TextView n = PUi.text(c, u.name, 30, R.color.bn_text, 800);
             n.setLetterSpacing(-0.02f);
             n.setSingleLine(true);
             n.setEllipsize(android.text.TextUtils.TruncateAt.END);
             n.setGravity(Gravity.CENTER);
-            PUi.add(root, n, 8, PUi.wrap());
+            PUi.add(head, n, 8, PUi.wrap());
             TextView on = PUi.text(c, NextendoText.onNextendoLine(account), 15, R.color.bn_text_2, 400);
             on.setGravity(Gravity.CENTER);
-            PUi.add(root, on, 0, PUi.wrap());
+            PUi.add(head, on, 0, PUi.wrap());
+            root.addView(head, PUi.wrap());
             LinearLayout card = PUi.card(c);
             card.addView(PUi.text(c, NextendoText.FLAG_PICK, 17, R.color.bn_text, 700));
             PUi.add(card, PUi.text(c, NextendoText.flagHelp(u.name), 14, R.color.bn_text_2, 400), 4);
             LinearLayout buttons = PUi.row(c);
-            PUi.Action change = PUi.action(c, 0, NextendoText.CHANGE_FLAG, PUi.Kind.PRIMARY, Feel.button(v -> SignInPage.pickFlag(a, u.uid, refresh)));
-            PUi.Action phone = PUi.action(c, 0, NextendoText.PHONE_OWN, PUi.Kind.TONAL, Feel.button(v -> { Nextendo.country(a, u.uid, null); refresh.run(); }));
+            PUi.Action change = PUi.action(c, 0, NextendoText.CHANGE_FLAG, PUi.Kind.PRIMARY, Feel.button(v -> { if (second.flag) SignInPage.pickFlag(a, u.uid, refresh); }));
+            PUi.Action phone = PUi.action(c, 0, NextendoText.PHONE_OWN, PUi.Kind.TONAL, Feel.button(v -> { if (second.flag) { Nextendo.country(a, u.uid, null); refresh.run(); } }));
             for (PUi.Action b : new PUi.Action[] {change, phone}) {   // the label fits beside its key on the half-width button
                 b.label.setTextSize(15);
                 b.setPadding(PUi.dp(c, 12), 0, PUi.dp(c, 12), 0);
@@ -365,6 +391,16 @@ final class AccountPage {
             buttons.addView(phone, lp);
             PUi.add(card, buttons, 14);
             PUi.add(root, card, 16);
+            card.setVisibility(second.flag ? View.VISIBLE : View.GONE);   // X and Y press it only while it shows
+            float s = second.flag ? 1f : Second.BIG;
+            head.setScaleX(s);
+            head.setScaleY(s);
+            android.animation.LayoutTransition t = new android.animation.LayoutTransition();
+            t.enableTransitionType(android.animation.LayoutTransition.CHANGING);
+            t.setDuration(Second.MOTION_MS);
+            root.setLayoutTransition(t);   // animations off: Android's own scale makes it a jump
+            second.head = head;
+            second.card = card;
             return root;
         });
     }

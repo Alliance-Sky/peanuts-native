@@ -114,8 +114,22 @@ class Wiring(unittest.TestCase):
         ready = s[s.index('    static List<String[]> ready(Context c) {'):]
         self.assertIn('RoomBrowser.library(c)', ready[:500])
         self.assertIn('Nextendo.offered(', ready[:500])
-        done = s[s.index('    static void done('):]
-        self.assertLess(done.index('new Thread(() -> {'), done.index('ready(a)'), 'the library is read off the UI thread')
+        self.assertNotIn('static void done(', s, 'no page of its own after a sign-in: the account page is that page')
+        acc = src(ONLINE / 'AccountPage.java')
+        self.assertLess(acc.index('new Thread(() -> {   // the library is read off the UI thread'), acc.index('SignInPage.ready(a)'))
+        o = src(ONLINE / 'OnlineAccount.java')
+        cb = o[o.index('    private static void signIn(Activity a'):]
+        cb = cb[:cb.index('\n    }\n')]
+        self.assertIn('if (why == null || Nextendo.signedIn(a, u.uid)) {', cb, 'held back by Nextendo (a Discord to link) is still connected')
+        self.assertLess(cb.index('NextendoText.connectedNote('), cb.index('AccountPage.open(a, u, index, sink, changed);'), 'a short note, then the account page')
+        self.assertIn('if (NextendoText.fixedOnNextendo(refused)) {', acc, "the account page's way out of a refusal fixed on nextendo.network")
+
+    def test_second_screen_flag_on_focus(self):
+        acc = src(ONLINE / 'AccountPage.java')
+        self.assertIn('flagRow.setOnFocusChangeListener((v, has) -> second.flag(has));', acc, "the flag's card on the second screen only while the flag row has focus")
+        self.assertIn('card.setVisibility(second.flag ? View.VISIBLE : View.GONE);', acc)
+        self.assertIn('if (second.flag) SignInPage.pickFlag(a, u.uid, ', acc, 'X presses it only while it shows')
+        self.assertIn('root.setLayoutTransition(t);', acc, 'the block moves, it does not jump')
 
     def test_starts_as_its_user(self):
         p = src(PLAY)
