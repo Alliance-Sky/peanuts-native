@@ -5,14 +5,13 @@ import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.os.Bundle;
 import android.view.View;
-import android.view.WindowInsets;
-import android.view.WindowInsetsController;
 import android.view.WindowManager;
 
 /**
  * Settings › On-screen controller › Edit layout: the layout editor without a game (TouchControls.withoutHost), over a dark sample picture, full screen and
  * turned as a game's window is (landscape on a phone; on a large screen, or with Screen rotation Automatic, the display as it is), so it edits the layout of
- * the screen shape a game gets. The layout is the one for all games (touch_controls pref "layout"), each change kept at once. Done or Back closes it.
+ * the screen shape a game gets (the window reaches under a display cutout, as a game's; Android's bars are the launcher's, hidden in landscape). The layout is
+ * the one for all games (touch_controls pref "layout"), each change kept at once. Done or Back closes it.
  */
 public final class TouchEditor extends Activity {
     private TouchControls controls;
@@ -35,14 +34,6 @@ public final class TouchEditor extends Activity {
                 controls.startEditLayout();
             }
         });
-    }
-
-    @Override public void onWindowFocusChanged(boolean hasFocus) {
-        super.onWindowFocusChanged(hasFocus);
-        WindowInsetsController c = getWindow().getInsetsController();
-        if (!hasFocus || c == null) return;   // as a game: the bars hidden, a swipe from the edge shows them for a moment
-        c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-        c.hide(WindowInsets.Type.systemBars());
     }
 
     @Override public void onBackPressed() { if (controls.editing()) controls.endEditLayout(); else finish(); }
