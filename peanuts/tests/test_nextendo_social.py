@@ -45,6 +45,15 @@ class Sources(unittest.TestCase):
         self.assertIn('line(social, a, NextendoText.FRIENDS, null, Feel.row(v -> FriendsPage.open(a, uid, u.name)));', src(ONLINE / 'AccountPage.java'))
         self.assertIn('+ " " + NextendoFriends.SCOPE', src(ONLINE / 'Nextendo.java'), 'the friends scope comes in with its page')
 
+    def test_the_history_page(self):
+        h = src(ONLINE / 'HistoryPage.java')
+        self.assertIn('NextendoAccount.Answer r = NextendoHistory.mine(Nextendo.core(app), uid);', h)
+        self.assertIn('sorted.sort((x, y) -> Long.compare(y.lastPlayed, x.lastPlayed));   // newest first', h)
+        self.assertIn('DateUtils.getRelativeTimeSpanString(g.lastPlayed * 1000L, now, DateUtils.DAY_IN_MILLIS)', h, "Nextendo's last_played is in seconds")
+        self.assertIn('if (!r.ok()) { FriendsPage.trouble(a, body, uid, r, again); return; }', h)
+        self.assertIn('line(social, a, NextendoText.PLAY_HISTORY, null, Feel.row(v -> HistoryPage.open(a, uid, u.name)));', src(ONLINE / 'AccountPage.java'))
+        self.assertIn('+ " " + NextendoHistory.SCOPE', src(ONLINE / 'Nextendo.java'), 'the history scope comes in with its page')
+
     def test_a_friend_code_as_typed(self):
         f = src(ONLINE / 'FriendsPage.java')
         self.assertIn(r'String s = typed == null ? "" : typed.replaceAll("[\\s-]", "").toUpperCase(Locale.ROOT);', f)

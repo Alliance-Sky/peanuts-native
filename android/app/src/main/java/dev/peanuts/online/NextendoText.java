@@ -99,8 +99,17 @@ public final class NextendoText {
     public static String removeText(String name) { return name + " is no longer your friend on Nextendo, in every game. Either of you can send a new request later."; }
     public static String blockTitle(String name) { return "Block " + name + "?"; }
     public static String blockText(String name) { return "Blocking ends your friendship with " + name + " and moves them to Blocked. You can unblock them there."; }
-    public static final String NEEDS_SIGN_IN = "Friends needs one more sign-in";
-    public static final String NEEDS_SIGN_IN_TEXT = "This sign-in is from before Peanuts showed friends. Sign in once more and allow Friends on Nextendo's page.";
+    public static final String NEEDS_SIGN_IN = "This needs one more sign-in";
+    public static final String NEEDS_SIGN_IN_TEXT = "This sign-in is from before Peanuts showed friends and play history. Sign in once more and allow them on Nextendo's page.";
+
+    // ---- Play history (the account's page › Play history) ----
+    public static final String NO_HISTORY = "Nextendo has no games in this account's play history yet.";
+    /** A game's line: the hours played, then when last (DateUtils' words, or null when Nextendo did not say) */
+    public static String playedLine(long seconds, String when) {
+        long h = seconds / 3600;
+        String hours = h < 1 ? "Under an hour" : h == 1 ? "1 hour" : h + " hours";
+        return when == null ? hours : hours + ", last played " + when.substring(0, 1).toLowerCase(java.util.Locale.ROOT) + when.substring(1);
+    }
 
     /**
      * Why a friends or profile call did not go through, in the player's words: outcome is NextendoAccount.Outcome's name (this class compiles alone for its

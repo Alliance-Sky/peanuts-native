@@ -70,8 +70,8 @@ final class FriendsPage {
         }, "pn-online-friends").start();
     }
 
-    /** No lists: why, and the way out (sign in again for a sign-in without Friends, else Try again) */
-    private static void trouble(Activity a, LinearLayout body, String uid, NextendoAccount.Answer r, Runnable again) {
+    /** No lists: why, and the way out (sign in again for a sign-in without the page's scope, else Try again); HistoryPage's too */
+    static void trouble(Activity a, LinearLayout body, String uid, NextendoAccount.Answer r, Runnable again) {
         Log.i(TAG, "friends: " + r.outcome);
         LinearLayout card = PUi.card(a);
         boolean signIn = r.outcome == NextendoAccount.Outcome.NOT_GRANTED || r.outcome == NextendoAccount.Outcome.SIGN_IN_AGAIN;
@@ -80,7 +80,7 @@ final class FriendsPage {
         View out = PUi.button(a, signIn ? NextendoText.SIGN_IN_AGAIN : NextendoText.TRY_AGAIN, PUi.Kind.PRIMARY, Feel.button(v -> {
             if (!signIn) { again.run(); return; }
             Nextendo.signIn(a, uid, why -> {
-                Log.i(TAG, why == null ? "signed in again for friends" : "the sign-in for friends did not finish: " + why);
+                Log.i(TAG, why == null ? "signed in again for a page's scope" : "the sign-in for a page's scope did not finish: " + why);
                 if (!a.isFinishing() && !a.isDestroyed()) again.run();
             });
         }));

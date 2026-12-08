@@ -112,6 +112,8 @@ public final class NextendoTextJvmTest {
                 NextendoText.acceptTitle(lena), NextendoText.declineTitle(lena), NextendoText.unblockTitle(lena), NextendoText.favoriteTitle(lena, true),
                 NextendoText.favoriteTitle(lena, false), NextendoText.removeTitle(lena), NextendoText.removeText(lena), NextendoText.blockTitle(lena),
                 NextendoText.blockText(lena)}) rules(x);
+        for (String x : new String[] {NextendoText.playedLine(0, null), NextendoText.playedLine(3600, "Yesterday"), NextendoText.playedLine(7 * 3600, "3 days ago")}) rules(x);
+        check(NextendoText.playedLine(7 * 3600, "Yesterday").equals("7 hours, last played yesterday"), NextendoText.playedLine(7 * 3600, "Yesterday"));
         for (String o : new String[] {"NETWORK", "UNAVAILABLE", "WAITING", "NOT_GRANTED", "SIGNED_OUT", "SIGN_IN_AGAIN", "APP_SUSPENDED", "REFUSED"})
             for (int c : new int[] {0, 400, 404, 409, 500}) { rules(NextendoText.trouble(o, c, true)); rules(NextendoText.trouble(o, c, false)); }
         check(NextendoText.trouble("REFUSED", 404, true).contains("friend code") && !NextendoText.trouble("REFUSED", 404, false).contains("friend code"), "404: an unknown code only for a request");

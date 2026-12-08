@@ -36,8 +36,7 @@ import dev.peanuts.users.UsersPort;
  * settings list"), on the theme's backdrop like the app's other pages. On a wide screen the passport on the left, as tall as the page part: the user's
  * picture with the globe, the Nextendo name, whose account it is, the state and the flag as pills, and Disconnect at its foot. On the right the account's
  * settings in groups, one line a row: Account (the Nextendo name, the friend code), Online play (the flag with Change, the games that play online) and
- * Friends and activity (Friends opens the friend list, FriendsPage; Show friends what I play, the player's own switch; the others say Later until they
- * come). A phone held upright stacks them, Disconnect at the very bottom. The second screen
+ * Friends and activity (Friends opens the friend list, FriendsPage; Show friends what I play, the player's own switch; Play history, HistoryPage). A phone held upright stacks them, Disconnect at the very bottom. The second screen
  * (the AYN Thor's) shows the user big with the ring, and the flag with Change flag (X) and Use the phone's own (Y). Disconnect asks first
  * (PUi.confirmDanger): removed here and ended at Nextendo.
  */
@@ -120,7 +119,7 @@ final class AccountPage {
         LinearLayout social = group(a);
         line(social, a, NextendoText.FRIENDS, null, Feel.row(v -> FriendsPage.open(a, uid, u.name)));
         switchLine(social, a, NextendoText.SHOW_PLAYING, Nextendo.showPlaying(a, uid), on -> Nextendo.showPlaying(a, uid, on));
-        laterLine(social, a, NextendoText.PLAY_HISTORY);
+        line(social, a, NextendoText.PLAY_HISTORY, null, Feel.row(v -> HistoryPage.open(a, uid, u.name)));
         PUi.add(list, social, 6);
 
         // ---- Disconnect, at the passport's foot (wide) or the very bottom (a phone), after a question ----
@@ -312,22 +311,6 @@ final class AccountPage {
             r.setStateDescription(s.isChecked() ? NextendoText.ON : NextendoText.OFF);
             changed.accept(s.isChecked());
         }));
-        card.addView(r, PUi.fill());
-    }
-
-    /** A feature still to come: its name faded and Later, nothing to press */
-    private static void laterLine(LinearLayout card, Context c, String what) {
-        if (card.getChildCount() > 0) card.addView(rule(c));
-        LinearLayout r = PUi.row(c);
-        r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setMinimumHeight(PUi.dp(c, 28));
-        r.setPadding(PUi.dp(c, 14), PUi.dp(c, 1), PUi.dp(c, 12), PUi.dp(c, 1));
-        r.addView(PUi.text(c, what, 13, R.color.bn_text_2, 500), PUi.weight());
-        TextView chip = PUi.chip(c, NextendoText.LATER);
-        chip.setPadding(PUi.dp(c, 9), PUi.dp(c, 2), PUi.dp(c, 9), PUi.dp(c, 2));
-        r.addView(chip, PUi.wrap());
-        r.setAlpha(0.75f);
-        r.setContentDescription(what + ". " + NextendoText.LATER);
         card.addView(r, PUi.fill());
     }
 
