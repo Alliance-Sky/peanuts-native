@@ -158,15 +158,47 @@ public final class NextendoText {
     public enum Connection {
         WAITING("Not connected yet", "Pick Online in the game's menu to connect."),
         CONNECTED("Connected", "Connected to Nextendo Network."),
+        PLAYING("Playing online", "Playing online on Nextendo Network."),
         NO_ANSWER("No answer", "Nextendo didn't answer. Check the internet connection, then try again in the game.");
         public final String pill, line;
         Connection(String pill, String line) { this.pill = pill; this.line = line; }
     }
 
-    /** The host's counters (Bridge.onlineState: "tls_ok N tls_failed N connect_failed N"; "" without a host) as the connection: one finished handshake is connected */
+    /**
+     * The host's counters (Bridge.onlineState: "tls_ok N tls_failed N connect_failed N session 0|1"; "" without a host) as the connection: the game's online
+     * play open is playing online, one finished handshake is connected
+     */
     public static Connection connection(String state) {
+        if (playingOnline(state)) return Connection.PLAYING;
         int ok = count(state, "tls_ok"), failed = count(state, "tls_failed") + count(state, "connect_failed");
         return ok > 0 ? Connection.CONNECTED : failed > 0 ? Connection.NO_ANSWER : Connection.WAITING;
+    }
+
+    /** Whether the game has its online play open now (the host's "session 1") */
+    public static boolean playingOnline(String state) { return count(state, "session") > 0; }
+
+    /**
+     * The players the game met online (Bridge.onlinePlayers: a name a line) as plain names: control and format marks out, line breaks out, blank-looking
+     * spaces as spaces, trimmed, at most 32 characters; empty and repeated ones left out, at most 12
+     */
+    public static java.util.List<String> players(String lines) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if (lines == null) return out;
+        for (String l : lines.split("\n")) {
+            StringBuilder b = new StringBuilder();
+            for (int i = 0; i < l.length(); ) {
+                int cp = l.codePointAt(i), t = Character.getType(cp);
+                i += Character.charCount(cp);
+                if (t == Character.CONTROL || t == Character.FORMAT || t == Character.UNASSIGNED || t == Character.PRIVATE_USE || t == Character.SURROGATE
+                        || t == Character.LINE_SEPARATOR || t == Character.PARAGRAPH_SEPARATOR) continue;
+                if (t == Character.SPACE_SEPARATOR || cp == 0x115F || cp == 0x1160 || cp == 0x2800 || cp == 0x3164 || cp == 0xFFA0) b.append(' ');
+                else b.appendCodePoint(cp);
+            }
+            String n = b.toString().trim();
+            if (n.codePointCount(0, n.length()) > 32) n = n.substring(0, n.offsetByCodePoints(0, 32)).trim();
+            if (!n.isEmpty() && !out.contains(n) && out.size() < 12) out.add(n);
+        }
+        return out;
     }
     private static int count(String state, String key) {
         if (state == null) return 0;

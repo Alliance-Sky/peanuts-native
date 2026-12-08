@@ -24,8 +24,12 @@ class Wiring(unittest.TestCase):
         t = src('dev/peanuts/ingame/PlayersTab.java')
         self.assertNotRegex(t, r'OnlineCard\.\w+\(',"the card comes in from ModsPanel: the tab compiles without Nextendo's classes (test_local_players.Compiles)")
         self.assertIn('String top = card == null ? null : card.key();', t)
-        self.assertIn('boolean online = top != null, local = LocalStart.on() || r.present;', t)
-        self.assertIn('String key = (online ? top + "\\n" : "")', t)
+        self.assertIn('boolean playing = top != null && card.playing();', t, 'the game plays online now: the Online part alone')
+        self.assertIn('boolean together = !playing && r.inRoom() && rows.size() > 1;', t, 'a Local room with someone else in it: Local alone')
+        self.assertIn('boolean online = top != null && !together, local = (LocalStart.on() || r.present) && !playing;', t)
+        self.assertIn('String code = local && r.host && r.inRoom() ? roomCode(c, r) : null;', t, "no room code while the game plays online")
+        self.assertIn('add(heading(c, PLAYING_WITH, String.valueOf(met.size()), "players"));', t, 'whom the game met online, as In your room lists a room')
+        self.assertIn('String key = (online ? top + "\\n" + met + "\\n" : "")', t)
         show = t[t.index('    private void show(RoomState r) {'):]
         self.assertLess(show.index('card.view(c)'), show.index('roomCode(c, r)'), 'the card comes first')
         self.assertLess(show.index('if (!local) {'), show.index('} else if (before) {'))
@@ -46,6 +50,9 @@ class Wiring(unittest.TestCase):
         b = src('dev/peanuts/Bridge.java')
         self.assertIn('public static native String onlineState();', b)
         self.assertIn('public static String onlineStateSafe() { try { return onlineState(); } catch (UnsatisfiedLinkError e) { return ""; } }', b)
+        self.assertIn('public static String onlinePlayersSafe() { try { return onlinePlayers(); } catch (UnsatisfiedLinkError e) { return ""; } }', b)
+        c = src('dev/peanuts/ingame/OnlineCard.java')
+        self.assertIn('NextendoText.players(dev.peanuts.Bridge.onlinePlayersSafe())', c, "the host's names cleaned before they are shown")
 
 
 if __name__ == '__main__':

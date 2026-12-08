@@ -33,6 +33,8 @@ public final class OnlineCard {
     public static final PlayersTab.Card CARD = new PlayersTab.Card() {
         @Override public String key() { return wanted() ? OnlineCard.key() : null; }
         @Override public View view(Context c) { return OnlineCard.view(c, () -> { }); }
+        @Override public boolean playing() { return wanted() && PlayMode.online().on() && NextendoText.playingOnline(dev.peanuts.Bridge.onlineStateSafe()); }
+        @Override public java.util.List<String> players() { return NextendoText.players(dev.peanuts.Bridge.onlinePlayersSafe()); }
     };
 
     private static Boolean couldNow;   // a fresh check, read off the UI thread: this start could go online now; null until read
@@ -60,7 +62,7 @@ public final class OnlineCard {
             LinearLayout top = new LinearLayout(c);
             top.setGravity(Gravity.CENTER_VERTICAL);
             top.addView(text(c, NextendoText.CARD_ON, 17, Look.TEXT, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-            boolean good = conn == NextendoText.Connection.CONNECTED, bad = conn == NextendoText.Connection.NO_ANSWER;
+            boolean good = conn == NextendoText.Connection.CONNECTED || conn == NextendoText.Connection.PLAYING, bad = conn == NextendoText.Connection.NO_ANSWER;
             top.addView(pill(c, conn.pill, good ? Look.YELLOW : Look.CHIP, good ? Look.ON_YELLOW : bad ? Look.BAD : Look.QUIET));
             card.addView(top);
             String cc = Nextendo.country(c, uid);

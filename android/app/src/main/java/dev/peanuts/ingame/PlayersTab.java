@@ -54,7 +54,14 @@ public final class PlayersTab extends LinearLayout {
         /** What the card shows now, for the rebuild key; null: no card */
         String key();
         View view(Context c);
+        /** Whether the game plays online right now (its online play open): then the tab shows the Online part alone */
+        default boolean playing() { return false; }
+        /** The players the game met online now, their in-game names (in "In your room"'s place while it plays online) */
+        default List<String> players() { return new ArrayList<>(); }
     }
+
+    /** The online players' heading (the card's own words would need Nextendo's classes here) */
+    static final String PLAYING_WITH = "Playing with you";
 
     private final Consumer<View> style;
     private final Card card;
@@ -146,8 +153,11 @@ public final class PlayersTab extends LinearLayout {
         boolean before = LocalStart.ready() && !r.inRoom();   // a run started without choosing, no room yet: the game's own local play makes or finds it
         boolean wifi = !before || LanAddress.of(getContext()) != null;
         String top = card == null ? null : card.key();
-        boolean online = top != null, local = LocalStart.on() || r.present;   // a game Nextendo knows: its Online card; Local's part only with Local
-        String key = (online ? top + "\n" : "") + (before ? nearbyKey() + "\n" + wifi + "\n" : "") + PlayersList.key(r) + "\n" + (asking != null ? asking.index : -1) + "\n" + result + "\n" + resultBad + "\n" + joined;
+        boolean playing = top != null && card.playing();   // the game plays online now: the Online part alone
+        boolean together = !playing && r.inRoom() && rows.size() > 1;   // a Local room with someone else in it: Local's part alone
+        boolean online = top != null && !together, local = (LocalStart.on() || r.present) && !playing;   // a game Nextendo knows: its Online card; Local's part only with Local
+        List<String> met = playing ? card.players() : new ArrayList<>();
+        String key = (online ? top + "\n" + met + "\n" : "") + (before ? nearbyKey() + "\n" + wifi + "\n" : "") + PlayersList.key(r) + "\n" + (asking != null ? asking.index : -1) + "\n" + result + "\n" + resultBad + "\n" + joined;
         if (key.equals(shownKey)) return;
         shownKey = key;
 
@@ -162,8 +172,18 @@ public final class PlayersTab extends LinearLayout {
             lp.bottomMargin = Look.dp(c, local ? 10 : 0);
             addView(v, lp);
             if (styled && style != null) style.accept(v);
+            if (!met.isEmpty()) {   // whom the game met online: as "In your room" lists a Local room
+                add(heading(c, PLAYING_WITH, String.valueOf(met.size()), "players"));
+                for (int i = 0; i < met.size(); i++) {
+                    LinearLayout row = entry(c, initial(met.get(i)), met.get(i), false, null);
+                    row.setFocusable(true);   // the controller steps through the list
+                    row.setTag("online:" + i);
+                    row.setContentDescription(met.get(i));
+                    add(row);
+                }
+            }
         }
-        String code = r.host && r.inRoom() ? roomCode(c, r) : null;
+        String code = local && r.host && r.inRoom() ? roomCode(c, r) : null;
         if (code != null) add(codeCard(c, code));
         String state = PlayersList.state(r);
         if (!local) {

@@ -93,6 +93,14 @@ public final class NextendoTextJvmTest {
         check(NextendoText.connection("tls_ok 0 tls_failed 0 connect_failed 3") == NextendoText.Connection.NO_ANSWER, "failures alone: no answer");
         check(NextendoText.connection("") == NextendoText.Connection.WAITING && NextendoText.connection(null) == NextendoText.Connection.WAITING
                 && NextendoText.connection("tls_ok x") == NextendoText.Connection.WAITING, "nothing yet, no host, garbage: waiting");
+        check(NextendoText.connection("tls_ok 2 tls_failed 0 connect_failed 0 session 1") == NextendoText.Connection.PLAYING
+                && NextendoText.connection("tls_ok 2 tls_failed 0 connect_failed 0 session 0") == NextendoText.Connection.CONNECTED, "the game's online play open: playing online");
+        check(NextendoText.playingOnline("session 1") && !NextendoText.playingOnline("session 0") && !NextendoText.playingOnline(""), "session 1 only");
+        java.util.List<String> met = NextendoText.players("Ann\nBob\nAnn\n\u202Eevil\u200B\n\u3164\u2800\n  Cy  \n");
+        check(met.equals(java.util.Arrays.asList("Ann", "Bob", "evil", "Cy")), "names cleaned: no repeats, no marks, no blank ones: " + met);
+        StringBuilder many = new StringBuilder();
+        for (int i = 0; i < 20; i++) many.append("P").append(i).append('\n');
+        check(NextendoText.players(many.toString()).size() == 12 && NextendoText.players(null).isEmpty(), "12 at most");
         for (NextendoText.Connection cn : NextendoText.Connection.values()) { rules(cn.pill); rules(cn.line); }
         for (String x : new String[] {NextendoText.CARD_ON, NextendoText.CARD_OFF, NextendoText.RESTART, NextendoText.RESTART_LINE, NextendoText.SIGN_IN_FIRST,
                 NextendoText.cardAccount(user), NextendoText.cardAccount(null), NextendoText.cardFlag("Germany"), NextendoText.cardFlag(null)}) rules(x);
