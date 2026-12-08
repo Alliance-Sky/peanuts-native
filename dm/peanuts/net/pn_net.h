@@ -31,7 +31,7 @@ void *pn_upstream(const char *name);          // upstream's forced implementatio
 const char *pn_redirected_host(uint32_t addr);
 int pn_sock_host(int g);     // Android's descriptor behind the game's socket g, or -1 (pn_net.c)
 unsigned pn_net_connect_failed(void);   // the game's connects that failed this run (pn_net.c), for pn_online_state
-size_t pn_online_state(char *out, size_t cap);   // "tls_ok N tls_failed N connect_failed N session 0|1" (pn_ssl.c): the quick menu's Online card (Bridge.onlineState)
+size_t pn_online_state(char *out, size_t cap);   // "tls_ok N tls_failed N connect_failed N tls_open N session 0|1" (pn_ssl.c): the quick menu's Online card (Bridge.onlineState)
 int pn_online_session(void);   // the game declared its online play open (pn_friends.c)
 size_t pn_online_players(char *out, size_t cap);   // the in-game names of the players the game met online, one a line (pn_friends.c, Bridge.onlinePlayers)
 int pn_sock_close(int g);    // closes the game's socket g as its Close would (pn_net.c)

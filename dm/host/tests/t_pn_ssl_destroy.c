@@ -35,7 +35,7 @@ void dm_nifm_local_mode(int on) { (void)on; }
 static int checks, failures;
 #define CHECK(c, text) do { checks++; if (!(c)) { failures++; fprintf(stderr, "FAIL: %s\n", text); } } while (0)
 static char t_ctx, t_conn, t_conn2;   // the game's objects: only their addresses count
-static char t_conn3;
+static char t_conn3, t_conn4;
 static Result g_read_r = 1, g_write_r = 1, g_poll_r = 1, g_write3_r = 1; static _Atomic int g_asked;
 static void *reader(void *u) { (void)u; char b[16]; int n = 0; g_read_r = cn_read(&t_conn, b, &n, sizeof b); return NULL; }
 static void *writer(void *u) { (void)u; int n = 0; g_write_r = cn_write(&t_conn, "hello", &n, 5); return NULL; }
@@ -83,7 +83,7 @@ int main(void) {
       CHECK(r1 == R_INTERNAL && r2 == R_INTERNAL, "the handshake fails, and the next call fails without trying again"); }
     {   // the quick menu's Online card reads these counters (Bridge.onlineState): one failed handshake so far, none finished, no failed connect
         char st[96]; pn_online_state(st, sizeof st);
-        CHECK(!strcmp(st, "tls_ok 0 tls_failed 1 connect_failed 0 session 0"), "the counters: one failed handshake (the retry is not a second one)");
+        CHECK(!strcmp(st, "tls_ok 0 tls_failed 1 connect_failed 0 tls_open 0 session 0"), "the counters: one failed handshake (the retry is not a second one)");
         int dead = socket(AF_INET, SOCK_STREAM, 0); struct sockaddr_in a = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)}; socklen_t l = sizeof a;
         uint16_t closed = 0;   // a port nothing listens on: bound, its number read, then closed
         if (dead >= 0 && !bind(dead, (struct sockaddr *)&a, sizeof a) && !getsockname(dead, (struct sockaddr *)&a, &l)) closed = ntohs(a.sin_port);
@@ -92,7 +92,7 @@ int main(void) {
         unsigned char sa[16] = {16, 2, (unsigned char)(closed >> 8), (unsigned char)closed, 127, 0, 0, 1};
         CHECK(closed && g3 >= 0 && t_connect(g3, sa, sizeof sa) == -1, "a connect to a closed port fails");
         pn_online_state(st, sizeof st);
-        CHECK(!strcmp(st, "tls_ok 0 tls_failed 1 connect_failed 1 session 0"), "the counters: and one failed connect");
+        CHECK(!strcmp(st, "tls_ok 0 tls_failed 1 connect_failed 1 tls_open 0 session 0"), "the counters: and one failed connect");
         if (g3 >= 0) pn_sock_close(g3);
     }
     CHECK(cn_destroy(&t_conn2) == RES_OK, "Destroy frees it at once (no call in it)");
@@ -109,6 +109,17 @@ int main(void) {
     CHECK(cn_destroy(&t_conn3) == RES_OK, "Destroy while the second Write waits");
     pthread_join(w3, NULL);
     CHECK(g_write3_r == R_NO_SOCKET, "the waiting Write ends: the connection is gone");
+    {   // tls_open: a connection with a finished handshake counts until its end (the handshake's count is set by hand: no TLS peer here)
+        char st[96];
+        CHECK(cn_create(&t_conn4, &t_ctx) == RES_OK, "a fourth Connection");
+        conn_t *c4 = conn_of(&t_conn4);
+        pthread_mutex_lock(&c4->mu); c4->handshaken = 1; atomic_fetch_add(&g_tls_open, 1); pthread_mutex_unlock(&c4->mu);
+        pn_online_state(st, sizeof st);
+        CHECK(strstr(st, " tls_open 1 ") != NULL, "an open connection counts");
+        CHECK(cn_destroy(&t_conn4) == RES_OK, "Destroy");
+        pn_online_state(st, sizeof st);
+        CHECK(strstr(st, " tls_open 0 ") != NULL, "its end takes it off");
+    }
     CHECK(ctx_destroy(&t_ctx) == RES_OK, "the context goes");
     close(srv);
     printf("ssl Destroy with calls in flight: %d checks, %d failed\n", checks, failures);

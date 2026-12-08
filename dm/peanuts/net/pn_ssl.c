@@ -89,6 +89,7 @@ static ctx_t *g_ctx[MAXOBJ]; static conn_t *g_conn[MAXOBJ];
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static _Atomic uint64_t g_next_id = 1;
 static _Atomic unsigned g_tls_ok, g_tls_failed;   // the run's finished and failed handshakes (pn_online_state)
+static _Atomic int g_tls_open;   // connections with a finished handshake not destroyed yet: the game is in its online menus while one is open
 static ctx_t *ctx_of(const void *self) {
     pthread_mutex_lock(&g_mu); ctx_t *r = NULL;
     for (int i = 0; i < MAXOBJ && !r; i++) if (g_ctx[i] && g_ctx[i]->key == self) r = g_ctx[i];
@@ -193,7 +194,7 @@ static Result handshake(conn_t *c) {
         c->failed = 1; atomic_fetch_add(&g_tls_failed, 1);
         return c->last = R_INTERNAL;
     }
-    c->handshaken = 1; atomic_fetch_add(&g_tls_ok, 1);
+    c->handshaken = 1; atomic_fetch_add(&g_tls_ok, 1); atomic_fetch_add(&g_tls_open, 1);
     char subj[256] = "(none)"; const mbedtls_x509_crt *crt = mbedtls_ssl_get_peer_cert(&c->ssl);
     if (crt) mbedtls_x509_dn_gets(subj, sizeof subj, &crt->subject);
     LOG("online: ssl %llu to %s: %s, %s; server certificate %s, verified by %s", (unsigned long long)c->id, c->host[0] ? c->host : "(no name)",
@@ -309,7 +310,7 @@ static Result cn_create(const void *self, const void *ctx) {
     return RES_OK;
 }
 static void conn_free(conn_t *c) {   // no call holds it any more
-    if (c->handshaken) mbedtls_ssl_close_notify(&c->ssl);
+    if (c->handshaken) { mbedtls_ssl_close_notify(&c->ssl); atomic_fetch_sub(&g_tls_open, 1); }
     if (c->setup) { mbedtls_ssl_free(&c->ssl); mbedtls_ssl_config_free(&c->conf); }
     if (c->hfd >= 0) close(c->hfd);
     LOG("online: ssl %llu (%s) closed: sent %llu, received %llu bytes", (unsigned long long)c->id, c->host, (unsigned long long)c->tx, (unsigned long long)c->rx);
@@ -317,11 +318,12 @@ static void conn_free(conn_t *c) {   // no call holds it any more
     free(c);
 }
 // How the game's connections to Nextendo stand this run, for the quick menu's Online card (Bridge.onlineState, peanuts_services.c): one finished handshake
-// is connected, failures without one are no answer (dev.peanuts.online.NextendoText.connection); session 1 while the game declares its online play open
+// is connected, failures without one are no answer (dev.peanuts.online.NextendoText.connection); tls_open: connections open now (Mario Kart 8 Deluxe keeps
+// one to Nextendo through its online menus and closes it when the player leaves them); session 1 while the game declares its online play open
 #pragma weak pn_online_session
 size_t pn_online_state(char *out, size_t cap) {
-    int n = snprintf(out, cap, "tls_ok %u tls_failed %u connect_failed %u session %d", atomic_load(&g_tls_ok), atomic_load(&g_tls_failed), pn_net_connect_failed(),
-                     pn_online_session ? pn_online_session() : 0);
+    int n = snprintf(out, cap, "tls_ok %u tls_failed %u connect_failed %u tls_open %d session %d", atomic_load(&g_tls_ok), atomic_load(&g_tls_failed),
+                     pn_net_connect_failed(), atomic_load(&g_tls_open), pn_online_session ? pn_online_session() : 0);
     return n < 0 ? 0 : (size_t)n;
 }
 static Result cn_destroy(const void *self) {
