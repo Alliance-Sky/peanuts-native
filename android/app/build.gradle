@@ -72,10 +72,13 @@ def nxLsfg = providers.gradleProperty('nxLsfg').getOrElse('true') != 'false'
 def nxPackEngine = providers.gradleProperty('nxPackEngine').getOrElse('native')
 // Online play on Nextendo Network: the Nextendo application this build signs players in with, its public client ID from nextendo.network/developers. A
 // public client has no secret: the ID alone, read by dev.peanuts.online.Nextendo. The ID is in nextendo-client-id, which .github/CODEOWNERS protects; a
-// test build overrides it with -PnxNextendoClientId=nxc_... (a test server's application), or -PnxNextendoClientId= for a build that cannot sign in
+// test build overrides it with -PnxNextendoClientId=nxc_... (a test server's application), or -PnxNextendoClientId= for a build that cannot sign in.
+// Only Peanuts Native's own app ID (and its test app, the same build with another ID) takes the file's ID: any other app ID cannot sign in unless it
+// gives its own (misuse would get the verified application suspended for every player)
 def nxNextendoIdLines = file('nextendo-client-id').readLines()*.trim().findAll { it && !it.startsWith('#') }
 if (nxNextendoIdLines.size() != 1) throw new GradleException("nextendo-client-id must hold one client ID, not ${nxNextendoIdLines.size()} lines")
-def nxNextendoClientId = providers.gradleProperty('nxNextendoClientId').getOrElse(nxNextendoIdLines[0]).trim()
+def nxNextendoOwn = nxApp == 'peanuts' && nxAppId == 'peanuts'
+def nxNextendoClientId = providers.gradleProperty('nxNextendoClientId').getOrElse(nxNextendoOwn ? nxNextendoIdLines[0] : '').trim()
 if (!(nxNextendoClientId ==~ /(nxc_[A-Za-z0-9_-]{4,64})?/)) throw new GradleException("nxNextendoClientId must be nxc_ followed by letters, digits, _ or -, not $nxNextendoClientId")
 if (!(nxPackEngine in ['fake', 'native'])) throw new GradleException("nxPackEngine must be native or fake, not $nxPackEngine")
 // PEANUTS: build kits (peanuts/docs/BUILD-KITS.md). -PnxKits=bundled keeps every game's tables in tools.zip as before (the default, for every build); remote

@@ -36,6 +36,9 @@ final class NextendoSignIn implements AutoCloseable {
     final String verifier, challenge, state, redirect;
     private final ServerSocket server;
     private volatile boolean cancelled;
+    private volatile Socket client;   // the connection being read now: Cancel closes it too
+    /** One connection's whole request line, however slowly it comes */
+    static final int REQUEST_MS = 10_000;
 
     /** The browser's answer: the code, or why there is none (one of the words above) */
     static final class Result {
@@ -62,6 +65,8 @@ final class NextendoSignIn implements AutoCloseable {
     void cancel() {
         cancelled = true;
         try { server.close(); } catch (IOException e) { /* closed */ }
+        Socket c = client;
+        if (c != null) try { c.close(); } catch (IOException e) { /* closed */ }
     }
 
     @Override public void close() { try { server.close(); } catch (IOException e) { /* closed */ } }
@@ -82,6 +87,8 @@ final class NextendoSignIn implements AutoCloseable {
                 catch (SocketTimeoutException e) { return new Result(null, mismatch ? MISMATCH : TIMEOUT); }
                 catch (SocketException e) { if (cancelled) return new Result(null, CANCELLED); throw e; }
                 try (Socket c = s) {
+                    client = c;
+                    if (cancelled) return new Result(null, CANCELLED);
                     Map<String, String> q = request(c);
                     boolean back = q != null;
                     boolean ours = back && q.get("state") != null && MessageDigest.isEqual(state.getBytes(StandardCharsets.US_ASCII), q.get("state").getBytes(StandardCharsets.US_ASCII));
@@ -95,6 +102,11 @@ final class NextendoSignIn implements AutoCloseable {
                     return new Result(code, null);
                 } catch (SocketTimeoutException e) {
                     // a connection that sent nothing in time: the wait goes on
+                } catch (SocketException e) {
+                    if (cancelled) return new Result(null, CANCELLED);   // Cancel closed the connection being read
+                    // the other side went away: the wait goes on
+                } finally {
+                    client = null;
                 }
             }
         } finally {
@@ -104,10 +116,18 @@ final class NextendoSignIn implements AutoCloseable {
 
     /** The /callback request's query, empty when it does not read (a name given twice); null for anything else: another path or method, a line past 8 KiB */
     private static Map<String, String> request(Socket s) throws IOException {
-        s.setSoTimeout(10_000);
+        long end = System.currentTimeMillis() + REQUEST_MS;
         InputStream in = s.getInputStream();
         ByteArrayOutputStream line = new ByteArrayOutputStream();
-        for (int b; (b = in.read()) >= 0 && b != '\n'; ) { if (line.size() >= 8192) return null; line.write(b); }
+        while (true) {
+            long left = end - System.currentTimeMillis();
+            if (left <= 0) throw new SocketTimeoutException("the request line took too long");
+            s.setSoTimeout((int) left);
+            int b = in.read();
+            if (b < 0 || b == '\n') break;
+            if (line.size() >= 8192) return null;
+            line.write(b);
+        }
         String[] req = new String(line.toByteArray(), StandardCharsets.US_ASCII).trim().split(" ");
         if (req.length != 3 || !"GET".equals(req[0]) || !req[1].startsWith(CALLBACK)) return null;
         String target = req[1];

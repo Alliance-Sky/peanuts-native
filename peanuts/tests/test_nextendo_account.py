@@ -101,7 +101,8 @@ class Sources(unittest.TestCase):
     def test_client_id_file(self):
         g = src(ROOT / 'android/app/build.gradle')
         self.assertIn("def nxNextendoIdLines = file('nextendo-client-id').readLines()*.trim().findAll { it && !it.startsWith('#') }", g)
-        self.assertIn("def nxNextendoClientId = providers.gradleProperty('nxNextendoClientId').getOrElse(nxNextendoIdLines[0]).trim()", g,
+        self.assertIn("def nxNextendoOwn = nxApp == 'peanuts' && nxAppId == 'peanuts'", g, 'only Peanuts Native (and its test app) takes the verified ID')
+        self.assertIn("def nxNextendoClientId = providers.gradleProperty('nxNextendoClientId').getOrElse(nxNextendoOwn ? nxNextendoIdLines[0] : '').trim()", g,
                       'the file gives the ID; the property only overrides it for a test build')
         ids = [l.strip() for l in src(ROOT / 'android/app/nextendo-client-id').splitlines() if l.strip() and not l.strip().startswith('#')]
         self.assertEqual(len(ids), 1, 'one client ID')

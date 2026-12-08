@@ -60,8 +60,15 @@ final class NextendoApi {
 
     long now() { return clock.getAsLong(); }
 
-    /** Whether Nextendo's Retry-After still runs */
-    boolean waiting() { return wait.until() > now(); }
+    /** Whether Nextendo's Retry-After still runs (one further off than the longest wait was kept before the clock was corrected: dropped) */
+    boolean waiting() {
+        long until = wait.until(), now = now();
+        if (until > now + WAIT_MAX_S * 1000) { wait.until(0); return false; }
+        return until > now;
+    }
+
+    /** A token as Nextendo issues them: printable ASCII only (anything else would make the header's own error carry it) */
+    static boolean tokenReads(String t) { return t != null && t.matches("[\\x21-\\x7E]{1,8192}"); }
 
     /**
      * One call. form: an x-www-form-urlencoded body, json: a JSON body (at most one; a POST without either sends an empty one); bearer: the token for
@@ -69,6 +76,12 @@ final class NextendoApi {
      */
     Reply call(String method, String path, String bearer, String form, String json) throws IOException {
         if (waiting()) throw new Waiting();
+        if (bearer != null && !tokenReads(bearer)) throw new IOException("a token that does not read");
+        try { return send(method, path, bearer, form, json); }
+        catch (RuntimeException e) { throw new IOException(e.getClass().getSimpleName()); }   // never its message: it may hold a header's value
+    }
+
+    private Reply send(String method, String path, String bearer, String form, String json) throws IOException {
         HttpURLConnection h = (HttpURLConnection) new URL(base + path).openConnection();
         try {
             h.setConnectTimeout(HTTP_MS);

@@ -108,6 +108,15 @@ final class NextendoAccount {
 
     private long gen(String uid) { Long g = generation.get(uid); return g == null ? 0 : g; }
 
+    /** Taken when a sign-in opens the browser: a sign-out (Disconnect, Remove user) after it makes its exchange keep nothing */
+    long signInGen(String uid) { return gen(uid); }
+
+    /** Revokes a grant this device will not keep, unless another user here is signed in (Nextendo's revoke ends every sign-in of the account with this application) */
+    private void revokeUnkept(String uid, String refresh) {
+        for (String other : records.users()) if (!other.equals(uid) && refreshToken(read(other)) != null) return;
+        revoke(refresh);
+    }
+
     static String refreshToken(Map<String, Object> r) { String t = NextendoJson.str(r, REFRESH, 4096); return t == null || t.isEmpty() ? null : t; }
 
     /** Whether the user's sign-in allows a scope (the token answer's scopes; a record of the first build had game.matchmaking and identity) */
@@ -161,12 +170,27 @@ final class NextendoAccount {
         if (!t.ok() || at == null || at.isEmpty()) { api.log.line(true, "refresh: HTTP " + t.code + " " + t.error()); return new Answer(Outcome.REFUSED, t, null); }
         long ttl = Math.max(60, Math.min(3600, NextendoJson.num(t.json, "expires_in", 3600)));
         String scope = scopes(t.json);
+        boolean kept = false, signedOut = false;
         synchronized (write) {
             Map<String, Object> rec = read(uid);
-            if (gen(uid) != g || !rt.equals(refreshToken(rec))) { api.log.line(false, "signed out or in again during a refresh: its new token is not kept"); return of(Outcome.SIGNED_OUT); }
-            if (nrt != null && !nrt.isEmpty()) rec.put(REFRESH, nrt);
-            if (scope != null) rec.put(SCOPE, scope);
-            try { records.write(uid, rec); } catch (IOException e) { api.log.line(true, "the new refresh token is not kept: " + e.getMessage()); }
+            if (gen(uid) != g || !rt.equals(refreshToken(rec))) {
+                api.log.line(false, "signed out or in again during a refresh: its new token is not kept");
+                signedOut = refreshToken(rec) == null;
+            } else {
+                kept = true;
+                if (nrt != null && !nrt.isEmpty()) rec.put(REFRESH, nrt);
+                if (scope != null) rec.put(SCOPE, scope);
+                if (appRefused(rec)) { rec.remove(REFUSED); rec.remove(REFUSED_AT); }   // Nextendo answered the application: not suspended or blocked now
+                IOException failed = null;
+                for (int i = 0; i < 2; i++) {   // the spent token is gone at Nextendo: the new one is the only way back in
+                    try { records.write(uid, rec); failed = null; break; } catch (IOException e) { failed = e; }
+                }
+                if (failed != null) api.log.line(true, "the new refresh token is not kept: " + failed.getMessage());
+            }
+        }
+        if (!kept) {   // signed out: the rotated grant is revoked too; signed in again: that sign-in is the user's now
+            if (signedOut && nrt != null && !nrt.isEmpty()) revokeUnkept(uid, nrt);
+            return of(Outcome.SIGNED_OUT);
         }
         access.put(uid, new Access(at, api.now() + ttl * 1000, g));
         return new Answer(Outcome.OK, t, at);
@@ -235,7 +259,14 @@ final class NextendoAccount {
      * The sign-in's code for tokens (the browser came back to the loopback with it): keeps the refresh token and the scopes Nextendo granted, then takes the
      * game token. OK when signed in (even when the game token or the account's state did not come: the frontend shows that)
      */
-    Answer exchange(String uid, String code, String redirect, String verifier, String asked) {
+    Answer exchange(String uid, String code, String redirect, String verifier, String asked) { return exchange(uid, gen(uid), code, redirect, verifier, asked); }
+
+    /**
+     * As above for a sign-in that opened the browser at started ({@link #signInGen}): a sign-out since then (Disconnect, Remove user) makes it keep
+     * nothing, and a grant that came meanwhile is revoked
+     */
+    Answer exchange(String uid, long started, String code, String redirect, String verifier, String asked) {
+        if (gen(uid) != started) { api.log.line(false, "signed out while the sign-in was open: nothing kept"); return of(Outcome.SIGNED_OUT); }
         NextendoApi.Reply t;
         try { t = api.call("POST", "/api/oauth/token", null, form("grant_type", "authorization_code", "code", code, "client_id", api.clientId,
                 "redirect_uri", redirect, "code_verifier", verifier), null); }
@@ -249,16 +280,28 @@ final class NextendoAccount {
             return new Answer(Outcome.REFUSED, t, null);
         }
         String scope = scopes(t.json);
-        long g;
+        long g = started;
+        boolean gone, unkept = false;
         synchronized (write) {
-            g = gen(uid);
-            Map<String, Object> rec = read(uid);
-            rec.put(REFRESH, rt);
-            rec.put(SCOPE, scope != null ? scope : asked);
-            rec.remove(REFUSED);
-            rec.remove(REFUSED_AT);
-            rec.remove(GAME);
-            try { records.write(uid, rec); } catch (IOException e) { api.log.line(true, "the sign-in is not kept: " + e.getMessage()); return of(Outcome.REFUSED); }
+            gone = gen(uid) != started;
+            if (!gone) {
+                Map<String, Object> rec = read(uid);
+                rec.put(REFRESH, rt);
+                rec.put(SCOPE, scope != null ? scope : asked);
+                rec.remove(REFUSED);
+                rec.remove(REFUSED_AT);
+                rec.remove(GAME);
+                rec.remove(NAME);          // the account may be another one: its name, PID and friend code come with the game token
+                rec.remove(PID);
+                rec.remove(FRIEND_CODE);
+                try { records.write(uid, rec); } catch (IOException e) { api.log.line(true, "the sign-in is not kept: " + e.getMessage()); unkept = true; }
+            }
+        }
+        if (unkept) { revokeUnkept(uid, rt); return of(Outcome.REFUSED); }
+        if (gone) {
+            api.log.line(false, "signed out while the sign-in finished: nothing kept");
+            revokeUnkept(uid, rt);
+            return of(Outcome.SIGNED_OUT);
         }
         long ttl = Math.max(60, Math.min(3600, NextendoJson.num(t.json, "expires_in", 3600)));
         access.put(uid, new Access(at, api.now() + ttl * 1000, g));
@@ -326,6 +369,7 @@ final class NextendoAccount {
 
     /** A new game token (nx2) for the user, then the account's state with it. OK when the token is kept */
     Answer gameToken(String uid) {
+        long started = gen(uid);
         Answer a = authed(uid, MATCHMAKING, "GET", "/api/nex-token", null, null);
         if (!a.ok()) {
             if (a.code() == 403 && a.outcome == Outcome.REFUSED) {
@@ -344,7 +388,9 @@ final class NextendoAccount {
         String name = NextendoJson.str(j, "username", 32), fc = NextendoJson.str(j, "friend_code", 32);
         long until = api.now() + ttl * 1000;
         try {
-            if (!update(uid, false, rec -> {
+            boolean kept;
+            synchronized (write) {   // a sign-out (or a new sign-in after one) since the ask: this token is not the user's
+                kept = gen(uid) == started && update(uid, false, rec -> {
                 Map<String, Object> g = new LinkedHashMap<>();
                 g.put(NX2, nx2);
                 g.put(PID, pid);
@@ -353,7 +399,9 @@ final class NextendoAccount {
                 rec.put(PID, pid);
                 if (name != null && name.matches("[A-Za-z0-9_\\-]{1,32}")) rec.put(NAME, name);
                 if (fc != null && fc.matches("[A-Z0-9\\-]{1,32}")) rec.put(FRIEND_CODE, fc);
-            })) return of(Outcome.SIGNED_OUT);
+                });
+            }
+            if (!kept) return of(Outcome.SIGNED_OUT);
         } catch (IOException e) { api.log.line(true, "the game token is not kept: " + e.getMessage()); return of(Outcome.REFUSED); }
         api.log.line(false, "game token kept for " + ttl / 3600 + " h");
         checkOnline(uid);
@@ -373,8 +421,10 @@ final class NextendoAccount {
         if (!a.ok() || a.reply.json == null) return a;
         boolean allow = NextendoJson.bool(a.reply.json, "allow", false);
         String word = NextendoJson.str(a.reply.json, "reason", 32);
-        if (allow) refuse(uid, null);
-        else {
+        if (allow) {   // the account may play: its own refusal goes; the application's (suspended, blocked) waits for a refresh Nextendo answers
+            try { update(uid, false, rec -> { if (!appRefused(rec)) { rec.remove(REFUSED); rec.remove(REFUSED_AT); } }); }
+            catch (IOException e) { api.log.line(true, "the refusal is not cleared: " + e.getMessage()); }
+        } else {
             OnlineStatus.Reason r = OnlineStatus.refusal(word);
             api.log.line(false, "Nextendo holds the account back: " + (word == null ? "(no reason)" : word.replaceAll("[^a-z_]", "")));
             refuse(uid, r != null ? r : OnlineStatus.Reason.ACCOUNT_REFUSED);
@@ -400,6 +450,12 @@ final class NextendoAccount {
         try { r = OnlineStatus.Reason.valueOf(w); } catch (IllegalArgumentException e) { return null; }
         if (r == OnlineStatus.Reason.ONLINE_ELSEWHERE && now - NextendoJson.num(rec, REFUSED_AT, 0) > ELSEWHERE_MS) return null;
         return r;
+    }
+
+    /** Whether the kept refusal is the application's (suspended or blocked), not the account's */
+    static boolean appRefused(Map<String, Object> rec) {
+        String w = NextendoJson.str(rec, REFUSED, 40);
+        try { return w != null && OnlineStatus.Reason.valueOf(w).app(); } catch (IllegalArgumentException e) { return false; }
     }
 
     /** Whether a kept refusal should be asked again (kept longer than RECHECK_MS) */

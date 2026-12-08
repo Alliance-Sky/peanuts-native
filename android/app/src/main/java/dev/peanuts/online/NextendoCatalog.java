@@ -47,7 +47,10 @@ final class NextendoCatalog {
      * Checks a fetched envelope ({key_id, payload, signature}) against the key: the signature over the payload's bytes, then a game_catalog of revision 1 or
      * later that has not expired. The checked catalog, or null (why goes to the log)
      */
-    static Catalog check(Map<String, Object> envelope, byte[] key, long now, NextendoApi.Log log) {
+    static Catalog check(Map<String, Object> envelope, byte[] key, long now, NextendoApi.Log log) { return check(envelope, key, now, 0, log); }
+
+    /** As above, and not older than the kept catalog's revision (an older one, replayed while it has not expired, would allow withdrawn versions again) */
+    static Catalog check(Map<String, Object> envelope, byte[] key, long now, long keptRevision, NextendoApi.Log log) {
         if (!KEY_ID.equals(NextendoJson.str(envelope, "key_id", 64))) { log.line(true, "game catalog: an unknown key, not taken"); return null; }
         byte[] payload = b64(NextendoJson.str(envelope, "payload", NextendoJson.MAX_CHARS)), sig = b64(NextendoJson.str(envelope, "signature", 256));
         if (payload == null || sig == null) { log.line(true, "game catalog: not base64, not taken"); return null; }
@@ -58,6 +61,7 @@ final class NextendoCatalog {
             log.line(true, "game catalog: not a catalog, or out of date: not taken");
             return null;
         }
+        if (revision < keptRevision) { log.line(true, "game catalog: revision " + revision + " is older than the kept " + keptRevision + ": not taken"); return null; }
         Map<String, OnlineStatus.Game> games = new LinkedHashMap<>();
         for (Map<String, Object> g : entries(doc.get("games"))) {
             Map<String, Object> v = NextendoJson.obj(g, "versions");

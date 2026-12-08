@@ -246,6 +246,7 @@ public final class Nextendo {
     private static String runSignIn(Activity a, Context app, String uid) throws IOException {
         NextendoAccount acct = core(app);
         if (acct.api.waiting()) return NETWORK;
+        long started = acct.signInGen(uid);   // a Disconnect or Remove user while the browser is open: the answer keeps nothing
         try (NextendoSignIn si = new NextendoSignIn(new SecureRandom())) {
             signing = si;
             Uri page = Uri.parse(si.page(BASE, CLIENT_ID, SCOPES));
@@ -254,7 +255,8 @@ public final class Nextendo {
             signing = null;
             String ended = answer.why;
             if (answer.code == null) { Log.i(TAG, "sign-in ended without a code: " + ended); return ended; }
-            NextendoAccount.Answer t = acct.exchange(uid, answer.code, si.redirect, si.verifier, SCOPES);
+            NextendoAccount.Answer t = acct.exchange(uid, started, answer.code, si.redirect, si.verifier, SCOPES);
+            if (t.outcome == NextendoAccount.Outcome.SIGNED_OUT) return NextendoSignIn.CANCELLED;
             if (!t.ok()) return t.outcome == NextendoAccount.Outcome.WAITING || t.outcome == NextendoAccount.Outcome.NETWORK
                     || t.outcome == NextendoAccount.Outcome.UNAVAILABLE ? NETWORK : NO_TOKENS;
         }
@@ -292,7 +294,8 @@ public final class Nextendo {
     private static void fetchCatalog(Context app) {
         NextendoAccount.Answer r = core(app).once("GET", NextendoCatalog.PATH, null, null, null);
         if (!r.ok() || r.reply.json == null) { Log.w(TAG, "game catalog: " + r); return; }
-        NextendoCatalog.Catalog cat = NextendoCatalog.check(r.reply.json, NextendoCatalog.PUBLIC_KEY, System.currentTimeMillis(), LOG);
+        NextendoCatalog.Catalog kept = NextendoCatalog.read(NextendoStore.plain(app, NextendoCatalog.FILE), 0);   // its revision, even out of date
+        NextendoCatalog.Catalog cat = NextendoCatalog.check(r.reply.json, NextendoCatalog.PUBLIC_KEY, System.currentTimeMillis(), kept == null ? 0 : kept.revision, LOG);
         if (cat == null) return;
         try { NextendoCatalog.write(NextendoStore.plain(app, NextendoCatalog.FILE), cat); } catch (IOException e) { Log.w(TAG, "game catalog not kept: " + e.getMessage()); }
     }

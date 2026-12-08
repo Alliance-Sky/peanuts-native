@@ -223,6 +223,7 @@ public final class NextendoAccountJvmTest {
         signOutDuringRefresh();
         replacedMeanwhile();
         otherProcesses();
+        reviewFixes();
         synchronized (LOG) { for (String l : LOG) check(!l.contains("SECRET") && !l.contains("verifier") , "a token in the log: " + l); }
         System.out.println("ok");
     }
@@ -727,6 +728,55 @@ public final class NextendoAccountJvmTest {
             check(revoke != null, "the old token is handed to revoke");
             check(got[0].outcome == NextendoAccount.Outcome.SIGNED_OUT && got[0].token == null, "the refresh keeps nothing: " + got[0]);
             check(m.read(A).isEmpty(), "the record stays empty: the new refresh token was not written back");
+            check(f.count("/api/oauth/revoke") == 1, "the rotated grant nobody keeps is revoked");
         } finally { f.stop(); }
+    }
+
+    // ---- The chain's security review (2026-12-08) ----
+
+    static void reviewFixes() throws Exception {
+        Accounts acc = new Accounts();
+        Fake f = fake(acc);
+        try {
+            Mem m = new Mem();
+            NextendoAccount a = new NextendoAccount(api(f.base()), m);
+            f.routes.put("/api/oauth/token", in -> {
+                if ("authorization_code".equals(in.form.get("grant_type"))) return acc.tokens(in.form.get("code").endsWith("B") ? 2002 : 1001);
+                return acc.token(in);
+            });
+            // A Disconnect (or Remove user) while the browser is open: the answer keeps nothing, and no code is spent
+            long opened = a.signInGen(A);
+            a.signOut(A);
+            int asked = f.count("/api/oauth/token");
+            check(a.exchange(A, opened, "code-SECRET", "http://127.0.0.1:1/callback", "v", "game.matchmaking identity").outcome == NextendoAccount.Outcome.SIGNED_OUT
+                    && m.read(A).isEmpty() && f.count("/api/oauth/token") == asked, "a sign-in overtaken by a sign-out keeps nothing");
+            // Signing in as another account: the old name, PID and friend code go, the new ones come with the game token
+            check(a.exchange(A, "code-SECRET-A", "http://127.0.0.1:1/callback", "v", "game.matchmaking identity").ok() && a.gameToken(A).ok(), "signed in as 1001");
+            check(a.exchange(A, "code-SECRET-B", "http://127.0.0.1:1/callback", "v", "game.matchmaking identity").ok(), "signed in again as 2002");
+            Map<String, Object> rec = m.read(A);
+            check(!rec.containsKey(NextendoAccount.NAME) && !rec.containsKey(NextendoAccount.PID) && !rec.containsKey(NextendoAccount.FRIEND_CODE), "nothing of 1001 kept: " + rec.keySet());
+            check(a.gameToken(A).ok() && NextendoJson.num(m.read(A), NextendoAccount.PID, 0) == 2002 && "Player_2002".equals(NextendoJson.str(m.read(A), NextendoAccount.NAME, 32)), "2002's own");
+            // An allowed online-status clears the account's refusal, not the application's; a refresh Nextendo answers clears that
+            a.update(A, false, r -> { r.put(NextendoAccount.REFUSED, OnlineStatus.Reason.APP_SUSPENDED.name()); r.put(NextendoAccount.REFUSED_AT, NOW.get()); });
+            a.checkOnline(A);
+            check(NextendoAccount.refusal(m.read(A), NOW.get()) == OnlineStatus.Reason.APP_SUSPENDED, "allow keeps the application's refusal");
+            check(new NextendoAccount(api(f.base()), m).token(A, null).ok() && NextendoAccount.refusal(m.read(A), NOW.get()) == null, "a refresh Nextendo answers clears it");
+            // A token that is not printable ASCII never reaches a header, and nothing of it reaches the error
+            String msg = null;
+            try { a.api.call("GET", "/api/online-status", "nx2.SECRET\nX-Other: 1", null, null); } catch (IOException e) { msg = String.valueOf(e.getMessage()); }
+            check(msg != null && !msg.contains("SECRET"), "a token that does not read is refused without its value: " + msg);
+            // A Retry-After kept while the clock ran far ahead: dropped once the clock is back
+            WAIT.set(NOW.get() + 2 * NextendoApi.WAIT_MAX_S * 1000);
+            check(!a.api.waiting() && WAIT.get() == 0, "a wait past the longest one is stale");
+            WAIT.set(NOW.get() + 30_000);
+            check(a.api.waiting(), "a real one still holds");
+            WAIT.set(0);
+        } finally { f.stop(); }
+        // A catalog older than the kept one is not taken (a replayed one would allow withdrawn versions again)
+        KeyPair k = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+        byte[] enc = k.getPublic().getEncoded(), key = Arrays.copyOfRange(enc, enc.length - 32, enc.length);
+        Map<String, Object> env = envelope(k, catalogPayload(NOW.get() + 86_400_000L, "game_catalog", 3), "catalog-key-1");
+        NextendoApi.Log log = (warn, text) -> LOG.add(text);
+        check(NextendoCatalog.check(env, key, NOW.get(), 4, log) == null && NextendoCatalog.check(env, key, NOW.get(), 3, log) != null, "revision 3 after 4: refused; after 3: taken");
     }
 }
