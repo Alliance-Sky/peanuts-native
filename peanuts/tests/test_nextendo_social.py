@@ -70,7 +70,7 @@ class Sources(unittest.TestCase):
         self.assertIn('.setPositiveButton(NextendoText.CONTINUE, null)', f, 'a wrong friend code keeps the dialog and the text')
         p = src(ONLINE / 'AccountPage.java')
         self.assertIn('if (!kept.test(to)) {', p, 'a switch that was not kept goes back')
-        self.assertIn('try { return core(c).update(uid, false,', src(ONLINE / 'Nextendo.java'))
+        self.assertIn('choices(c).edit().putBoolean(SHOW_PLAYING + uid, on).commit();', src(ONLINE / 'Nextendo.java'), 'whether it was kept')
         a = src(ONLINE / 'OnlineArea.java')
         self.assertIn('String key = uid + " " + Nextendo.username(a, uid);', a, 'the game page keeps friends per Nextendo account')
         self.assertIn('if (again != null && !a.isFinishing() && !a.isDestroyed()) again.run();', a)

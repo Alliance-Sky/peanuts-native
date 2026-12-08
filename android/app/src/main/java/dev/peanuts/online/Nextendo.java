@@ -5,6 +5,7 @@ import android.app.ActivityManager;
 import android.app.Application;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -126,14 +127,15 @@ public final class Nextendo {
         try { core(c).update(uid, false, r -> { if (cc != null && cc.matches("[A-Z]{2}")) r.put(NextendoAccount.COUNTRY, cc); else r.remove(NextendoAccount.COUNTRY); }); }
         catch (IOException e) { Log.w(TAG, "flag not kept: " + e.getClass().getSimpleName()); }
     }
-    /** The user's switch Show friends what I play (presence while a game plays online, NextendoSession): on until the player turns it off */
-    public static boolean showPlaying(Context c, String uid) { return NextendoSession.showPlaying(NextendoStore.read(c, uid)); }
+    /**
+     * The user's switch Show friends what I play (presence while a game plays online, NextendoSession): on until the player turns it off. The user's own
+     * choice, kept apart from the account's record, so a sign-out and a new sign-in keep it (Disconnect empties the record)
+     */
+    public static boolean showPlaying(Context c, String uid) { return user(uid) && choices(c).getBoolean(SHOW_PLAYING + uid, true); }
     /** false when it was not kept (the switch goes back) */
-    public static boolean showPlaying(Context c, String uid, boolean on) {
-        if (!user(uid)) return false;
-        try { return core(c).update(uid, false, r -> { if (on) r.remove(NextendoSession.SHOW_PLAYING); else r.put(NextendoSession.SHOW_PLAYING, false); }); }
-        catch (IOException e) { Log.w(TAG, "the switch is not kept: " + e.getClass().getSimpleName()); return false; }
-    }
+    public static boolean showPlaying(Context c, String uid, boolean on) { return user(uid) && choices(c).edit().putBoolean(SHOW_PLAYING + uid, on).commit(); }
+    private static final String SHOW_PLAYING = "showPlaying.";
+    private static SharedPreferences choices(Context c) { return c.getSharedPreferences("peanuts_online_choices", Context.MODE_PRIVATE); }
     /** The phone's country: its SIM's, else the mobile network's, else the region setting's (roaming keeps the home flag) */
     public static String phoneCountry(Context c) {
         String sim = null, net = null;

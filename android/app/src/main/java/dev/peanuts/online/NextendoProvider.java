@@ -34,7 +34,7 @@ public final class NextendoProvider extends ContentProvider {
         NextendoAccount a = Nextendo.core(getContext());
         Bundle b = new Bundle();
         if (BEAT.equals(method)) {
-            NextendoSession.Beat beat = NextendoSession.beat(a, uid, arg, extras.getString(GIVEN));
+            NextendoSession.Beat beat = NextendoSession.beat(a, uid, arg, extras.getString(GIVEN), Nextendo.showPlaying(getContext(), uid));
             b.putString(OUTCOME, beat.outcome.name());
             if (beat.renewed != null) b.putString(NX2, beat.renewed);
         } else if (END.equals(method)) b.putString(OUTCOME, NextendoSession.end(a, uid).name());

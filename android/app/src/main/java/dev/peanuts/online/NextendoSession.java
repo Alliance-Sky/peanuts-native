@@ -8,7 +8,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * While a game plays online on Nextendo, its device session: POST /api/nex-session with the game token, so the account's page on nextendo.network shows
  * Peanuts connected (Nextendo counts a device that is playing as online for five minutes after its last word). With the presence scope, and while the
- * player's own switch Show friends what I play is on (the account's page; on until the player turns it off), also the player's presence: POST /api/presence with the account's access token, so friends see the game ("Peanuts (Unofficial)"); without a new word within 90 seconds the
+ * player's own switch Show friends what I play is on (the account's page; the launcher passes it, Nextendo.showPlaying), also the player's presence: POST /api/presence with the account's access token, so friends see the game ("Peanuts (Unofficial)"); without a new word within 90 seconds the
  * player is offline again, and the game's end says offline at once. Every {@link #EVERY_MS} while the game runs in front, nothing while it is paused or the
  * screen is off, at once again when it runs after a longer pause (OnlineBeat drives it from the game; it runs in the launcher's process, NextendoProvider).
  * A 401 with the game token drops it, so the next start takes a new one. A long session's game token is renewed on the way when it runs low (a start takes
@@ -20,8 +20,6 @@ final class NextendoSession {
     /** Once a minute: well inside Nextendo's five minutes, and inside presence's 90 seconds */
     static final long EVERY_MS = 60_000;
     static final String PRESENCE = "presence";
-    /** The player's switch Show friends what I play, kept in the account's record: absent or true is on */
-    static final String SHOW_PLAYING = "showPlaying";
     /** Presence's status: offline, playing */
     static final long OFFLINE = 0, PLAYING = 2;
 
@@ -38,13 +36,15 @@ final class NextendoSession {
     }
 
     /** As below, for a host that has the game token kept now (the tests' long session) */
-    static Beat beat(NextendoAccount a, String uid, String titleId) { return beat(a, uid, titleId, NextendoJson.str(NextendoAccount.game(a.read(uid)), NextendoAccount.NX2, 8192)); }
+    static Beat beat(NextendoAccount a, String uid, String titleId, boolean showPlaying) {
+        return beat(a, uid, titleId, NextendoJson.str(NextendoAccount.game(a.read(uid)), NextendoAccount.NX2, 8192), showPlaying);
+    }
 
     /**
-     * One beat for a user playing a title online: the game token renewed first when it runs low or a 401 dropped it, then the device session and presence.
-     * given: the game token the running host has; a kept one that differs (renewed here, or by the launcher before a start) is handed over
+     * One beat for a user playing a title online: the game token renewed first when it runs low or a 401 dropped it, then the device session, and presence
+     * while showPlaying. given: the game token the running host has; a kept one that differs (renewed here, or by the launcher before a start) is handed over
      */
-    static Beat beat(NextendoAccount a, String uid, String titleId, String given) {
+    static Beat beat(NextendoAccount a, String uid, String titleId, String given, boolean showPlaying) {
         if (titleId == null || !titleId.matches("[0-9A-Fa-f]{16}")) return new Beat(NextendoAccount.Outcome.REFUSED, null);
         Map<String, Object> rec = a.read(uid), g = NextendoAccount.game(rec);
         long now = a.api.now();
@@ -59,7 +59,7 @@ final class NextendoSession {
         NextendoAccount.Answer h = a.once("POST", "/api/nex-session", nx2, null, null);
         if (h.code() == 401) a.dropGame(uid);
         else if (!h.ok()) a.api.log.line(true, "device session: " + h);
-        if (a.granted(uid, PRESENCE) && showPlaying(a.read(uid))) {
+        if (showPlaying && a.granted(uid, PRESENCE)) {
             NextendoAccount.Answer p = a.authed(uid, PRESENCE, "POST", "/api/presence", null, presence(PLAYING, titleId));
             if (!p.ok()) a.api.log.line(true, "presence: " + p);
         }
@@ -71,9 +71,6 @@ final class NextendoSession {
         if (!a.granted(uid, PRESENCE)) return NextendoAccount.Outcome.OK;
         return a.authed(uid, PRESENCE, "POST", "/api/presence", null, presence(OFFLINE, null)).outcome;
     }
-
-    /** Whether the player lets friends see what they play: on until they turn it off */
-    static boolean showPlaying(Map<String, Object> rec) { return !Boolean.FALSE.equals(rec == null ? null : rec.get(SHOW_PLAYING)); }
 
     /** Presence's body: the status, the game's title ID (upper case) while playing, the platform */
     static String presence(long status, String titleId) {
