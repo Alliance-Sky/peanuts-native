@@ -16,7 +16,7 @@ How you play: the on-screen controls, a controller, rumble, button mapping and m
   - The control you hold or tapped has a yellow ring. The dashed circle around it is the area a touch reaches it in.
   - Along the top: **Undo**, **Grid** (a dragged control snaps to a 16 dp grid; on by default), **Buttons** (a switch for each control, and **Show all**), **Top**, **Centre** and **Bottom** for the picture, **Reset** (asks first: every control back to its default) and **Done**.
   - Each change is kept at once. The layout is kept per screen shape, so a foldable keeps one layout per screen, and landscape and portrait have their own.
-- **What to expect after an update:** a screen where you moved the controls before keeps every control where it was, at the size it had. A screen where you never moved them gets the new default places: the left stick on the left with the D-pad below and inward, A B X Y on the right with the right stick below and inward, ZL, L and L3 up the left edge, ZR, R and R3 up the right edge, − and + in the bottom corners. Portrait has its own default under the picture.
+- **What to expect after an update:** a screen where you moved the controls before keeps every control where it was, at the size it had. A screen where you never moved them gets the new default places: the left stick on the left with the D-pad below and inward, A B X Y on the right with the right stick below and inward, ZL, L and L3 up the left edge, ZR, R and R3 up the right edge, - and + in the bottom corners. Portrait has its own default under the picture.
 
 ## Screen rotation
 - **What it does:** **Landscape** (default) or **Automatic**, for the game screen.
