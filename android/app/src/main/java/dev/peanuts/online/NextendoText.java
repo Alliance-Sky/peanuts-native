@@ -177,6 +177,9 @@ public final class NextendoText {
     /** Whether the game has its online play open now (the host's "session 1") */
     public static boolean playingOnline(String state) { return count(state, "session") > 0; }
 
+    /** Whether the game is in its online play now: in its online menus (a connection to Nextendo open, "tls_open N") or in an online session */
+    public static boolean onlineNow(String state) { return count(state, "tls_open") > 0 || playingOnline(state); }
+
     /**
      * The players the game met online (Bridge.onlinePlayers: a name a line) as plain names: control and format marks out, line breaks out, blank-looking
      * spaces as spaces, trimmed, at most 32 characters; empty and repeated ones left out, at most 12

@@ -33,7 +33,7 @@ public final class OnlineCard {
     public static final PlayersTab.Card CARD = new PlayersTab.Card() {
         @Override public String key() { return wanted() ? OnlineCard.key() : null; }
         @Override public View view(Context c) { return OnlineCard.view(c, () -> { }); }
-        @Override public boolean playing() { return wanted() && PlayMode.online().on() && NextendoText.playingOnline(dev.peanuts.Bridge.onlineStateSafe()); }
+        @Override public boolean playing() { return wanted() && PlayMode.online().on() && NextendoText.onlineNow(dev.peanuts.Bridge.onlineStateSafe()); }
         @Override public java.util.List<String> players() { return NextendoText.players(dev.peanuts.Bridge.onlinePlayersSafe()); }
     };
 

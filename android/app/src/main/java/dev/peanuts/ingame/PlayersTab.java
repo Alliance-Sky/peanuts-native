@@ -54,7 +54,7 @@ public final class PlayersTab extends LinearLayout {
         /** What the card shows now, for the rebuild key; null: no card */
         String key();
         View view(Context c);
-        /** Whether the game plays online right now (its online play open): then the tab shows the Online part alone */
+        /** Whether the game is in its online play right now (its online menus or an online session): then the tab shows the Online part alone */
         default boolean playing() { return false; }
         /** The players the game met online now, their in-game names (in "In your room"'s place while it plays online) */
         default List<String> players() { return new ArrayList<>(); }
@@ -153,7 +153,7 @@ public final class PlayersTab extends LinearLayout {
         boolean before = LocalStart.ready() && !r.inRoom();   // a run started without choosing, no room yet: the game's own local play makes or finds it
         boolean wifi = !before || LanAddress.of(getContext()) != null;
         String top = card == null ? null : card.key();
-        boolean playing = top != null && card.playing();   // the game plays online now: the Online part alone
+        boolean playing = top != null && card.playing();   // the game is in its online play (menus or a session): the Online part alone
         boolean together = !playing && r.inRoom() && rows.size() > 1;   // a Local room with someone else in it: Local's part alone
         boolean online = top != null && !together, local = (LocalStart.on() || r.present) && !playing;   // a game Nextendo knows: its Online card; Local's part only with Local
         List<String> met = playing ? card.players() : new ArrayList<>();

@@ -96,6 +96,9 @@ public final class NextendoTextJvmTest {
         check(NextendoText.connection("tls_ok 2 tls_failed 0 connect_failed 0 session 1") == NextendoText.Connection.PLAYING
                 && NextendoText.connection("tls_ok 2 tls_failed 0 connect_failed 0 session 0") == NextendoText.Connection.CONNECTED, "the game's online play open: playing online");
         check(NextendoText.playingOnline("session 1") && !NextendoText.playingOnline("session 0") && !NextendoText.playingOnline(""), "session 1 only");
+        check(NextendoText.onlineNow("tls_ok 1 tls_failed 0 connect_failed 0 tls_open 1 session 0") && NextendoText.onlineNow("tls_open 0 session 1")
+                && !NextendoText.onlineNow("tls_ok 3 tls_failed 0 connect_failed 0 tls_open 0 session 0") && !NextendoText.onlineNow(""), "in the online menus or a session");
+        check(NextendoText.connection("tls_ok 1 tls_failed 0 connect_failed 0 tls_open 1 session 0") == NextendoText.Connection.CONNECTED, "the online menus: connected");
         java.util.List<String> met = NextendoText.players("Ann\nBob\nAnn\n\u202Eevil\u200B\n\u3164\u2800\n  Cy  \n");
         check(met.equals(java.util.Arrays.asList("Ann", "Bob", "evil", "Cy")), "names cleaned: no repeats, no marks, no blank ones: " + met);
         StringBuilder many = new StringBuilder();

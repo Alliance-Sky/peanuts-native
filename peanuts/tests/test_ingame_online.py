@@ -53,6 +53,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('public static String onlinePlayersSafe() { try { return onlinePlayers(); } catch (UnsatisfiedLinkError e) { return ""; } }', b)
         c = src('dev/peanuts/ingame/OnlineCard.java')
         self.assertIn('NextendoText.players(dev.peanuts.Bridge.onlinePlayersSafe())', c, "the host's names cleaned before they are shown")
+        self.assertIn('NextendoText.onlineNow(dev.peanuts.Bridge.onlineStateSafe())', c, "the Online part alone already in the game's online menus (a connection open)")
 
 
 if __name__ == '__main__':
