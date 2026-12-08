@@ -110,6 +110,21 @@ int main(int argc, char **argv) {
         CHECK(g_select_r == 1 && g_rd[w >> 6] >> (w & 63) & 1, "the Select ends with the closed socket readable");
         CHECK(calls_on(w) == 0 && fcntl(wh, F_GETFD) == -1 && errno == EBADF, "the Select's end gave its hold back and closed Android's socket");
     }
+    {   // the game's online play as it declares it, and the players it meets (AddPlayHistory), for the quick menu's Online card
+        screen_name_t me = {"David"}, other[] = {{"Mario"}, {"Lu\x01igi\xe2\x80\xae"}, {"Pe\xf0\x9f\x98\x80" "ach"}, {"\xff\xfe"}, {"David"}, {"Mario"}, {"  Toad  "}};
+        char out[1024];
+        CHECK(pn_online_session() == 0 && pn_online_players(out, sizeof out) == 0 && !out[0], "no online play declared, nobody met");
+        for (unsigned i = 0; i < sizeof other / sizeof other[0]; i++) pn_fr_Add(NULL, &other[i], &me);
+        pn_online_players(out, sizeof out);
+        CHECK(!strcmp(out, "Mario\nLuigi\nPeach\nToad"), "the names met, each once, without controls, direction marks, 4-byte forms, invalid bytes, the player's own name or outer spaces");
+        CHECK(pn_fr_Open(NULL) == RES_OK && pn_online_session() == 1, "DeclareOpenOnlinePlaySession: the game plays online");
+        char small[12]; pn_online_players(small, sizeof small);
+        CHECK(!strcmp(small, "Mario\nLuigi"), "a name that does not fit whole is left out");
+        for (int i = 0; i < 14; i++) { screen_name_t n = {{0}}; snprintf(n.name, sizeof n.name, "P%d", i); pn_fr_AddU(NULL, NULL, &n, &me); }
+        pn_online_players(out, sizeof out);
+        CHECK(!strncmp(out, "P2\nP3", 5) && strstr(out, "\nP13") && !strstr(out, "Mario"), "at most 12 names, the oldest go first");
+        CHECK(pn_fr_Close(NULL) == RES_OK && pn_online_session() == 0 && pn_online_players(out, sizeof out) == 0, "DeclareCloseOnlinePlaySession: online play ends, the list starts anew");
+    }
     if (!coop) {
         uint8_t key[0x40] = {0}, uid[16] = {1}, zero[0x40] = {0};
         CHECK(pn_fr_Key(key, uid, 1) == RES_OK && !memcmp(key, zero, sizeof key), "online alone: the play history key is left as the game passed it");

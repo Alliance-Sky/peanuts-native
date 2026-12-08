@@ -83,7 +83,7 @@ int main(void) {
       CHECK(r1 == R_INTERNAL && r2 == R_INTERNAL, "the handshake fails, and the next call fails without trying again"); }
     {   // the quick menu's Online card reads these counters (Bridge.onlineState): one failed handshake so far, none finished, no failed connect
         char st[96]; pn_online_state(st, sizeof st);
-        CHECK(!strcmp(st, "tls_ok 0 tls_failed 1 connect_failed 0"), "the counters: one failed handshake (the retry is not a second one)");
+        CHECK(!strcmp(st, "tls_ok 0 tls_failed 1 connect_failed 0 session 0"), "the counters: one failed handshake (the retry is not a second one)");
         int dead = socket(AF_INET, SOCK_STREAM, 0); struct sockaddr_in a = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)}; socklen_t l = sizeof a;
         uint16_t closed = 0;   // a port nothing listens on: bound, its number read, then closed
         if (dead >= 0 && !bind(dead, (struct sockaddr *)&a, sizeof a) && !getsockname(dead, (struct sockaddr *)&a, &l)) closed = ntohs(a.sin_port);
@@ -92,7 +92,7 @@ int main(void) {
         unsigned char sa[16] = {16, 2, (unsigned char)(closed >> 8), (unsigned char)closed, 127, 0, 0, 1};
         CHECK(closed && g3 >= 0 && t_connect(g3, sa, sizeof sa) == -1, "a connect to a closed port fails");
         pn_online_state(st, sizeof st);
-        CHECK(!strcmp(st, "tls_ok 0 tls_failed 1 connect_failed 1"), "the counters: and one failed connect");
+        CHECK(!strcmp(st, "tls_ok 0 tls_failed 1 connect_failed 1 session 0"), "the counters: and one failed connect");
         if (g3 >= 0) pn_sock_close(g3);
     }
     CHECK(cn_destroy(&t_conn2) == RES_OK, "Destroy frees it at once (no call in it)");

@@ -317,9 +317,11 @@ static void conn_free(conn_t *c) {   // no call holds it any more
     free(c);
 }
 // How the game's connections to Nextendo stand this run, for the quick menu's Online card (Bridge.onlineState, peanuts_services.c): one finished handshake
-// is connected, failures without one are no answer (dev.peanuts.online.NextendoText.connection)
+// is connected, failures without one are no answer (dev.peanuts.online.NextendoText.connection); session 1 while the game declares its online play open
+#pragma weak pn_online_session
 size_t pn_online_state(char *out, size_t cap) {
-    int n = snprintf(out, cap, "tls_ok %u tls_failed %u connect_failed %u", atomic_load(&g_tls_ok), atomic_load(&g_tls_failed), pn_net_connect_failed());
+    int n = snprintf(out, cap, "tls_ok %u tls_failed %u connect_failed %u session %d", atomic_load(&g_tls_ok), atomic_load(&g_tls_failed), pn_net_connect_failed(),
+                     pn_online_session ? pn_online_session() : 0);
     return n < 0 ? 0 : (size_t)n;
 }
 static Result cn_destroy(const void *self) {
