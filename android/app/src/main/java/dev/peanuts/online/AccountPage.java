@@ -37,7 +37,8 @@ import dev.peanuts.users.UsersPort;
  * picture with the globe, the Nextendo name, whose account it is, the state and the flag as pills, and Disconnect at its foot. On the right the account's
  * settings in groups, one line a row: Account (the Nextendo name, the friend code), Online play (the flag with Change, the games that play online) and
  * Friends and activity (Friends opens the friend list, FriendsPage; Show friends what I play, the player's own switch; Play history, HistoryPage). A phone held upright stacks them, Disconnect at the very bottom. The second screen
- * (the AYN Thor's) shows the user big with the ring, and the flag with Change flag (X) and Use the phone's own (Y). Disconnect asks first
+ * (the AYN Thor's) shows the user big with the ring, and the flag with Change flag (X) and Use the phone's own (Y). A new flag asks whether Nextendo's
+ * profile shows it too (with the profil scope; Not now keeps the profile's own). Disconnect asks first
  * (PUi.confirmDanger): removed here and ended at Nextendo.
  */
 final class AccountPage {
@@ -93,14 +94,15 @@ final class AccountPage {
         PUi.add(list, heading(a, "globe", NextendoText.ONLINE_PLAY, false), 10);
         LinearLayout play = group(a);
         TextView[] flagValue = new TextView[1];
-        Runnable[] refresh = new Runnable[1];
+        Runnable[] picked = new Runnable[1];
         Second second = new Second();
-        refresh[0] = () -> {   // a new flag: the row, the pill and the second screen say it
+        picked[0] = () -> {   // a new flag: the row, the pill and the second screen say it, then the question about Nextendo's profile
             flagValue[0].setText(flagName(a, uid));
             flagPill(a, flagPill, uid);
-            showSecond(a, p, u, index, sink, account, second, refresh[0]);
+            showSecond(a, p, u, index, sink, account, second, picked[0]);
+            profileFlag(a, uid);
         };
-        View flagRow = line(play, a, NextendoText.FLAG_PICK, flagName(a, uid), Feel.row(v -> SignInPage.pickFlag(a, uid, refresh[0])));
+        View flagRow = line(play, a, NextendoText.FLAG_PICK, flagName(a, uid), Feel.row(v -> SignInPage.pickFlag(a, uid, picked[0])));
         flagValue[0] = flagRow.findViewWithTag("value");
         flagRow.setOnFocusChangeListener((v, has) -> second.flag(has));   // the second screen's flag card only while this row has focus
         View gamesRow = line(play, a, NextendoText.GAMES, "", null);
@@ -155,7 +157,7 @@ final class AccountPage {
             PUi.add(p.main, list, 18);
             PUi.add(p.main, disconnect, 24);
         }
-        showSecond(a, p, u, index, sink, account, second, refresh[0]);
+        showSecond(a, p, u, index, sink, account, second, picked[0]);
         p.show(flagRow);
     }
 
@@ -223,6 +225,18 @@ final class AccountPage {
         lp.leftMargin = PUi.dp(c, cc != null ? 7 : 6);
         pill.addView(n, lp);
         pill.setContentDescription(NextendoText.FLAG_PICK + ": " + flagName(c, uid));
+    }
+
+    /** After a new flag: whether Nextendo's profile shows it too, when the sign-in allows the profile (Not now keeps the profile's own flag) */
+    private static void profileFlag(Activity a, String uid) {
+        String cc = Nextendo.country(a, uid);
+        if (cc == null || !Nextendo.granted(a, uid, NextendoProfile.SCOPE)) return;
+        String name = SignInPage.countryName(cc);
+        android.app.AlertDialog d = new android.app.AlertDialog.Builder(a).setTitle(NextendoText.profileFlagTitle(name)).setMessage(NextendoText.PROFILE_FLAG_LINE)
+                .setPositiveButton(NextendoText.SHOW_ON_NEXTENDO, Feel.confirm((x, w) -> FriendsPage.change(a, NextendoText.TROUBLE_CHANGE, acct -> NextendoProfile.country(acct, uid, cc, new Confirmed(NextendoProfile.COUNTRY, 0, cc)), ok -> { if (ok) dev.peanuts.ui.Toasts.makeText(a, NextendoText.profileFlagDone(name), android.widget.Toast.LENGTH_SHORT).show(); })))
+                .setNegativeButton(NextendoText.NOT_NOW, null).create();
+        Feel.dialog(d);
+        d.show();
     }
 
     /** The flag as the rows say it: its country's name (the user's pick, else the phone's), or none yet */
@@ -360,8 +374,11 @@ final class AccountPage {
         }
     }
 
-    /** The user big with the ring and the account; under it, while the flag row has focus, the flag with Change flag (X) and Use the phone's own (Y) */
-    private static void showSecond(Activity a, LocalPage p, UsersPort.User u, int index, UsersPage.Sink sink, String account, Second second, Runnable refresh) {
+    /**
+     * The user big with the ring and the account; under it, while the flag row has focus, the flag with Change flag (X) and Use the phone's own (Y).
+     * picked: a new flag (both screens, the question about Nextendo's profile)
+     */
+    private static void showSecond(Activity a, LocalPage p, UsersPort.User u, int index, UsersPage.Sink sink, String account, Second second, Runnable picked) {
         if (sink == null) return;
         sink.show("online-account:" + u.uid, c -> {
             LinearLayout root = new LinearLayout(c);
@@ -387,8 +404,8 @@ final class AccountPage {
             card.addView(PUi.text(c, NextendoText.FLAG_PICK, 17, R.color.bn_text, 700));
             PUi.add(card, PUi.text(c, NextendoText.flagHelp(u.name), 14, R.color.bn_text_2, 400), 4);
             LinearLayout buttons = PUi.row(c);
-            PUi.Action change = PUi.action(c, 0, NextendoText.CHANGE_FLAG, PUi.Kind.PRIMARY, Feel.button(v -> { if (second.flag) SignInPage.pickFlag(a, u.uid, refresh); }));
-            PUi.Action phone = PUi.action(c, 0, NextendoText.PHONE_OWN, PUi.Kind.TONAL, Feel.button(v -> { if (second.flag) { Nextendo.country(a, u.uid, null); refresh.run(); } }));
+            PUi.Action change = PUi.action(c, 0, NextendoText.CHANGE_FLAG, PUi.Kind.PRIMARY, Feel.button(v -> { if (second.flag) SignInPage.pickFlag(a, u.uid, picked); }));
+            PUi.Action phone = PUi.action(c, 0, NextendoText.PHONE_OWN, PUi.Kind.TONAL, Feel.button(v -> { if (second.flag) { Nextendo.country(a, u.uid, null); picked.run(); } }));
             for (PUi.Action b : new PUi.Action[] {change, phone}) {   // the label fits beside its key on the half-width button
                 b.label.setTextSize(15);
                 b.setPadding(PUi.dp(c, 12), 0, PUi.dp(c, 12), 0);

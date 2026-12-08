@@ -102,6 +102,12 @@ public final class NextendoText {
     public static final String NEEDS_SIGN_IN = "This needs one more sign-in";
     public static final String NEEDS_SIGN_IN_TEXT = "This sign-in is from before Peanuts showed friends and play history. Sign in once more and allow them on Nextendo's page.";
 
+    // ---- A new flag, on Nextendo's profile too (the profil scope) ----
+    public static String profileFlagTitle(String country) { return "Show " + country + " on your Nextendo profile too?"; }
+    public static final String PROFILE_FLAG_LINE = "Other players see your profile's flag on nextendo.network. Not now keeps the one it shows.";
+    public static final String SHOW_ON_NEXTENDO = "Show on Nextendo";
+    public static String profileFlagDone(String country) { return "Your Nextendo profile shows " + country + " now."; }
+
     // ---- Play history (the account's page › Play history) ----
     public static final String NO_HISTORY = "Nextendo has no games in this account's play history yet.";
     /** A game's line: the hours played, then when last (DateUtils' words, or null when Nextendo did not say) */
@@ -111,11 +117,14 @@ public final class NextendoText {
         return when == null ? hours : hours + ", last played " + when.substring(0, 1).toLowerCase(java.util.Locale.ROOT) + when.substring(1);
     }
 
+    /** trouble's kinds: a list that did not load, a change the player asked for, a friend request */
+    static final int TROUBLE_LIST = 0, TROUBLE_CHANGE = 1, TROUBLE_REQUEST = 2;
+
     /**
      * Why a friends or profile call did not go through, in the player's words: outcome is NextendoAccount.Outcome's name (this class compiles alone for its
-     * test), code the answer's HTTP status; change: a change the player asked for (else a list that did not load)
+     * test), code the answer's HTTP status, kind one of TROUBLE_LIST, TROUBLE_CHANGE, TROUBLE_REQUEST
      */
-    static String trouble(String outcome, int code, boolean change) {
+    static String trouble(String outcome, int code, int kind) {
         switch (outcome) {
             case "NETWORK": case "UNAVAILABLE": return "Nextendo didn't answer. Check the connection and try again.";
             case "WAITING": return "Nextendo asked Peanuts to wait a moment. Try again shortly.";
@@ -123,10 +132,10 @@ public final class NextendoText {
             case "SIGNED_OUT": case "SIGN_IN_AGAIN": return "The sign-in to Nextendo ran out. Sign in again under Users.";
             case "APP_SUSPENDED": return "Nextendo turned this version of Peanuts away for now.";
             default:
-                if (change && code == 404) return "Nextendo knows no player with this friend code.";
-                if (change && code == 400) return "That's your own friend code.";
-                if (change && code == 409) return "A friend list is full at 300 friends.";
-                return change ? "Nextendo didn't take that change." : "Nextendo didn't send the list.";
+                if (kind == TROUBLE_REQUEST && code == 404) return "Nextendo knows no player with this friend code.";
+                if (kind == TROUBLE_REQUEST && code == 400) return "That's your own friend code.";
+                if (kind == TROUBLE_REQUEST && code == 409) return "A friend list is full at 300 friends.";
+                return kind == TROUBLE_LIST ? "Nextendo didn't send the list." : "Nextendo didn't take that change.";
         }
     }
 

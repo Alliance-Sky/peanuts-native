@@ -61,8 +61,8 @@ class Wiring(unittest.TestCase):
         confirm = page[page.index('PUi.confirmDanger('):]
         self.assertLess(confirm.index('NextendoText.disconnectTitle('), confirm.index('Nextendo.signOut(a, uid);'), 'asked first, then signed out')
         self.assertIn('Nextendo.sharedAccount(a, uid)', page, 'the question says when Nextendo keeps the sign-in for another user here')
-        self.assertIn('SignInPage.pickFlag(a, uid, refresh[0])', page, 'the flag row')
-        self.assertIn('Nextendo.country(a, u.uid, null); refresh.run();', page, "the second screen's Use the phone's own")
+        self.assertIn('SignInPage.pickFlag(a, uid, picked[0])', page, 'the flag row')
+        self.assertIn('Nextendo.country(a, u.uid, null); picked.run();', page, "the second screen's Use the phone's own")
         wide = page[page.index('        if (wide) {\n            passport.addView(PUi.spacer(a)'):]
         self.assertLess(wide.index('PUi.spacer(a)'), wide.index('PUi.add(passport, disconnect, 12);'), "wide: Disconnect pinned at the passport's foot")
         self.assertIn('PUi.add(p.main, disconnect, 24);', page, 'a phone: Disconnect at the very bottom')

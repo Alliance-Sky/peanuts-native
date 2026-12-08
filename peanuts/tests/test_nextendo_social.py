@@ -38,7 +38,7 @@ class Sources(unittest.TestCase):
         self.assertIn('NextendoFriends.favorite(acct, uid, x.pid, fav, new Confirmed(NextendoFriends.FAVORITE, x.pid, fav))', f)
         self.assertIn('NextendoFriends.send(acct, uid, code, new Confirmed(NextendoFriends.SEND, 0, code))', f)
         self.assertIn('if (danger) { PUi.confirmDanger(a, title, text == null ? "" : text, yes, go); return; }', f, 'remove, block and decline ask in the danger colour')
-        self.assertIn('new Thread(() -> {\n                NextendoAccount.Answer r = change.apply(Nextendo.core(app));', f, 'writes off the UI thread')
+        self.assertIn('new Thread(() -> {\n            NextendoAccount.Answer r = change.apply(Nextendo.core(app));', f, 'writes off the UI thread')
         self.assertIn('NextendoAccount.Answer l = NextendoFriends.lists(acct, uid);', f)
         self.assertIn('boolean signIn = r.outcome == NextendoAccount.Outcome.NOT_GRANTED || r.outcome == NextendoAccount.Outcome.SIGN_IN_AGAIN;', f,
                       'a sign-in from before Friends: Sign in again')
@@ -53,6 +53,14 @@ class Sources(unittest.TestCase):
         self.assertIn('if (!r.ok()) { FriendsPage.trouble(a, body, uid, r, again); return; }', h)
         self.assertIn('line(social, a, NextendoText.PLAY_HISTORY, null, Feel.row(v -> HistoryPage.open(a, uid, u.name)));', src(ONLINE / 'AccountPage.java'))
         self.assertIn('+ " " + NextendoHistory.SCOPE', src(ONLINE / 'Nextendo.java'), 'the history scope comes in with its page')
+
+    def test_a_new_flag_on_the_profile(self):
+        p = src(ONLINE / 'AccountPage.java')
+        self.assertIn('if (cc == null || !Nextendo.granted(a, uid, NextendoProfile.SCOPE)) return;', p, 'only when the sign-in allows the profile')
+        self.assertIn('acct -> NextendoProfile.country(acct, uid, cc, new Confirmed(NextendoProfile.COUNTRY, 0, cc))', p)
+        self.assertIn('.setNegativeButton(NextendoText.NOT_NOW, null)', p, "Not now keeps the profile's own flag")
+        self.assertIn('SignInPage.pickFlag(a, uid, picked[0])', p)
+        self.assertIn('+ " " + NextendoProfile.SCOPE', src(ONLINE / 'Nextendo.java'), 'the profil scope comes in with its question')
 
     def test_a_friend_code_as_typed(self):
         f = src(ONLINE / 'FriendsPage.java')

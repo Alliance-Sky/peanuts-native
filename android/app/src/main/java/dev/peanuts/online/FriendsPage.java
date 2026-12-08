@@ -76,7 +76,7 @@ final class FriendsPage {
         LinearLayout card = PUi.card(a);
         boolean signIn = r.outcome == NextendoAccount.Outcome.NOT_GRANTED || r.outcome == NextendoAccount.Outcome.SIGN_IN_AGAIN;
         if (signIn) card.addView(PUi.text(a, NextendoText.NEEDS_SIGN_IN, 17, R.color.bn_text, 700));
-        PUi.add(card, PUi.body(a, signIn ? NextendoText.NEEDS_SIGN_IN_TEXT : NextendoText.trouble(r.outcome.name(), r.code(), false)), signIn ? 6 : 0);
+        PUi.add(card, PUi.body(a, signIn ? NextendoText.NEEDS_SIGN_IN_TEXT : NextendoText.trouble(r.outcome.name(), r.code(), NextendoText.TROUBLE_LIST)), signIn ? 6 : 0);
         View out = PUi.button(a, signIn ? NextendoText.SIGN_IN_AGAIN : NextendoText.TRY_AGAIN, PUi.Kind.PRIMARY, Feel.button(v -> {
             if (!signIn) { again.run(); return; }
             Nextendo.signIn(a, uid, why -> {
@@ -188,7 +188,7 @@ final class FriendsPage {
         AlertDialog d = PUi.sheet(a, NextendoText.ADD_FRIEND, box).setPositiveButton(NextendoText.CONTINUE, Feel.confirm((x, w) -> {
             String code = friendCode(f.getText().toString());
             if (code == null) { Feel.refused(a); Toasts.makeText(a, NextendoText.CODE_FORM, Toast.LENGTH_LONG).show(); return; }
-            onConfirm(a, NextendoText.sendTitle(code), null, NextendoText.SEND_REQUEST, false, acct -> NextendoFriends.send(acct, uid, code, new Confirmed(NextendoFriends.SEND, 0, code)), again);
+            onConfirm(a, NextendoText.sendTitle(code), null, NextendoText.SEND_REQUEST, false, NextendoText.TROUBLE_REQUEST, acct -> NextendoFriends.send(acct, uid, code, new Confirmed(NextendoFriends.SEND, 0, code)), again);
         })).setNegativeButton("Cancel", null).create();
         f.setOnEditorActionListener((v, action, e) -> {   // the keyboard's Done (or Enter) is Continue
             boolean enter = e != null && e.getKeyCode() == android.view.KeyEvent.KEYCODE_ENTER && e.getAction() == android.view.KeyEvent.ACTION_DOWN;
@@ -208,29 +208,36 @@ final class FriendsPage {
         return s.substring(0, 2) + "-" + s.substring(2, 6) + "-" + s.substring(6, 10) + "-" + s.substring(10);
     }
 
-    /**
-     * Asks first (danger: the yes in the danger colour, Cancel the default); yes makes the change off the UI thread with the player's confirm, says what
-     * went wrong, and reads the lists again
-     */
+    /** Asks first (danger: the yes in the danger colour, Cancel the default); yes makes the change (change below), then reads the lists again */
     private static void onConfirm(Activity a, String title, String text, String yes, boolean danger, Function<NextendoAccount, NextendoAccount.Answer> change, Runnable again) {
-        Runnable go = () -> {
-            Context app = a.getApplicationContext();
-            new Thread(() -> {
-                NextendoAccount.Answer r = change.apply(Nextendo.core(app));
-                Log.i(TAG, "a friends change: " + r.outcome);
-                a.runOnUiThread(() -> {
-                    if (a.isFinishing() || a.isDestroyed()) return;
-                    if (!r.ok()) Toasts.makeText(a, NextendoText.trouble(r.outcome.name(), r.code(), true), Toast.LENGTH_LONG).show();
-                    again.run();
-                });
-            }, "pn-online-friends-change").start();
-        };
+        onConfirm(a, title, text, yes, danger, NextendoText.TROUBLE_CHANGE, change, again);
+    }
+
+    private static void onConfirm(Activity a, String title, String text, String yes, boolean danger, int kind, Function<NextendoAccount, NextendoAccount.Answer> change, Runnable again) {
+        Runnable go = () -> change(a, kind, change, ok -> again.run());
         if (danger) { PUi.confirmDanger(a, title, text == null ? "" : text, yes, go); return; }
         AlertDialog.Builder b = new AlertDialog.Builder(a).setTitle(title);
         if (text != null) b.setMessage(text);
         AlertDialog d = b.setPositiveButton(yes, Feel.confirm((x, w) -> go.run())).setNegativeButton("Cancel", null).create();
         Feel.dialog(d);
         d.show();
+    }
+
+    /**
+     * Makes a change the player confirmed, off the UI thread (kind: NextendoText's TROUBLE_CHANGE or TROUBLE_REQUEST, for the words when Nextendo turns it down); done gets
+     * whether it went through, on the UI thread
+     */
+    static void change(Activity a, int kind, Function<NextendoAccount, NextendoAccount.Answer> change, java.util.function.Consumer<Boolean> done) {
+        Context app = a.getApplicationContext();
+        new Thread(() -> {
+            NextendoAccount.Answer r = change.apply(Nextendo.core(app));
+            Log.i(TAG, "a change on Nextendo: " + r.outcome);
+            a.runOnUiThread(() -> {
+                if (a.isFinishing() || a.isDestroyed()) return;
+                if (!r.ok()) Toasts.makeText(a, NextendoText.trouble(r.outcome.name(), r.code(), kind), Toast.LENGTH_LONG).show();
+                done.accept(r.ok());
+            });
+        }, "pn-online-change").start();
     }
 
     // ---- A row ----
