@@ -82,6 +82,7 @@ typedef struct {
     // connection's lock (CONN, conn_get / conn_put), Mbed TLS's context is used under the lock alone, the waits for the socket let the lock go, and Destroy
     // frees the connection only after the last call has left it (dead: Destroyed, its calls end with R_NO_SOCKET)
     pthread_mutex_t mu; int refs, failed; _Atomic int dead;   // refs under g_mu; failed: the handshake failed for good (Mbed TLS takes no second try on it)
+    int writing;   // under mu: a blocking Write waits for the socket with its record half sent (tls_write)
 } conn_t;
 enum { MAXOBJ = 64 };
 static ctx_t *g_ctx[MAXOBJ]; static conn_t *g_conn[MAXOBJ];
@@ -125,8 +126,9 @@ int pn_ssl_pending(int gfd) {   // lock order: g_mu, then a connection's lock (n
 static int nonblocking(const conn_t *c) { return c->nb; }
 static Result io_wait(conn_t *c, int want) {   // 0 to go on, else the result to give up with. Called with the connection's lock, which it lets go while it waits
     if (nonblocking(c)) return c->last = R_WOULD_BLOCK;
+    int h = c->hfd;   // read under the lock: a SetSocketDescriptor on another thread may change it while this one waits
     pthread_mutex_unlock(&c->mu);
-    int r = pn_wait_fd(c->hfd, want == MBEDTLS_ERR_SSL_WANT_READ ? POLLIN : POLLOUT, -1), e = errno;
+    int r = pn_wait_fd(h, want == MBEDTLS_ERR_SSL_WANT_READ ? POLLIN : POLLOUT, -1), e = errno;
     pthread_mutex_lock(&c->mu);
     if (atomic_load(&c->dead)) return c->last = R_NO_SOCKET;   // Destroyed while it waited (cn_destroy shut the socket down to wake it)
     if (r < 0) { LOG("online: ssl %llu (%s): wait for the socket: %s", (unsigned long long)c->id, c->host, strerror(e)); return c->last = R_INTERNAL; }
@@ -250,10 +252,14 @@ static Result tls_read(conn_t *c, char *b, int *out, unsigned n, int peek) {
 static Result tls_write(conn_t *c, const char *b, int *out, unsigned n) {
     if (out) *out = 0;
     if (!c->handshaken) { Result r = handshake(c); if (r) return r; }
+    while (c->writing) {   // Mbed TLS sends the rest of a half-sent record only with its own writer's data: a second writer would lose its bytes and repeat the first's
+        pthread_mutex_unlock(&c->mu); pn_wait(NULL, 0, 5); pthread_mutex_lock(&c->mu);   // its turn after that record (the core released meanwhile)
+        if (atomic_load(&c->dead)) return c->last = R_NO_SOCKET;
+    }
     for (;;) {
         int r = mbedtls_ssl_write(&c->ssl, (const unsigned char *)b, n);
         if (r >= 0) { if (!c->tx) first_line("request to", c, b, (size_t)r, 1); c->tx += (uint64_t)r; if (out) *out = r; return c->last = RES_OK; }
-        if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) { Result w = io_wait(c, r); if (w) return w; continue; }
+        if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) { c->writing = !nonblocking(c); Result w = io_wait(c, r); c->writing = 0; if (w) return w; continue; }
         tls_err(c, "write", r); return c->last = R_INTERNAL;
     }
 }
@@ -313,11 +319,14 @@ static Result cn_destroy(const void *self) {
     conn_t *c = NULL; int now = 0;
     pthread_mutex_lock(&g_mu);
     for (int i = 0; i < MAXOBJ; i++) if (g_conn[i] && g_conn[i]->key == self) { c = g_conn[i]; g_conn[i] = NULL; break; }
-    if (c) { atomic_store(&c->dead, 1); now = c->refs == 0; }
+    if (c) {
+        atomic_store(&c->dead, 1); now = c->refs == 0;
+        // calls still in it: a waiting one wakes and ends, and the last of them frees it (conn_put). Under g_mu: that conn_put cannot free it before this line
+        if (!now && c->hfd >= 0) shutdown(c->hfd, SHUT_RDWR);
+    }
     pthread_mutex_unlock(&g_mu);
     if (!c) return R_INTERNAL;
     if (now) conn_free(c);
-    else if (c->hfd >= 0) shutdown(c->hfd, SHUT_RDWR);   // calls still in it: a waiting one wakes and ends, and the last of them frees it (conn_put)
     return RES_OK;
 }
 #define CONN(self, c) conn_t *c __attribute__((cleanup(conn_put))) = conn_get(self); if (!c) { TRACE("%s on a connection never created here (%p)", __func__, self); return R_NO_SOCKET; }
@@ -417,7 +426,11 @@ static Result cn_poll(const void *self, uint32_t *out, const uint32_t *in, uint3
     if (c->hfd < 0) return c->last = R_NO_SOCKET;
     if (want & EV_READ && pending(c)) got |= EV_READ;
     struct pollfd p = {c->hfd, (short)((want & EV_READ ? POLLIN : 0) | (want & EV_WRITE ? POLLOUT : 0)), 0};
-    if (pn_wait(&p, 1, got ? 0 : ms == UINT32_MAX ? -1 : (int64_t)ms) > 0) {   // in slices, the core released
+    pthread_mutex_unlock(&c->mu);   // the wait lets the lock go, as io_wait does: a Write on another thread (the request this Poll waits to be answered) goes on
+    int r = pn_wait(&p, 1, got ? 0 : ms == UINT32_MAX ? -1 : (int64_t)ms);   // in slices, the core released
+    pthread_mutex_lock(&c->mu);
+    if (atomic_load(&c->dead)) return c->last = R_NO_SOCKET;   // Destroyed while it waited
+    if (r > 0) {
         if (want & EV_READ && p.revents & (POLLIN | POLLHUP)) got |= EV_READ;
         if (want & EV_WRITE && p.revents & POLLOUT) got |= EV_WRITE;
         if (p.revents & (POLLERR | POLLNVAL)) got |= EV_EXCEPT;

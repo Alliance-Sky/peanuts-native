@@ -1,6 +1,7 @@
 // PEANUTS: online play's nn::ssl (dm/peanuts/net/pn_ssl.c, on the vendored Mbed TLS): a Connection destroyed while the game's other threads wait in it. A reader and
-// a writer wait in the handshake to a server on 127.0.0.1 that never answers. Destroy ends both (R_NO_SOCKET), and the connection is freed only after the last
-// of them has left it. Built with the address sanitizer: a use after the free is an error, and so is a connection that is never freed (a leak at exit). Then a
+// a writer wait in the handshake to a server on 127.0.0.1 that never answers, and a Poll with no time limit beside them, which lets other calls on the
+// connection go on while it waits. Destroy ends all three (R_NO_SOCKET), and the connection is freed only after the last of them has left it. A second
+// writer waits while the first one's record is half sent. Built with the address sanitizer: a use after the free is an error, and so is a connection that is never freed (a leak at exit). Then a
 // handshake that failed stays failed. Linux only, as t_pn_net_coop.c; nothing leaves the machine
 #include "../../peanuts/net/pn_net.h"
 #include <sys/types.h>
@@ -33,9 +34,14 @@ void dm_nifm_local_mode(int on) { (void)on; }
 static int checks, failures;
 #define CHECK(c, text) do { checks++; if (!(c)) { failures++; fprintf(stderr, "FAIL: %s\n", text); } } while (0)
 static char t_ctx, t_conn, t_conn2;   // the game's objects: only their addresses count
-static Result g_read_r = 1, g_write_r = 1;
+static char t_conn3;
+static Result g_read_r = 1, g_write_r = 1, g_poll_r = 1, g_write3_r = 1; static _Atomic int g_asked;
 static void *reader(void *u) { (void)u; char b[16]; int n = 0; g_read_r = cn_read(&t_conn, b, &n, sizeof b); return NULL; }
 static void *writer(void *u) { (void)u; int n = 0; g_write_r = cn_write(&t_conn, "hello", &n, 5); return NULL; }
+static void *poller(void *u) { (void)u; uint32_t got = 0, in = EV_READ; g_poll_r = cn_poll(&t_conn, &got, &in, UINT32_MAX); return NULL; }
+static void *asker(void *u) { (void)u; int n = -1; if (cn_pending(&t_conn, &n) == RES_OK) atomic_store(&g_asked, 1); return NULL; }
+static void *writer3(void *u) { (void)u; int n = 0; g_write3_r = cn_write(&t_conn3, "second", &n, 6); return NULL; }
+static conn_t *conn_of(const void *self) { pthread_mutex_lock(&g_mu); conn_t *r = NULL; for (int i = 0; i < MAXOBJ; i++) if (g_conn[i] && g_conn[i]->key == self) r = g_conn[i]; pthread_mutex_unlock(&g_mu); return r; }
 
 static int server(uint16_t *port) {   // a TCP server on 127.0.0.1 that takes connections and never answers
     int s = socket(AF_INET, SOCK_STREAM, 0); struct sockaddr_in a = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)}; socklen_t l = sizeof a;
@@ -56,12 +62,16 @@ int main(void) {
     CHECK(g >= 0 && peer >= 0, "the game's socket connects");
     CHECK(ctx_create(&t_ctx, 1) == RES_OK && cn_create(&t_conn, &t_ctx) == RES_OK && cn_host(&t_conn, "server.test", 11) == RES_OK && cn_socket(&t_conn, g) == RES_OK,
           "a Connection on it, blocking, with a host name");
-    pthread_t a, b; pthread_create(&a, NULL, reader, NULL); pthread_create(&b, NULL, writer, NULL);
-    nanosleep(&(struct timespec){0, 300000000}, NULL);   // both wait for the server's hello by now
-    CHECK(g_read_r == 1 && g_write_r == 1, "the reader and the writer are waiting in the handshake");
-    CHECK(cn_destroy(&t_conn) == RES_OK, "Destroy while two calls wait in the connection");
-    pthread_join(a, NULL); pthread_join(b, NULL);
+    pthread_t a, b, p, q; pthread_create(&a, NULL, reader, NULL); pthread_create(&b, NULL, writer, NULL); pthread_create(&p, NULL, poller, NULL);
+    nanosleep(&(struct timespec){0, 300000000}, NULL);   // all three wait for the server's hello by now
+    CHECK(g_read_r == 1 && g_write_r == 1 && g_poll_r == 1, "the reader and the writer are waiting in the handshake, a Poll with no time limit beside them");
+    pthread_create(&q, NULL, asker, NULL);
+    for (int i = 0; i < 100 && !atomic_load(&g_asked); i++) nanosleep(&(struct timespec){0, 10000000}, NULL);
+    CHECK(atomic_load(&g_asked), "another call on the connection goes on while the Poll waits (the Poll's wait holds no lock)");
+    CHECK(cn_destroy(&t_conn) == RES_OK, "Destroy while three calls wait in the connection");
+    pthread_join(a, NULL); pthread_join(b, NULL); pthread_join(p, NULL); pthread_join(q, NULL);
     CHECK(g_read_r == R_NO_SOCKET && g_write_r == R_NO_SOCKET, "both waiting calls end: the connection is gone");
+    CHECK(g_poll_r == R_NO_SOCKET, "the waiting Poll ends: the connection is gone");
     { char x[4]; int n = 0; CHECK(cn_read(&t_conn, x, &n, sizeof x) == R_NO_SOCKET, "a call after Destroy finds no connection"); }
     close(peer);
 
@@ -70,7 +80,21 @@ int main(void) {
     CHECK(cn_create(&t_conn2, &t_ctx) == RES_OK && cn_host(&t_conn2, "server.test", 11) == RES_OK && cn_socket(&t_conn2, g) == RES_OK, "a second Connection");
     { char x[4]; int n = 0; Result r1 = cn_read(&t_conn2, x, &n, sizeof x), r2 = cn_read(&t_conn2, x, &n, sizeof x);
       CHECK(r1 == R_INTERNAL && r2 == R_INTERNAL, "the handshake fails, and the next call fails without trying again"); }
-    CHECK(cn_destroy(&t_conn2) == RES_OK && ctx_destroy(&t_ctx) == RES_OK, "Destroy frees it at once (no call in it)");
+    CHECK(cn_destroy(&t_conn2) == RES_OK, "Destroy frees it at once (no call in it)");
+
+    // a second writer waits while the first one's record is half sent (Mbed TLS would finish that record with the second's call and drop the second's bytes);
+    // the state is set by hand, as a test server that holds back a record would be a whole TLS peer. Destroy ends the wait
+    CHECK(cn_create(&t_conn3, &t_ctx) == RES_OK, "a third Connection");
+    conn_t *c3 = conn_of(&t_conn3);
+    pthread_mutex_lock(&c3->mu); c3->handshaken = 1; c3->writing = 1; pthread_mutex_unlock(&c3->mu);   // a writer waits for the socket with its record half sent
+    pthread_t w3; pthread_create(&w3, NULL, writer3, NULL);
+    nanosleep(&(struct timespec){0, 100000000}, NULL);
+    CHECK(g_write3_r == 1, "the second Write waits for its turn");
+    pthread_mutex_lock(&c3->mu); c3->handshaken = 0; pthread_mutex_unlock(&c3->mu);   // nothing was set up to close
+    CHECK(cn_destroy(&t_conn3) == RES_OK, "Destroy while the second Write waits");
+    pthread_join(w3, NULL);
+    CHECK(g_write3_r == R_NO_SOCKET, "the waiting Write ends: the connection is gone");
+    CHECK(ctx_destroy(&t_ctx) == RES_OK, "the context goes");
     close(srv);
     printf("ssl Destroy with calls in flight: %d checks, %d failed\n", checks, failures);
     return failures != 0;
