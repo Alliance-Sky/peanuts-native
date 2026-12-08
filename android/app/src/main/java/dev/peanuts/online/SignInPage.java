@@ -30,57 +30,12 @@ import dev.peanuts.users.UsersPage;
 import dev.peanuts.users.UsersPort;
 
 /**
- * The page after a Nextendo sign-in (SPEC 3.6, boards N6 Thor and N7 phone): a full page over Settings › Users, not a pop-up. Connected: who plays online
- * now and as which account, the flag games show beside the user's name (Change), the user's games that play online (each opens its page), and Done. On a
- * wide landscape screen two panes (the words left, the user's picture and Done right); a phone held upright one column, the picture on top and Done across
- * the bottom. A second screen (the AYN Thor's) shows the user big, with one slow ring and the globe, for touch. Not connected: the same page, calm, with
- * Try again and Back.
+ * The page after a sign-in that did not finish (SPEC 3.6): a full page over Settings › Users, calm, with why, Try again and Back. A sign-in that finished
+ * goes straight to the account page (AccountPage) with a short note. Also the parts the account page shares: the user's picture, a game's row, the flag's
+ * list.
  */
 final class SignInPage {
     private SignInPage() {}
-
-    /** The account is connected */
-    static void done(Activity a, UsersPort.User u, int index, UsersPage.Sink sink, Runnable changed) {
-        String username = Nextendo.username(a, u.uid);
-        LocalPage p = new LocalPage(a, NextendoText.ROW, u.name, true).onBack(changed).secondScreen();   // the user big on the second screen, not dimmed
-        if (!p.wide) PUi.add(p.main, picture(a, u, index, 112, false), 4, PUi.wrap());
-        PUi.add(p.main, LocalPage.label(a, NextendoText.DONE_EYEBROW), p.wide ? 4 : 16);
-        TextView title = PUi.text(a, NextendoText.doneTitle(u.name), 24, R.color.bn_text, 800);
-        title.setAccessibilityHeading(true);
-        PUi.add(p.main, title, 6);
-        PUi.add(p.main, PUi.body(a, NextendoText.doneLine(u.name, username)), 6);
-
-        LinearLayout flag = PUi.card(a);
-        TextView flagTitle = PUi.text(a, flagTitle(a, u.uid), 15, R.color.bn_text, 600);
-        flag.addView(flagTitle);
-        PUi.add(flag, PUi.small(a, NextendoText.flagLine(u.name)), 2);
-        PUi.Action change = p.button(flag, "X", NextendoText.CHANGE, PUi.Kind.TONAL, Feel.button(v -> pickFlag(a, u.uid, () -> flagTitle.setText(flagTitle(a, u.uid)))));
-        change.setContentDescription(NextendoText.CHANGE + ". " + flagTitle.getText());
-        PUi.add(p.main, flag, 16);
-
-        PUi.add(p.main, LocalPage.label(a, NextendoText.READY), 18);
-        LinearLayout games = LocalPage.column(a);   // filled once the library is read (off the UI thread)
-        android.widget.ProgressBar ring = PUi.progress(a);
-        ring.setIndeterminate(true);
-        games.addView(ring, PUi.wrap());
-        PUi.add(p.main, games, 6);
-        new Thread(() -> {
-            List<String[]> ready = ready(a);
-            a.runOnUiThread(() -> {
-                if (a.isFinishing() || a.isDestroyed()) return;
-                games.removeAllViews();
-                if (ready.isEmpty()) { games.addView(PUi.small(a, NextendoText.READY_NONE)); return; }
-                LinearLayout list = PUi.listCard(a);
-                for (String[] g : ready) list.addView(gameRow(a, p::close, g[0], g[1]));
-                games.addView(list, PUi.fill());
-            });
-        }, "pn-online-ready").start();
-
-        if (p.wide) PUi.add(p.side, picture(a, u, index, 150, true), 4, PUi.wrap());
-        PUi.Action done = p.button(p.keys, "A", NextendoText.DONE, PUi.Kind.PRIMARY, Feel.button(v -> { p.close(); changed.run(); }));
-        if (sink != null) sink.show("online:" + u.uid, c -> second(c, a, u, index, username, flagTitle(a, u.uid)));
-        p.show(done);
-    }
 
     /** The sign-in did not finish: why, in the player's words (NextendoText.failLine; Nextendo's own words went to the log), Try again and Back */
     static void failed(Activity a, UsersPort.User u, int index, UsersPage.Sink sink, String why, Runnable again, Runnable changed) {
@@ -132,24 +87,6 @@ final class SignInPage {
         int b = PUi.dp(c, Math.max(30, sizeDp / 4));
         f.addView(globe, new FrameLayout.LayoutParams(b, b, Gravity.BOTTOM | Gravity.END));
         return f;
-    }
-
-    /** The second screen: the user big, the ring and the globe, the name and the account with the flag. Nothing to press: the top screen's page has Done */
-    private static View second(Context c, Activity a, UsersPort.User u, int index, String username, String flag) {
-        LinearLayout root = new LinearLayout(c);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setGravity(Gravity.CENTER);
-        int p = PUi.dp(c, 18);
-        root.setPadding(p, p, p, p);
-        root.addView(picture(c, u, index, 170, true), PUi.wrap());
-        TextView name = PUi.text(c, u.name, 26, R.color.bn_text, 800);
-        name.setGravity(Gravity.CENTER);
-        PUi.add(root, name, 12, PUi.wrap());
-        TextView acc = PUi.text(c, NextendoText.onNextendo(username), 15, R.color.bn_text_2, 400);
-        acc.setGravity(Gravity.CENTER);
-        PUi.add(root, acc, 4, PUi.wrap());
-        PUi.add(root, PUi.chip(c, flag), 8, PUi.wrap());
-        return root;
     }
 
     /** A game of the library that plays online: its icon, its name and Tested (or Not tested yet); A or a tap opens its page */

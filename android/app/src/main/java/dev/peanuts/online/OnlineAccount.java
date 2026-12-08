@@ -218,8 +218,10 @@ public final class OnlineAccount {
             front(a);
             changed.run();
             if (a.isFinishing() || a.isDestroyed()) return;
-            if (why == null) SignInPage.done(a, u, index, sink, changed);
-            else SignInPage.failed(a, u, index, sink, why, () -> connect(a, u, index, sink, changed), changed);
+            if (why == null || Nextendo.signedIn(a, u.uid)) {   // held back by Nextendo (a Discord to link, say) is still connected: the account page says why
+                dev.peanuts.ui.Toasts.makeText(a, NextendoText.connectedNote(u.name, Nextendo.username(a, u.uid)), android.widget.Toast.LENGTH_SHORT).show();
+                AccountPage.open(a, u, index, sink, changed);
+            } else SignInPage.failed(a, u, index, sink, why, () -> connect(a, u, index, sink, changed), changed);
         });
     }
 

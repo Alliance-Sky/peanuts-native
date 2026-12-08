@@ -24,6 +24,15 @@ public final class NextendoText {
     public static String expired(String username) { return connected(username) + ". The sign-in ran out."; }
 
     /** The row's second line for a refusal Nextendo gave the account or this application (Nextendo.refused); null for none */
+    /** The button that opens nextendo.network (an account matter Peanuts cannot fix) */
+    public static final String NEXTENDO = "Open nextendo.network";
+
+    /** Whether the player fixes Nextendo's refusal on nextendo.network (the account page's NEXTENDO button) */
+    public static boolean fixedOnNextendo(OnlineStatus.Reason r) {
+        return r == OnlineStatus.Reason.APP_BLOCKED || r == OnlineStatus.Reason.EMAIL_NOT_VERIFIED || r == OnlineStatus.Reason.DISCORD_NOT_LINKED
+                || r == OnlineStatus.Reason.ACCOUNT_SUSPENDED || r == OnlineStatus.Reason.ACCOUNT_REFUSED;
+    }
+
     public static String refused(OnlineStatus.Reason r) {
         if (r == null) return null;
         switch (r) {
@@ -82,21 +91,15 @@ public final class NextendoText {
     };
     public static final String NOT_NOW = "Not now", CONTINUE = "Continue";
 
-    // ---- The page after the sign-in ----
-    public static final String DONE_EYEBROW = "ONLINE ACCOUNT CONNECTED";
-    public static String doneTitle(String name) { return name + " plays online now"; }
-    public static String doneLine(String name, String username) {
-        return "Signed in to Nextendo as " + (username == null || username.isEmpty() ? "your account" : username) + ". When " + name
-                + " plays, the games' own online modes go worldwide.";
+    // ---- After the sign-in ----
+    /** The note after a sign-in that finished, over the account page it opens */
+    public static String connectedNote(String name, String username) {
+        return name + " is connected to Nextendo" + (username == null || username.isEmpty() ? "." : " as " + username + ".");
     }
     public static String flagTitle(String country) { return "Your flag in games: " + country; }
     public static final String FLAG_NONE = "Your flag in games: none yet";
-    public static String flagLine(String name) { return "Shown next to " + name + "'s name in online matches."; }
-    public static final String CHANGE = "Change", DONE = "Done";
-    public static final String READY = "READY FOR ONLINE PLAY";
-    public static final String READY_NONE = "None of your games plays online yet. A game that does shows up here once it's in your library.";
+    public static final String CHANGE = "Change";
     public static final String TESTED = "Tested", NOT_TESTED = "Not tested yet";
-    public static String onNextendo(String username) { return (username == null || username.isEmpty() ? "Connected" : username) + " on Nextendo"; }
 
     // ---- The flag picker ----
     public static final String FLAG_PICK = "Your flag in games";

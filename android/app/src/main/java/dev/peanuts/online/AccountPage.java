@@ -72,6 +72,12 @@ final class AccountPage {
         PUi.add(passport, flagPill, 6, PUi.wrap());   // under the state: side by side they do not fit the passport's width
         flagPill(a, flagPill, uid);
         if (refused != null) PUi.add(passport, PUi.small(a, NextendoText.refused(refused)), 8);
+        if (NextendoText.fixedOnNextendo(refused)) {   // signed in, held back by Nextendo (a Discord to link, an e-mail to confirm): the way out is its site
+            PUi.add(passport, PUi.button(a, NextendoText.NEXTENDO, PUi.Kind.TONAL, Feel.button(v -> {
+                try { a.startActivity(Nextendo.browser(android.net.Uri.parse(Nextendo.BASE))); }
+                catch (RuntimeException e) { Log.w(TAG, "nextendo.network: " + e.getClass().getSimpleName()); }
+            })), 10, PUi.wrap());
+        }
 
         // ---- The settings ----
         LinearLayout list = new LinearLayout(a);

@@ -33,8 +33,8 @@ public final class NextendoTextJvmTest {
         all.add(NextendoText.disconnectTitle(user, kai)); all.add(NextendoText.disconnectTitle(null, kai));
         all.add(NextendoText.disconnectText(kai, false)); all.add(NextendoText.disconnectText(kai, true));
         all.add(NextendoText.askTitle(kai)); all.add(NextendoText.askText(kai));
-        all.add(NextendoText.doneTitle(kai)); all.add(NextendoText.doneLine(kai, user)); all.add(NextendoText.doneLine(kai, null));
-        all.add(NextendoText.flagTitle("Germany")); all.add(NextendoText.flagLine(kai)); all.add(NextendoText.onNextendo(user)); all.add(NextendoText.onNextendo(""));
+        all.add(NextendoText.connectedNote(kai, user)); all.add(NextendoText.connectedNote(kai, null));
+        all.add(NextendoText.flagTitle("Germany"));
         all.add(NextendoText.phoneFlag("Germany")); all.add(NextendoText.phoneFlag(null)); all.add(NextendoText.failTitle(kai));
         String[] whys = {"timeout", "denied", "mismatch", "no_tokens", "no_game_token:HTTP_403", "no_game_token:DISCORD_NOT_LINKED", "no_game_token:APP_SUSPENDED",
             "no_game_token:ONLINE_ELSEWHERE", "no_game_token:NOT_GRANTED", "wait", "busy", "no_application", "network", "cancelled", null};
