@@ -42,7 +42,7 @@ class Wiring(unittest.TestCase):
         self.assertNotIn('OnlineAccount.resumed', src(APP / 'main/java/dev/nxnative/android/MainActivity.java'), 'coming back to Peanuts ends no sign-in')
         a = src(ONLINE / 'OnlineAccount.java')
         self.assertIn('Feel.button(v -> Nextendo.cancelSignIn())', a, "the row's Cancel while the browser has the sign-in: the player's own way out")
-        self.assertEqual(sum(src(f).count('cancelSignIn()') for f in (APP / 'main/java').rglob('*.java')), 3, "Nextendo.cancelSignIn: its definition and the Cancel buttons (a wide screen's card, a phone's button), nothing else")
+        self.assertEqual(sum(src(f).count('cancelSignIn()') for f in (APP / 'main/java').rglob('*.java')), 4, "Nextendo.cancelSignIn: its definition and the Cancel buttons (a wide screen's card, a phone's button, the Friends and Play history pages' Sign in again), nothing else")
 
     def test_the_account_page(self):
         acc = src(ONLINE / 'OnlineAccount.java')

@@ -94,6 +94,14 @@ public final class NextendoSocialJvmTest {
             check(mine.get(1).icon == null && mine.get(1).seconds == 0, "an icon elsewhere is not loaded, a negative time is 0");
             check(NextendoFriends.history(a, A, 5).ok() && NextendoFriends.history(a, A, 6).code() == 403, "a friend's history; 403 for no friend");
             check(NextendoFriends.history(a, A, 0).outcome == NextendoAccount.Outcome.REFUSED, "no PID, no call");
+            List<NextendoHistory.Played> far = NextendoHistory.parse(NextendoJson.object("{\"history\":[{\"title_id\":\"0100152000022000\",\"seconds\":1,\"last_played\":99999999999999}]}"));
+            check(far.size() == 1 && far.get(0).lastPlayed <= System.currentTimeMillis() / 1000 + 86_400, "a last play far ahead is a day ahead at most");
+            Map<String, Object> names = new java.util.LinkedHashMap<>();
+            names.put("blank", "\u3164\u2800\u3000 ");
+            names.put("lines", "Kai\u2028\u2029Lee");
+            names.put("wide", "\u3000Kai\u3000");
+            check(NextendoJson.text(names, "blank", 40) == null, "a name of blank-looking letters is no name (the Nextendo name is shown)");
+            check("KaiLee".equals(NextendoJson.text(names, "lines", 40)) && "Kai".equals(NextendoJson.text(names, "wide", 40)), "no line breaks; wide spaces trimmed");
 
             // Profil
             f.routes.put("/api/appear-offline", in -> in.method.equals("GET") ? new Out(200, "{\"appear_offline\":false}") : new Out(200, "{\"account\":{\"appear_offline\":true}}"));

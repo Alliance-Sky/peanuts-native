@@ -90,16 +90,32 @@ final class FriendsPage {
         if (scope) card.addView(PUi.text(a, NextendoText.NEEDS_SIGN_IN, 17, R.color.bn_text, 700));
         String text = scope ? NextendoText.NEEDS_SIGN_IN_TEXT : signIn ? NextendoText.SIGN_IN_RAN_OUT : NextendoText.trouble(r.outcome.name(), r.code(), NextendoText.TROUBLE_LIST);
         PUi.add(card, PUi.body(a, text), scope ? 6 : 0);
-        View out = PUi.button(a, signIn ? NextendoText.SIGN_IN_AGAIN : NextendoText.TRY_AGAIN, PUi.Kind.PRIMARY, Feel.button(v -> {
+        boolean running = signIn && OnlineAccount.signingIn(uid);   // the sign-in this button started: its Cancel, as on the account's row
+        View out = PUi.button(a, running ? NextendoText.CANCEL : signIn ? NextendoText.SIGN_IN_AGAIN : NextendoText.TRY_AGAIN, PUi.Kind.PRIMARY, Feel.button(v -> {
+            if (running) { Nextendo.cancelSignIn(); return; }
             if (!signIn) { again.run(); return; }
-            Nextendo.signIn(a, uid, why -> {
-                Log.i(TAG, why == null ? "signed in again for a page's scope" : "the sign-in for a page's scope did not finish: " + why);
-                if (!a.isFinishing() && !a.isDestroyed()) again.run();
-            });
+            signInAgain(a, uid, () -> { if (!a.isFinishing() && !a.isDestroyed()) again.run(); });
         }));
         PUi.add(card, out, 12);
         PUi.add(body, card, 0);
         out.requestFocus();
+    }
+
+    /** Sign in again for a page's scope the Users page's way (Nextendo's notice once, the ring, Cancel, the answer's page), for the user the page shows */
+    private static void signInAgain(Activity a, String uid, Runnable again) {
+        List<dev.peanuts.users.UsersPort.User> all = dev.peanuts.users.UsersPort.list(a);
+        for (int i = 0; i < all.size(); i++) if (all.get(i).uid.equals(uid)) { OnlineAccount.connect(a, all.get(i), i, null, again); return; }
+    }
+
+    /** The page's dialog now: one at a time, so a second tap on a row opens nothing (the lower one would act on the list as it was) */
+    private static java.lang.ref.WeakReference<AlertDialog> open = new java.lang.ref.WeakReference<>(null);
+
+    private static void show(AlertDialog d) {
+        AlertDialog o = open.get();
+        if (o != null && o.isShowing()) return;
+        open = new java.lang.ref.WeakReference<>(d);
+        Feel.dialog(d);
+        d.show();
     }
 
     private static void lay(Activity a, LinearLayout body, String uid, NextendoFriends.Lists l, List<NextendoFriends.Person> blocked, Runnable again) {
@@ -188,8 +204,7 @@ final class FriendsPage {
             else if (w == 1) onConfirm(a, body, NextendoText.removeTitle(n), NextendoText.removeText(n), NextendoText.REMOVE_FRIEND, true, acct -> NextendoFriends.act(acct, uid, NextendoFriends.REMOVE, x.pid, new Confirmed(NextendoFriends.REMOVE, x.pid, null)), again);
             else onConfirm(a, body, NextendoText.blockTitle(n), NextendoText.blockText(n), NextendoText.BLOCK, true, acct -> NextendoFriends.act(acct, uid, NextendoFriends.BLOCK, x.pid, new Confirmed(NextendoFriends.BLOCK, x.pid, null)), again);
         }).setNegativeButton("Cancel", null).create();
-        Feel.dialog(d);
-        d.show();
+        show(d);
     }
 
     /** Add a friend: the friend's code (with or without its dashes), then the question before the request goes */
@@ -218,8 +233,7 @@ final class FriendsPage {
             if (b != null) b.performClick();
             return true;
         });
-        Feel.dialog(d);
-        d.show();
+        show(d);
     }
 
     /** A friend code as Nextendo writes it (SW-1234-5678-9012), from what the player typed (spaces, no dashes, small letters), or null */
@@ -247,8 +261,7 @@ final class FriendsPage {
         AlertDialog.Builder b = new AlertDialog.Builder(a).setTitle(title);
         if (text != null) b.setMessage(text);
         AlertDialog d = b.setPositiveButton(yes, Feel.confirm((x, w) -> go.run())).setNegativeButton("Cancel", null).create();
-        Feel.dialog(d);
-        d.show();
+        show(d);
     }
 
     /**

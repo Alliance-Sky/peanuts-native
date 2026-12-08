@@ -70,9 +70,18 @@ class Sources(unittest.TestCase):
         self.assertIn('.setPositiveButton(NextendoText.CONTINUE, null)', f, 'a wrong friend code keeps the dialog and the text')
         p = src(ONLINE / 'AccountPage.java')
         self.assertIn('if (!kept.test(to)) {', p, 'a switch that was not kept goes back')
-        self.assertIn('choices(c).edit().putBoolean(SHOW_PLAYING + uid, on).commit();', src(ONLINE / 'Nextendo.java'), 'whether it was kept')
+        n = src(ONLINE / 'Nextendo.java')
+        self.assertIn('if (!user(uid) || !choices(c).edit().putBoolean(SHOW_PLAYING + uid, on).commit()) return false;', n, 'whether it was kept')
+        self.assertIn('new Thread(() -> NextendoSession.end(a, uid), "nextendo-offline").start();', n, 'turned off: offline at once, not after 90 seconds')
+        f = src(ONLINE / 'FriendsPage.java')
+        for page in (f, src(ONLINE / 'HistoryPage.java')):
+            self.assertNotIn('Nextendo.signIn(', page, "Sign in again goes the Users page's way: the notice, the ring, Cancel")
+        self.assertIn('OnlineAccount.connect(a, all.get(i), i, null, again);', f)
+        self.assertIn('if (running) { Nextendo.cancelSignIn(); return; }', f)
+        self.assertEqual(f.count('Feel.dialog(d);'), 1, 'every dialog of the page goes through show(): one at a time')
+        self.assertIn('if (o != null && o.isShowing()) return;', f)
         a = src(ONLINE / 'OnlineArea.java')
-        self.assertIn('String key = uid + " " + Nextendo.username(a, uid);', a, 'the game page keeps friends per Nextendo account')
+        self.assertIn('String key = uid + " " + Nextendo.pid(a, uid);', a, 'the game page keeps friends per Nextendo account (its PID: a name may be unknown or reused)')
         self.assertIn('if (again != null && !a.isFinishing() && !a.isDestroyed()) again.run();', a)
 
     def test_a_friend_code_as_typed(self):

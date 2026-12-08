@@ -186,7 +186,7 @@ public final class OnlineArea {
     /** The section under the area's cards: the friends whose presence plays this title, with their line; nothing without the scope or when the list did not load */
     private static void friendsNow(Activity a, LinearLayout body, String uid, String titleId, Runnable again) {
         if (!Nextendo.granted(a, uid, NextendoFriends.SCOPE)) return;
-        String key = uid + " " + Nextendo.username(a, uid);   // another Nextendo account for the same user: its own friends
+        String key = uid + " " + Nextendo.pid(a, uid);   // another Nextendo account for the same user: its own friends
         Friends f = friends.get(key);
         if (f == null || System.currentTimeMillis() - f.at > FRIENDS_MS) readFriends(a, uid, key, again);
         if (f != null && f.all == null) return;

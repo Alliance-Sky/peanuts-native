@@ -36,7 +36,7 @@ final class NextendoHistory {
             String id = NextendoFriends.titleId(NextendoJson.str(h, "title_id", 16));
             if (id == null) continue;
             out.add(new Played(id, NextendoJson.text(h, "name", 80), NextendoImages.address(NextendoJson.str(h, "icon", 512)),
-                    Math.max(0, Math.min(NextendoJson.num(h, "seconds", 0), 100L * 365 * 24 * 3600)), Math.max(0, NextendoJson.num(h, "last_played", 0))));
+                    Math.max(0, Math.min(NextendoJson.num(h, "seconds", 0), 100L * 365 * 24 * 3600)), Math.max(0, Math.min(NextendoJson.num(h, "last_played", 0), System.currentTimeMillis() / 1000 + 86_400))));   // seconds: a day ahead at most (no overflow later)
         }
         return out;
     }

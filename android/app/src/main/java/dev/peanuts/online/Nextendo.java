@@ -95,6 +95,9 @@ public final class Nextendo {
     }
     private static String name(Map<String, Object> r) { String n = NextendoJson.str(r, NextendoAccount.NAME, 32); return n == null || n.isEmpty() ? null : n; }
 
+    /** The account's PID (from its game token), 0 while not known */
+    public static long pid(Context c, String uid) { return NextendoJson.num(NextendoStore.read(c, uid), NextendoAccount.PID, 0); }
+
     /** The account's friend code (from its game token), null while not known */
     public static String friendCode(Context c, String uid) {
         String f = NextendoJson.str(NextendoStore.read(c, uid), NextendoAccount.FRIEND_CODE, 32);
@@ -133,7 +136,14 @@ public final class Nextendo {
      */
     public static boolean showPlaying(Context c, String uid) { return user(uid) && choices(c).getBoolean(SHOW_PLAYING + uid, true); }
     /** false when it was not kept (the switch goes back) */
-    public static boolean showPlaying(Context c, String uid, boolean on) { return user(uid) && choices(c).edit().putBoolean(SHOW_PLAYING + uid, on).commit(); }
+    public static boolean showPlaying(Context c, String uid, boolean on) {
+        if (!user(uid) || !choices(c).edit().putBoolean(SHOW_PLAYING + uid, on).commit()) return false;
+        if (!on) {   // friends stop seeing the game at once, not when Nextendo's 90 seconds run out
+            NextendoAccount a = core(c);
+            new Thread(() -> NextendoSession.end(a, uid), "nextendo-offline").start();
+        }
+        return true;
+    }
     private static final String SHOW_PLAYING = "showPlaying.";
     private static SharedPreferences choices(Context c) { return c.getSharedPreferences("peanuts_online_choices", Context.MODE_PRIVATE); }
     /** The phone's country: its SIM's, else the mobile network's, else the region setting's (roaming keeps the home flag) */

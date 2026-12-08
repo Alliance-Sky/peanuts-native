@@ -51,7 +51,9 @@ final class NextendoJson {
             int cp = s.codePointAt(i);
             i += Character.charCount(cp);
             int t = Character.getType(cp);
-            if (t == Character.CONTROL || t == Character.FORMAT || t == Character.UNASSIGNED || t == Character.PRIVATE_USE || t == Character.SURROGATE) continue;
+            if (t == Character.CONTROL || t == Character.FORMAT || t == Character.UNASSIGNED || t == Character.PRIVATE_USE || t == Character.SURROGATE
+                    || t == Character.LINE_SEPARATOR || t == Character.PARAGRAPH_SEPARATOR) continue;
+            if (t == Character.SPACE_SEPARATOR || cp == 0x115F || cp == 0x1160 || cp == 0x2800 || cp == 0x3164 || cp == 0xFFA0) { b.append(' '); continue; }   // blank-looking: a space trim() sees, so a blank name is no name
             b.appendCodePoint(cp);
         }
         String out = b.toString().trim();
