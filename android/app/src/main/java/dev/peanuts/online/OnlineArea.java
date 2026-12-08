@@ -167,6 +167,57 @@ public final class OnlineArea {
             card.addView(ver.view);
         }
         PUi.add(body, card, 12);
+        friendsNow(a, body, uid, titleId, again);
+    }
+
+    // ---- Friends playing this game now (the friends scope) ----
+
+    /** The last read of a user's friends (null: it did not load) and when, for the page's lays; UI thread */
+    private static final class Friends {
+        final long at;
+        final java.util.List<NextendoFriends.Person> all;
+        Friends(long at, java.util.List<NextendoFriends.Person> all) { this.at = at; this.all = all; }
+    }
+    private static final Map<String, Friends> friends = new HashMap<>();
+    private static final java.util.Set<String> readingFriends = new java.util.HashSet<>();
+    /** A lay reads the friends again when the last read is older than this */
+    static final long FRIENDS_MS = 60_000;
+
+    /** The section under the area's cards: the friends whose presence plays this title, with their line; nothing without the scope or when the list did not load */
+    private static void friendsNow(Activity a, LinearLayout body, String uid, String titleId, Runnable again) {
+        if (!Nextendo.granted(a, uid, NextendoFriends.SCOPE)) return;
+        Friends f = friends.get(uid);
+        if (f == null || System.currentTimeMillis() - f.at > FRIENDS_MS) readFriends(a, uid, again);
+        if (f != null && f.all == null) return;
+        PUi.add(body, PUi.section(a, NextendoText.FRIENDS_PLAYING), 18);
+        if (f == null) {
+            ProgressBar ring = PUi.progress(a);
+            ring.setIndeterminate(true);
+            PUi.add(body, ring, 6, PUi.wrap());
+            return;
+        }
+        LinearLayout card = PUi.listCard(a);
+        for (NextendoFriends.Person x : f.all)
+            if (x.presence != null && x.presence.status == 2 && titleId.equalsIgnoreCase(x.presence.titleId))
+                card.addView(FriendsPage.row(a, x, x.presence.detail != null ? x.presence.detail : NextendoText.PLAYING_NOW), PUi.fill());
+        if (card.getChildCount() == 0) PUi.add(body, PUi.small(a, NextendoText.NO_FRIENDS_PLAYING), 6);
+        else PUi.add(body, card, 6);
+    }
+
+    /** Reads the friends off the UI thread, one read a user at a time; again lays the page anew once it is in */
+    private static void readFriends(Context c, String uid, Runnable again) {
+        if (!readingFriends.add(uid)) return;
+        Context app = c.getApplicationContext();
+        new Thread(() -> {
+            NextendoAccount.Answer r = NextendoFriends.lists(Nextendo.core(app), uid);
+            java.util.List<NextendoFriends.Person> all = r.ok() ? NextendoFriends.lists(r.reply.json).friends : null;
+            if (!r.ok()) Log.i(TAG, "friends for the game page: " + r.outcome);
+            UI.post(() -> {
+                readingFriends.remove(uid);
+                friends.put(uid, new Friends(System.currentTimeMillis(), all));
+                if (again != null) again.run();
+            });
+        }, "pn-online-area-friends").start();
     }
 
     /** The way out of a state: what its button does */

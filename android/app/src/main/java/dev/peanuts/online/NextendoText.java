@@ -108,6 +108,10 @@ public final class NextendoText {
     public static final String SHOW_ON_NEXTENDO = "Show on Nextendo";
     public static String profileFlagDone(String country) { return "Your Nextendo profile shows " + country + " now."; }
 
+    // ---- A game's page: the friends who play it now ----
+    public static final String FRIENDS_PLAYING = "Friends playing now", PLAYING_NOW = "Playing now";
+    public static final String NO_FRIENDS_PLAYING = "None of your friends plays this game right now.";
+
     // ---- Play history (the account's page › Play history) ----
     public static final String NO_HISTORY = "Nextendo has no games in this account's play history yet.";
     /** A game's line: the hours played, then when last (DateUtils' words, or null when Nextendo did not say) */
