@@ -40,6 +40,14 @@ static int virt(int fd) { return fd >= COOP_FD_BASE && fd < COOP_FD_BASE + DM_CO
 static int android(int fd) { return fd >= FD_FIRST && pn_sock_host(fd) >= 0; }
 static int g_wait_fd; static long g_wait_r = -2;
 static void *blocked_recv(void *unused) { (void)unused; char b[8]; g_wait_r = pn_sk2_Recv(g_wait_fd, b, sizeof b, 0); return NULL; }
+static g_pollfd g_poll; static int g_poll_r = -2, g_select_r = -2; static uint64_t g_rd[16];
+static void *blocked_poll(void *unused) { (void)unused; g_poll_r = pn_sk_Poll(&g_poll, 1, -1); return NULL; }
+static void *blocked_select(void *unused) { (void)unused; g_select_r = pn_sk_Select(1024, g_rd, NULL, NULL, NULL); return NULL; }
+static int calls_on(int g) { pthread_mutex_lock(&g_fd_mu); int n = g >= 0 && g < FD_MAX ? g_use[g] : -1; pthread_mutex_unlock(&g_fd_mu); return n; }
+static int in_call(int g) {   // until a call on another thread holds g (pn_net.c fd_get), at most 10 s: a fixed sleep raced a loaded machine
+    for (int i = 0; i < 1000; i++) { if (calls_on(g) > 0) return 1; dm_guest_sleep_ns(10000000); }
+    return 0;
+}
 
 int main(int argc, char **argv) {
     const char *mode = argc > 1 ? argv[1] : "coop";
@@ -60,12 +68,7 @@ int main(int argc, char **argv) {
         CHECK(pn_sk2_Bind(w, lo, sizeof lo) == 0, "a blocking datagram socket on 127.0.0.1");
         int wh = pn_sock_host(w); pthread_t th; g_wait_fd = w;
         pthread_create(&th, NULL, blocked_recv, NULL);
-        int inflight = 0;   // until the Recv holds the socket (pn_net.c fd_get): a fixed sleep raced a loaded machine, where the Close came first
-        for (int i = 0; i < 1000 && !inflight; i++) {
-            pthread_mutex_lock(&g_fd_mu); inflight = w >= 0 && w < FD_MAX && g_use[w] > 0; pthread_mutex_unlock(&g_fd_mu);
-            if (!inflight) dm_guest_sleep_ns(10000000);
-        }
-        CHECK(inflight, "the Recv is in its call (within 10 s)");
+        CHECK(in_call(w), "the Recv is in its call (within 10 s)");
         dm_guest_sleep_ns(20000000);   // and in its wait: a Close before the wait is the same case, it only shortens the test
         // a second call in flight that the test ends itself: the Close wakes the Recv at once, so after it the socket's end would race the checks below
         int held = fd_get(w);
@@ -79,6 +82,33 @@ int main(int argc, char **argv) {
         int slot = w; fd_put(&slot);
         CHECK(fcntl(wh, F_GETFD) == -1 && errno == EBADF, "the last call's end closed Android's socket");
         pn_sk_Close(w2);
+    }
+    {   // a Close while another thread waits in Poll, then in Select: each holds the socket for its call, so Android's number is not handed out again
+        // under it (a later slice would watch another socket), and the wait ends: Poll with POLLNVAL, Select with the socket readable (its next call fails)
+        unsigned char lo[16] = {16, 2, 0, 0, 127, 0, 0, 1};
+        int w = pn_sk_Socket(2, 2, 17), wh = pn_sock_host(w); pthread_t th;
+        CHECK(w >= 0 && w < 1024 && pn_sk2_Bind(w, lo, sizeof lo) == 0, "a datagram socket on 127.0.0.1 for Poll");
+        g_poll = (g_pollfd){w, POLLIN, 0};
+        pthread_create(&th, NULL, blocked_poll, NULL);
+        CHECK(in_call(w), "the Poll holds the socket while it waits (within 10 s)");
+        int held = fd_get(w);   // the test's own call: it keeps Android's number until the checks below are done
+        CHECK(pn_sk_Close(w) == 0, "Close while a Poll waits on the socket");
+        pthread_join(th, NULL);
+        CHECK(g_poll_r == 1 && g_poll.revents == POLLNVAL, "the Poll ends, its socket gone (POLLNVAL)");
+        CHECK(calls_on(w) == 1 && held == wh, "the Poll's end gave its hold back");
+        int slot = w; fd_put(&slot);
+        CHECK(fcntl(wh, F_GETFD) == -1 && errno == EBADF, "the last call's end closed Android's socket");
+
+        w = pn_sk_Socket(2, 2, 17); wh = pn_sock_host(w);
+        if (w < 0 || w >= 1024) { fprintf(stderr, "FAIL: no socket for Select\n"); return 1; }   // the fd_set index below
+        CHECK(pn_sk2_Bind(w, lo, sizeof lo) == 0, "a datagram socket on 127.0.0.1 for Select");
+        memset(g_rd, 0, sizeof g_rd); g_rd[w >> 6] |= 1ull << (w & 63);
+        pthread_create(&th, NULL, blocked_select, NULL);
+        CHECK(in_call(w), "the Select holds the socket while it waits (within 10 s)");
+        CHECK(pn_sk_Close(w) == 0, "Close while a Select waits on the socket");
+        pthread_join(th, NULL);
+        CHECK(g_select_r == 1 && g_rd[w >> 6] >> (w & 63) & 1, "the Select ends with the closed socket readable");
+        CHECK(calls_on(w) == 0 && fcntl(wh, F_GETFD) == -1 && errno == EBADF, "the Select's end gave its hold back and closed Android's socket");
     }
     if (!coop) {
         uint8_t key[0x40] = {0}, uid[16] = {1}, zero[0x40] = {0};

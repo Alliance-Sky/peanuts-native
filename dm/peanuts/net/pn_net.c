@@ -292,12 +292,17 @@ static int sk_close(int g, const char *name) {
     if (coop_fd(g)) return (int)coop_ret(coop_vnet_close(dm_coop_node(), g));
     pthread_mutex_lock(&g_fd_mu);
     int h = fd_host(g), busy = 0;
-    if (h >= 0) { atomic_store(&g_fd[g], 0); if (g_use[g]) { g_dead[g] = h + 1; busy = 1; } }
+    if (h >= 0) {
+        atomic_store(&g_fd[g], 0);
+        // a call still on it: the shutdown wakes it, and its fd_put closes the socket. Under the lock (it never blocks): before it, that fd_put cannot close h
+        // and Android hand the number to a new socket, which a later shutdown would cut
+        if (g_use[g]) { g_dead[g] = h + 1; busy = 1; shutdown(h, SHUT_RDWR); }
+    }
     pthread_mutex_unlock(&g_fd_mu);
     if (h >= 0) {
         LOG("online: close %d (sent %llu, received %llu bytes)%s", g, (unsigned long long)atomic_load(&g_tx[g]), (unsigned long long)atomic_load(&g_rx[g]),
             busy ? "; a call on it is still waiting: it ends, then the socket closes" : "");
-        if (busy) { shutdown(h, SHUT_RDWR); return 0; }   // fd_put of the last call closes it
+        if (busy) return 0;
         return close(h) ? fail() : 0;
     }
     int (*up)(int) = (int (*)(int))pn_upstream(name);   // upstream's eventfds
@@ -473,12 +478,14 @@ static int sk_poll_(void *fds, uint64_t n, int ms) {
     if (!ours) return dm_sk_poll(fds, n, ms);
     struct pollfd st[64], *hp = n <= 64 ? st : calloc(n, sizeof *hp);
     g_pollfd ost[16], *op = n <= 16 ? ost : calloc(n, sizeof *op);   // n entries: a socket closed after the count above is upstream's in the fill below
-    if (!hp || !op) { if (hp != st) free(hp); if (op != ost) free(op); return fail_with(ENOBUFS); }
+    int gst[64], *gp = n <= 64 ? gst : calloc(n, sizeof *gp);   // the game's number of each of ours, held for the call (fd_get)
+    if (!hp || !op || !gp) { if (hp != st) free(hp); if (op != ost) free(op); if (gp != gst) free(gp); return fail_with(ENOBUFS); }
     uint64_t no = 0;
     for (uint64_t i = 0; i < n; i++) {
-        int h = p[i].fd >= 0 ? fd_host(p[i].fd) : -1;
+        int g = p[i].fd, h = g >= 0 ? fd_get(g) : -1;   // held: a Close meanwhile waits for this call's end, and its shutdown wakes the poll
+        gp[i] = h >= 0 ? g : -1;
         hp[i] = (struct pollfd){h, h >= 0 ? p[i].events : 0, 0};   // poll events: Linux's numbers on both sides
-        if (h < 0 && p[i].fd >= 0) op[no++] = (g_pollfd){p[i].fd, p[i].events, 0};
+        if (h < 0 && g >= 0) op[no++] = (g_pollfd){g, p[i].events, 0};
     }
     other = no;
     int64_t end = ms < 0 ? -1 : mono_ms() + ms; int r;
@@ -494,15 +501,17 @@ static int sk_poll_(void *fds, uint64_t n, int ms) {
         for (uint64_t i = 0; i < n; i++) {
             short ev = 0;
             if (hp[i].fd >= 0) {
-                ev = hp[i].revents;
-                if (p[i].events & (POLLIN | POLLRDNORM) && pn_ssl_pending(p[i].fd) > 0) ev |= p[i].events & (POLLIN | POLLRDNORM);
+                ev = atomic_load(&g_fd[gp[i]]) != hp[i].fd + 1 ? POLLNVAL : hp[i].revents;   // closed during the call: no longer the game's socket
+                if (ev != POLLNVAL && p[i].events & (POLLIN | POLLRDNORM) && pn_ssl_pending(p[i].fd) > 0) ev |= p[i].events & (POLLIN | POLLRDNORM);
             } else if (p[i].fd >= 0) ev = ro > 0 ? op[k++].revents : (k++, 0);
             p[i].revents = ev; r += ev != 0;
         }
         if (r || (end >= 0 && mono_ms() >= end)) break;
     }
+    for (uint64_t i = 0; i < n; i++) fd_put(&gp[i]);
     if (hp != st) free(hp);
     if (op != ost) free(op);
+    if (gp != gst) free(gp);
     return r;
 }
 static int sk_select_(int nfds, uint64_t *r, uint64_t *w, uint64_t *e, const int64_t *tv) {   // fd_set: 1024 bits; timeval: {i64 seconds, i64 microseconds}
@@ -517,7 +526,8 @@ static int sk_select_(int nfds, uint64_t *r, uint64_t *w, uint64_t *e, const int
     for (int fd = 0; fd < nfds; fd++) {
         short ev = 0; int mine = fd_host(fd) >= 0;
         for (int k = 0; k < 3; k++) if (sets[k] && sets[k][fd >> 6] >> (fd & 63) & 1) { if (mine) ev |= k == 0 ? POLLIN : k == 1 ? POLLOUT : POLLPRI; else { os[k][fd >> 6] |= 1ull << (fd & 63); other = 1; } }
-        if (ev) { hp[np] = (struct pollfd){fd_host(fd), ev, 0}; gfd[np++] = fd; }
+        int h = ev ? fd_get(fd) : -1;   // held for the call, as in Poll
+        if (h >= 0) { hp[np] = (struct pollfd){h, ev, 0}; gfd[np++] = fd; }
     }
     int64_t ms = tv ? tv[0] * 1000 + tv[1] / 1000 : -1, end = ms < 0 ? -1 : mono_ms() + ms; int bits = 0, got = 0;
     uint64_t oo[3][16] = {{0}}; static const int64_t zero[2] = {0, 0};
@@ -525,19 +535,20 @@ static int sk_select_(int nfds, uint64_t *r, uint64_t *w, uint64_t *e, const int
         int64_t left = end < 0 ? 100 : end - mono_ms();
         int slice = left <= 0 ? 0 : left > (other ? 10 : 100) ? (other ? 10 : 100) : (int)left;
         got = poll_slice(hp, (nfds_t)np, slice);
-        if (got < 0) { int x = fail(); free(hp); free(gfd); free(os); return x; }
+        if (got < 0) { int x = fail(); for (int i = 0; i < np; i++) fd_put(&gfd[i]); free(hp); free(gfd); free(os); return x; }
         int og = 0;
         if (other) { memcpy(oo, os, sizeof oo); og = dm_sk_select(nfds, r ? oo[0] : NULL, w ? oo[1] : NULL, e ? oo[2] : NULL, zero); if (og <= 0) memset(oo, 0, sizeof oo); }
         if (got > 0 || og > 0 || (end >= 0 && mono_ms() >= end)) break;
     }
     for (int k = 0; k < 3; k++) if (sets[k]) memset(sets[k], 0, (size_t)((nfds + 63) / 64) * 8);
     for (int i = 0; i < np && got > 0; i++) {
-        short v = hp[i].revents; int fd = gfd[i];
+        short v = hp[i].revents; int fd = gfd[i];   // a socket closed during the call reports its shutdown (POLLHUP: readable), and the game's next call on it fails
         if (r && hp[i].events & POLLIN && v & (POLLIN | POLLHUP | POLLERR)) { r[fd >> 6] |= 1ull << (fd & 63); bits++; }
         if (w && hp[i].events & POLLOUT && v & (POLLOUT | POLLERR)) { w[fd >> 6] |= 1ull << (fd & 63); bits++; }
         if (e && hp[i].events & POLLPRI && v & POLLPRI) { e[fd >> 6] |= 1ull << (fd & 63); bits++; }
     }
     if (other) for (int k = 0; k < 3; k++) if (sets[k]) for (int x = 0; x < (nfds + 63) / 64; x++) { sets[k][x] |= oo[k][x]; bits += __builtin_popcountll(oo[k][x]); }
+    for (int i = 0; i < np; i++) fd_put(&gfd[i]);
     free(hp); free(gfd); free(os);
     return bits;
 }
