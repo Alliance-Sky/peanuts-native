@@ -88,6 +88,7 @@ enum { MAXOBJ = 64 };
 static ctx_t *g_ctx[MAXOBJ]; static conn_t *g_conn[MAXOBJ];
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static _Atomic uint64_t g_next_id = 1;
+static _Atomic unsigned g_tls_ok, g_tls_failed;   // the run's finished and failed handshakes (pn_online_state)
 static ctx_t *ctx_of(const void *self) {
     pthread_mutex_lock(&g_mu); ctx_t *r = NULL;
     for (int i = 0; i < MAXOBJ && !r; i++) if (g_ctx[i] && g_ctx[i]->key == self) r = g_ctx[i];
@@ -189,10 +190,10 @@ static Result handshake(conn_t *c) {
             LOG("online: ssl %llu (%s): server certificate refused (checked against %s): %s", (unsigned long long)c->id, c->host, pn_trust_how(&c->trust), why);
             c->verify = R_INTERNAL;
         }
-        c->failed = 1;
+        c->failed = 1; atomic_fetch_add(&g_tls_failed, 1);
         return c->last = R_INTERNAL;
     }
-    c->handshaken = 1;
+    c->handshaken = 1; atomic_fetch_add(&g_tls_ok, 1);
     char subj[256] = "(none)"; const mbedtls_x509_crt *crt = mbedtls_ssl_get_peer_cert(&c->ssl);
     if (crt) mbedtls_x509_dn_gets(subj, sizeof subj, &crt->subject);
     LOG("online: ssl %llu to %s: %s, %s; server certificate %s, verified by %s", (unsigned long long)c->id, c->host[0] ? c->host : "(no name)",
@@ -314,6 +315,12 @@ static void conn_free(conn_t *c) {   // no call holds it any more
     LOG("online: ssl %llu (%s) closed: sent %llu, received %llu bytes", (unsigned long long)c->id, c->host, (unsigned long long)c->tx, (unsigned long long)c->rx);
     pthread_mutex_destroy(&c->mu);
     free(c);
+}
+// How the game's connections to Nextendo stand this run, for the quick menu's Online card (Bridge.onlineState, peanuts_services.c): one finished handshake
+// is connected, failures without one are no answer (dev.peanuts.online.NextendoText.connection)
+size_t pn_online_state(char *out, size_t cap) {
+    int n = snprintf(out, cap, "tls_ok %u tls_failed %u connect_failed %u", atomic_load(&g_tls_ok), atomic_load(&g_tls_failed), pn_net_connect_failed());
+    return n < 0 ? 0 : (size_t)n;
 }
 static Result cn_destroy(const void *self) {
     conn_t *c = NULL; int now = 0;

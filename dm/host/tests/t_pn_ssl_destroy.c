@@ -1,7 +1,8 @@
 // PEANUTS: online play's nn::ssl (dm/peanuts/net/pn_ssl.c, on the vendored Mbed TLS): a Connection destroyed while the game's other threads wait in it. A reader and
 // a writer wait in the handshake to a server on 127.0.0.1 that never answers, and a Poll with no time limit beside them, which lets other calls on the
 // connection go on while it waits. Destroy ends all three (R_NO_SOCKET), and the connection is freed only after the last of them has left it. A second
-// writer waits while the first one's record is half sent. Built with the address sanitizer: a use after the free is an error, and so is a connection that is never freed (a leak at exit). Then a
+// writer waits while the first one's record is half sent, and the counters the quick menu's Online card reads count a failed handshake and a failed connect.
+// Built with the address sanitizer: a use after the free is an error, and so is a connection that is never freed (a leak at exit). Then a
 // handshake that failed stays failed. Linux only, as t_pn_net_coop.c; nothing leaves the machine
 #include "../../peanuts/net/pn_net.h"
 #include <sys/types.h>
@@ -80,6 +81,20 @@ int main(void) {
     CHECK(cn_create(&t_conn2, &t_ctx) == RES_OK && cn_host(&t_conn2, "server.test", 11) == RES_OK && cn_socket(&t_conn2, g) == RES_OK, "a second Connection");
     { char x[4]; int n = 0; Result r1 = cn_read(&t_conn2, x, &n, sizeof x), r2 = cn_read(&t_conn2, x, &n, sizeof x);
       CHECK(r1 == R_INTERNAL && r2 == R_INTERNAL, "the handshake fails, and the next call fails without trying again"); }
+    {   // the quick menu's Online card reads these counters (Bridge.onlineState): one failed handshake so far, none finished, no failed connect
+        char st[96]; pn_online_state(st, sizeof st);
+        CHECK(!strcmp(st, "tls_ok 0 tls_failed 1 connect_failed 0"), "the counters: one failed handshake (the retry is not a second one)");
+        int dead = socket(AF_INET, SOCK_STREAM, 0); struct sockaddr_in a = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)}; socklen_t l = sizeof a;
+        uint16_t closed = 0;   // a port nothing listens on: bound, its number read, then closed
+        if (dead >= 0 && !bind(dead, (struct sockaddr *)&a, sizeof a) && !getsockname(dead, (struct sockaddr *)&a, &l)) closed = ntohs(a.sin_port);
+        if (dead >= 0) close(dead);
+        int g3 = t_socket_tcp();
+        unsigned char sa[16] = {16, 2, (unsigned char)(closed >> 8), (unsigned char)closed, 127, 0, 0, 1};
+        CHECK(closed && g3 >= 0 && t_connect(g3, sa, sizeof sa) == -1, "a connect to a closed port fails");
+        pn_online_state(st, sizeof st);
+        CHECK(!strcmp(st, "tls_ok 0 tls_failed 1 connect_failed 1"), "the counters: and one failed connect");
+        if (g3 >= 0) pn_sock_close(g3);
+    }
     CHECK(cn_destroy(&t_conn2) == RES_OK, "Destroy frees it at once (no call in it)");
 
     // a second writer waits while the first one's record is half sent (Mbed TLS would finish that record with the second's call and drop the second's bytes);

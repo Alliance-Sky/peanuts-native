@@ -128,6 +128,7 @@ static _Atomic int g_fd[FD_MAX];                     // Android's descriptor + 1
 static _Atomic uint64_t g_tx[FD_MAX], g_rx[FD_MAX];  // bytes sent and received, for the close line
 static _Atomic int g_nb[FD_MAX], g_stream[FD_MAX];   // the game's socket is non-blocking (O_NONBLOCK, SOCK_NONBLOCK); a TCP socket
 static _Atomic int64_t g_rto[FD_MAX], g_sto[FD_MAX]; // SO_RCVTIMEO / SO_SNDTIMEO in ms (0: none, wait for good)
+static _Atomic unsigned g_connect_failed;            // the game's connects that failed this run (pn_online_state)
 static pthread_mutex_t g_fd_mu = PTHREAD_MUTEX_INITIALIZER;
 // A call on a game's socket holds its slot while it runs (HOST_FD: fd_get, and fd_put when the call returns). A Close that comes meanwhile frees the game's number
 // at once but only shuts Android's socket down: the calls in flight wake at its end, and the last of them closes it. Until then neither the slot nor Android's number
@@ -159,6 +160,7 @@ static void fd_put(int *g) {   // the end of fd_get's call (a cleanup: every ret
 }
 static int gone(int g, int h) { if (atomic_load(&g_fd[g]) == h + 1) return 0; errno = EBADF; return 1; }   // the game closed g while this call waited on it (sk_close)
 int pn_sock_host(int g) { return fd_host(g); }
+unsigned pn_net_connect_failed(void) { return atomic_load(&g_connect_failed); }
 int pn_sock_nonblocking(int g) { return fd_host(g) >= 0 && atomic_load(&g_nb[g]); }
 
 // ---------- Peanuts Co-op beside online play: one start with both ----------
@@ -322,15 +324,15 @@ static int sk_connect_(int g, const void *a, unsigned n) {
     char b[INET_ADDRSTRLEN]; const char *was = pn_redirected_host(s.sin_addr.s_addr);
     LOG("online: connect %d to %s:%u%s%s", g, log_ip(s.sin_addr.s_addr, b), ntohs(s.sin_port), was ? " for " : "", was ? was : "");
     if (!connect(h, (struct sockaddr *)&s, sizeof s)) return 0;
-    if (errno != EINPROGRESS) { LOG("online: connect %d: %s", g, strerror(errno)); return fail(); }
+    if (errno != EINPROGRESS) { LOG("online: connect %d: %s", g, strerror(errno)); atomic_fetch_add(&g_connect_failed, 1); return fail(); }
     if (atomic_load(&g_nb[g])) return fail();   // EINPROGRESS, as the game expects of a non-blocking socket
     int64_t to = atomic_load(&g_sto[g]);        // a blocking connect: wait for it (its timeout is SO_SNDTIMEO, as Linux's)
     int ev = pn_wait_fd(h, POLLOUT, to ? to : -1);
-    if (ev < 0) return fail();
-    if (!ev) { LOG("online: connect %d: timed out after %lld ms", g, (long long)to); return fail_with(ETIMEDOUT); }
+    if (ev < 0) { atomic_fetch_add(&g_connect_failed, 1); return fail(); }
+    if (!ev) { LOG("online: connect %d: timed out after %lld ms", g, (long long)to); atomic_fetch_add(&g_connect_failed, 1); return fail_with(ETIMEDOUT); }
     int err = 0; socklen_t el = sizeof err;
     if (getsockopt(h, SOL_SOCKET, SO_ERROR, &err, &el)) return fail();
-    if (err) { LOG("online: connect %d: %s", g, strerror(err)); return fail_with(err); }
+    if (err) { LOG("online: connect %d: %s", g, strerror(err)); atomic_fetch_add(&g_connect_failed, 1); return fail_with(err); }
     return 0;
 }
 static int sk_listen(int g, int backlog) { if (coop_fd(g)) return fail_with(ENETDOWN); HOST_FD(g, h); return listen(h, backlog) ? fail() : 0; }
