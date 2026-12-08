@@ -43,6 +43,8 @@ void nxhost_prewarm_skip(void);
 #pragma weak nxhost_input_axes
 #pragma weak nxhost_input_motion
 #pragma weak nxhost_input_touch
+#pragma weak nxhost_input_touch2
+#pragma weak nxhost_touch_tune
 #pragma weak nxhost_touch_layout
 #pragma weak nxhost_touch_controls_enable
 #pragma weak nxhost_touch_controls_set
@@ -465,6 +467,16 @@ JNIEXPORT jboolean JNICALL Java_dev_nxnative_android_Native_axes(JNIEnv *env, jc
 }
 JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_touch(JNIEnv *env, jclass cls, jint action, jint pointer, jfloat x, jfloat y) {
     (void)env; (void)cls; if (nxhost_input_touch) nxhost_input_touch(action, pointer, x, y);
+}
+// With the contact's size (getTouchMajor / the view's height); an older host takes the touch without it
+JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_touch2(JNIEnv *env, jclass cls, jint action, jint pointer, jfloat x, jfloat y, jfloat size) {
+    (void)env; (void)cls;
+    if (nxhost_input_touch2) nxhost_input_touch2(action, pointer, x, y, size);
+    else if (nxhost_input_touch) nxhost_input_touch(action, pointer, x, y);
+}
+// How the on-screen controls feel (input_android.h); an older host keeps its own
+JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_touchTune(JNIEnv *env, jclass cls, jint pair, jint diagonal, jboolean dpadSlide, jint method, jint contact) {
+    (void)env; (void)cls; if (nxhost_touch_tune) nxhost_touch_tune(pair, diagonal, dpadSlide, method, contact);
 }
 JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_touchLayout(JNIEnv *env, jclass cls, jfloat vw, jfloat vh, jfloat px, jfloat py, jfloat pw, jfloat ph) {
     (void)env; (void)cls; if (nxhost_touch_layout) nxhost_touch_layout(vw, vh, px, py, pw, ph);

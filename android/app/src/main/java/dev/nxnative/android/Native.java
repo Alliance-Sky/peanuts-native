@@ -62,6 +62,13 @@ final class Native {
     /** One pointer: MotionEvent.getActionMasked(), the pointer ID, the position divided by the view's width and height. */
     static native void touch(int action, int pointer, float x, float y);
 
+    /** The same with the contact's size: MotionEvent.getTouchMajor divided by the view's height (0: none reported). An older host takes the touch without it. */
+    static native void touch2(int action, int pointer, float x, float y, float size);
+
+    /** How the on-screen buttons and D-pad feel: two at once and D-pad diagonals in % (0-100), D-pad slide, the method (0 finger point, 1 contact area, 2 both),
+     *  the contact size in % (50-300). An older host keeps its own feel. */
+    static native void touchTune(int pair, int diagonal, boolean dpadSlide, int method, int contact);
+
     /** The view's size in pixels and the game picture's rectangle in it, normalized. */
     static native void touchLayout(float viewW, float viewH, float picX, float picY, float picW, float picH);
 
