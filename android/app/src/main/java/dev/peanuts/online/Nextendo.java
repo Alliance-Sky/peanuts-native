@@ -249,7 +249,9 @@ public final class Nextendo {
         if (game == null) return out;
         out.add(OnlineEnv.ONLINE + "=1");
         out.add(OnlineEnv.PID + "=" + NextendoJson.num(game, NextendoAccount.PID, 0));
-        out.add(OnlineEnv.TOKEN + "=" + NextendoJson.str(game, NextendoAccount.NX2, 8192));
+        String nx2 = NextendoJson.str(game, NextendoAccount.NX2, 8192);
+        out.add(OnlineEnv.TOKEN + "=" + nx2);
+        OnlineBeat.given = nx2;   // the start's token: the beats hand over a newer one
         String cc = country(c, uid);
         if (cc != null) out.add(OnlineEnv.COUNTRY + "=" + cc);
         return out;

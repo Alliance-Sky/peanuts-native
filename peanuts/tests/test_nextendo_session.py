@@ -39,7 +39,12 @@ class Sources(unittest.TestCase):
 
     def test_a_renewed_token_reaches_the_host(self):
         b = src(ONLINE / 'OnlineBeat.java')
-        self.assertIn('if (renewed != null) dev.nxnative.android.OnlineBridge.nextendoToken(renewed);', b)
+        self.assertIn('if (renewed != null) { dev.nxnative.android.OnlineBridge.nextendoToken(renewed); given = renewed; }', b)
+        self.assertIn('if (NextendoProvider.BEAT.equals(method)) extras.putString(NextendoProvider.GIVEN, given);', b, 'each beat says which token the host has')
+        self.assertIn('OnlineBeat.given = nx2;', src(ONLINE / 'Nextendo.java'), "the start's token is the first one the host has")
+        p = src(ONLINE / 'NextendoProvider.java')
+        self.assertIn('NextendoSession.beat(a, uid, arg, extras.getString(GIVEN));', p)
+        self.assertIn('catch (RuntimeException e) {', p[p.index('public Bundle call('):], 'an exception never leaves the provider: Android would log its message')
         bridge = src(APP / 'main/java/dev/nxnative/android/OnlineBridge.java')
         self.assertIn('try { Native.nextendoToken(token); } catch (UnsatisfiedLinkError e)', bridge)
         self.assertIn('static native void nextendoToken(String token);', src(APP / 'main/java/dev/nxnative/android/Native.java'))

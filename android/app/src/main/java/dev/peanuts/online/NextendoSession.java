@@ -28,30 +28,33 @@ final class NextendoSession {
     /** When a renewal was last tried, a user (the launcher's process) */
     static final Map<String, Long> TRIED = new ConcurrentHashMap<>();
 
-    /** A beat's outcome (the device session's), and the game token when this beat renewed it (for the running host), else null */
+    /** A beat's outcome (the device session's), and the kept game token when it is not the one the running host has (to hand over), else null */
     static final class Beat {
         final NextendoAccount.Outcome outcome;
         final String renewed;
         Beat(NextendoAccount.Outcome outcome, String renewed) { this.outcome = outcome; this.renewed = renewed; }
     }
 
-    /** One beat for a user playing a title online: the game token renewed first when it runs low, then the device session and presence */
-    static Beat beat(NextendoAccount a, String uid, String titleId) {
+    /** As below, for a host that has the game token kept now (the tests' long session) */
+    static Beat beat(NextendoAccount a, String uid, String titleId) { return beat(a, uid, titleId, NextendoJson.str(NextendoAccount.game(a.read(uid)), NextendoAccount.NX2, 8192)); }
+
+    /**
+     * One beat for a user playing a title online: the game token renewed first when it runs low or a 401 dropped it, then the device session and presence.
+     * given: the game token the running host has; a kept one that differs (renewed here, or by the launcher before a start) is handed over
+     */
+    static Beat beat(NextendoAccount a, String uid, String titleId, String given) {
         if (titleId == null || !titleId.matches("[0-9A-Fa-f]{16}")) return new Beat(NextendoAccount.Outcome.REFUSED, null);
-        Map<String, Object> g = NextendoAccount.game(a.read(uid));
-        if (g == null) return new Beat(NextendoAccount.Outcome.SIGNED_OUT, null);
-        String renewed = null, old = NextendoJson.str(g, NextendoAccount.NX2, 8192);
+        Map<String, Object> rec = a.read(uid), g = NextendoAccount.game(rec);
         long now = a.api.now();
-        if (NextendoJson.num(g, NextendoAccount.UNTIL, 0) - now < RENEW_IN_RUN_MS && now - TRIED.getOrDefault(uid, 0L) > RETRY_MS) {
+        boolean low = g == null || NextendoJson.num(g, NextendoAccount.UNTIL, 0) - now < RENEW_IN_RUN_MS;
+        if (low && NextendoAccount.refreshToken(rec) != null && now - TRIED.getOrDefault(uid, 0L) > RETRY_MS) {
             TRIED.put(uid, now);
-            if (a.gameToken(uid).ok()) {
-                Map<String, Object> g2 = NextendoAccount.game(a.read(uid));
-                String n = NextendoJson.str(g2, NextendoAccount.NX2, 8192);
-                if (n != null && !n.equals(old)) { renewed = n; g = g2; a.api.log.line(false, "the running game's token renewed"); }
-            }
-            if (g == null) return new Beat(NextendoAccount.Outcome.SIGNED_OUT, null);
+            if (a.gameToken(uid).ok()) g = NextendoAccount.game(a.read(uid));
         }
-        NextendoAccount.Answer h = a.once("POST", "/api/nex-session", NextendoJson.str(g, NextendoAccount.NX2, 8192), null, null);
+        if (g == null) return new Beat(NextendoAccount.Outcome.SIGNED_OUT, null);
+        String nx2 = NextendoJson.str(g, NextendoAccount.NX2, 8192), renewed = nx2 != null && !nx2.equals(given) ? nx2 : null;
+        if (renewed != null) a.api.log.line(false, "the running game's token renewed");
+        NextendoAccount.Answer h = a.once("POST", "/api/nex-session", nx2, null, null);
         if (h.code() == 401) a.dropGame(uid);
         else if (!h.ok()) a.api.log.line(true, "device session: " + h);
         if (a.granted(uid, PRESENCE)) {

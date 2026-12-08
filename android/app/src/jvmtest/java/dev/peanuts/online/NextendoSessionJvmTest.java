@@ -68,6 +68,12 @@ public final class NextendoSessionJvmTest {
             In hb = f.calls.get(f.calls.size() - 1);
             check("/api/nex-session".equals(hb.path) ? b.renewed.equals(hb.bearer) : true, "the beat goes with the new token");
             check(NextendoSession.beat(a, A, TITLE).renewed == null, "handed back once");
+            String had = NextendoJson.str(NextendoAccount.game(m.read(A)), NextendoAccount.NX2, 100);
+            check(a.gameToken(A).ok(), "the launcher renews before another start (Nextendo.prepare)");
+            NextendoSession.Beat l = NextendoSession.beat(a, A, TITLE, had);
+            check(l.renewed != null && !l.renewed.equals(had) && l.renewed.equals(NextendoJson.str(NextendoAccount.game(m.read(A)), NextendoAccount.NX2, 100)),
+                    "the launcher's renewal reaches the running game too");
+            check(NextendoSession.beat(a, A, TITLE, l.renewed).renewed == null, "once");
             runLow(m);
             f.routes.put("/api/nex-token", in -> new Out(503, "{}"));
             int calls = f.count("/api/nex-token");
@@ -116,8 +122,10 @@ public final class NextendoSessionJvmTest {
             f.routes.put("/api/nex-session", in -> new Out(401, "{}"));
             check(NextendoSession.beat(a, A, TITLE).outcome == NextendoAccount.Outcome.REFUSED, "401 with the game token");
             check(NextendoAccount.game(m.read(A)) == null && NextendoAccount.refreshToken(m.read(A)) != null, "the game token is dropped, the sign-in stays");
+            int tokens = f.count("/api/nex-token");
+            check(NextendoSession.beat(a, A, TITLE, null).renewed != null && f.count("/api/nex-token") == tokens + 1, "no game token: a new one is asked for the running game");
             calls = f.calls.size();
-            check(NextendoSession.beat(a, A, TITLE).outcome == NextendoAccount.Outcome.SIGNED_OUT && f.calls.size() == calls, "no game token: no beat until the next start");
+            check(NextendoSession.beat(a, A, TITLE).outcome == NextendoAccount.Outcome.SIGNED_OUT && f.calls.size() == calls, "refused again: not asked again within 10 minutes");
         } finally { f.stop(); }
         presence();
         renewal();
