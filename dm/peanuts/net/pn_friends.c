@@ -37,15 +37,18 @@ static size_t clean_name(char *out, const char *s) {   // out: NAME_B bytes; the
     while (o && out[o - 1] == ' ') o--;
     out[o] = 0; return o;
 }
+#define MET_LOG(what) do { static _Atomic int k; if (atomic_fetch_add(&k, 1) < 6) LOG("online: friends AddPlayHistory: %s", what); } while (0)   // never the name
 static void met(const void *other, const void *mine) {   // AddPlayHistory's names: the other player's, then the player's own
     char n[NAME_B], m[NAME_B] = "";
-    if (!other || !clean_name(n, ((const screen_name_t *)other)->name)) return;
+    if (!other || !clean_name(n, ((const screen_name_t *)other)->name)) { MET_LOG("no name left after cleaning"); return; }
     if (mine) clean_name(m, ((const screen_name_t *)mine)->name);
-    if (!strcmp(n, m)) return;
+    if (!strcmp(n, m)) { MET_LOG("the same name as the player's own: left out"); return; }
     pthread_mutex_lock(&g_met_mu);
     int seen = 0; for (int i = 0; i < g_nmet; i++) seen |= !strcmp(g_met[i], n);
     if (!seen) { if (g_nmet == MET_MAX) { memmove(g_met[0], g_met[1], sizeof g_met[0] * (MET_MAX - 1)); g_nmet--; } memcpy(g_met[g_nmet++], n, NAME_B); }
+    int now = g_nmet;
     pthread_mutex_unlock(&g_met_mu);
+    char what[64]; snprintf(what, sizeof what, "%s, %d in the list", seen ? "a name already listed" : "a name kept", now); MET_LOG(what);
 }
 int pn_online_session(void) { return atomic_load(&g_session); }
 size_t pn_online_players(char *out, size_t cap) {   // the names, one a line; a name that does not fit whole is left out
