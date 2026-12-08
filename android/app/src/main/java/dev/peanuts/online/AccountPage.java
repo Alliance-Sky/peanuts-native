@@ -13,6 +13,7 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.Switch;
 import android.widget.TextView;
 
 import java.util.List;
@@ -35,7 +36,7 @@ import dev.peanuts.users.UsersPort;
  * settings list"), on the theme's backdrop like the app's other pages. On a wide screen the passport on the left, as tall as the page part: the user's
  * picture with the globe, the Nextendo name, whose account it is, the state and the flag as pills, and Disconnect at its foot. On the right the account's
  * settings in groups, one line a row: Account (the Nextendo name, the friend code), Online play (the flag with Change, the games that play online) and
- * Friends and activity, which says Later until those features come. A phone held upright stacks them, Disconnect at the very bottom. The second screen
+ * Friends and activity (Show friends what I play, the player's own switch; the others say Later until they come). A phone held upright stacks them, Disconnect at the very bottom. The second screen
  * (the AYN Thor's) shows the user big with the ring, and the flag with Change flag (X) and Use the phone's own (Y). Disconnect asks first
  * (PUi.confirmDanger): removed here and ended at Nextendo.
  */
@@ -114,10 +115,12 @@ final class AccountPage {
         }, "pn-online-account-games").start();
         PUi.add(list, play, 6);
 
-        PUi.add(list, heading(a, "users", NextendoText.FRIENDS_AND_ACTIVITY, true), 10);
-        LinearLayout later = group(a);
-        for (String what : new String[] {NextendoText.FRIENDS, NextendoText.SHOW_PLAYING, NextendoText.PLAY_HISTORY}) laterLine(later, a, what);
-        PUi.add(list, later, 6);
+        PUi.add(list, heading(a, "users", NextendoText.FRIENDS_AND_ACTIVITY, false), 10);
+        LinearLayout social = group(a);
+        laterLine(social, a, NextendoText.FRIENDS);
+        switchLine(social, a, NextendoText.SHOW_PLAYING, Nextendo.showPlaying(a, uid), on -> Nextendo.showPlaying(a, uid, on));
+        laterLine(social, a, NextendoText.PLAY_HISTORY);
+        PUi.add(list, social, 6);
 
         // ---- Disconnect, at the passport's foot (wide) or the very bottom (a phone), after a question ----
         PUi.Action disconnect = PUi.action(a, 0, NextendoText.DISCONNECT, PUi.Kind.DANGER, Feel.button(v ->
@@ -282,6 +285,33 @@ final class AccountPage {
         row.setFocusable(true);
         row.setClickable(true);
         row.setOnClickListener(click);
+    }
+
+    /** A line with a switch: its name on the left, the switch on the right; the whole line flips it (one stop for the D-pad) */
+    private static void switchLine(LinearLayout card, Context c, String label, boolean on, java.util.function.Consumer<Boolean> changed) {
+        if (card.getChildCount() > 0) card.addView(rule(c));
+        LinearLayout r = PUi.row(c);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setMinimumHeight(PUi.dp(c, 38));
+        r.setPadding(PUi.dp(c, 14), PUi.dp(c, 2), PUi.dp(c, 8), PUi.dp(c, 2));
+        r.addView(PUi.text(c, label, 15, R.color.bn_text, 600), PUi.weight());
+        Switch s = new Switch(c);
+        s.setChecked(on);
+        s.setClickable(false);   // the line takes the press
+        s.setFocusable(false);
+        s.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        r.addView(s, PUi.wrap());
+        r.setBackground(ThemeParts.pressable(c, ThemeParts.Part.ROW, Color.TRANSPARENT, PUi.dp(c, 14), 0, 0));
+        r.setFocusable(true);
+        r.setClickable(true);
+        r.setContentDescription(label);
+        r.setStateDescription(on ? NextendoText.ON : NextendoText.OFF);
+        r.setOnClickListener(Feel.row(v -> {
+            s.setChecked(!s.isChecked());
+            r.setStateDescription(s.isChecked() ? NextendoText.ON : NextendoText.OFF);
+            changed.accept(s.isChecked());
+        }));
+        card.addView(r, PUi.fill());
     }
 
     /** A feature still to come: its name faded and Later, nothing to press */

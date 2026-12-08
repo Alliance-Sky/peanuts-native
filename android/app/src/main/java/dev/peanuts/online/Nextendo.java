@@ -41,7 +41,7 @@ public final class Nextendo {
     private Nextendo() {}
 
     static final String TAG = "peanuts-online";
-    static final String BASE = "https://nextendo.network", SCOPES = NextendoAccount.MATCHMAKING + " " + NextendoAccount.IDENTITY;   // presence comes back with the player's "Show friends what I play" switch
+    static final String BASE = "https://nextendo.network", SCOPES = NextendoAccount.MATCHMAKING + " " + NextendoAccount.IDENTITY + " " + NextendoSession.PRESENCE;
     private static final String CLIENT_ID = dev.nxnative.android.BuildConfig.NEXTENDO_CLIENT_ID;
     private static final int BROWSER_MS = 5 * 60_000;
     private static final long RENEW_BELOW_MS = 12 * 3600_000L;
@@ -124,6 +124,13 @@ public final class Nextendo {
         if (!user(uid)) return;
         try { core(c).update(uid, false, r -> { if (cc != null && cc.matches("[A-Z]{2}")) r.put(NextendoAccount.COUNTRY, cc); else r.remove(NextendoAccount.COUNTRY); }); }
         catch (IOException e) { Log.w(TAG, "flag not kept: " + e.getClass().getSimpleName()); }
+    }
+    /** The user's switch Show friends what I play (presence while a game plays online, NextendoSession): on until the player turns it off */
+    public static boolean showPlaying(Context c, String uid) { return NextendoSession.showPlaying(NextendoStore.read(c, uid)); }
+    public static void showPlaying(Context c, String uid, boolean on) {
+        if (!user(uid)) return;
+        try { core(c).update(uid, false, r -> { if (on) r.remove(NextendoSession.SHOW_PLAYING); else r.put(NextendoSession.SHOW_PLAYING, false); }); }
+        catch (IOException e) { Log.w(TAG, "the switch is not kept: " + e.getClass().getSimpleName()); }
     }
     /** The phone's country: its SIM's, else the mobile network's, else the region setting's (roaming keeps the home flag) */
     public static String phoneCountry(Context c) {

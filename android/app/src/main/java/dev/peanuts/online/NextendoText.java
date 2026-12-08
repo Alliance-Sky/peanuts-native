@@ -78,6 +78,8 @@ public final class NextendoText {
     }
     public static final String ASK_SMALL = "Local play with friends needs no account. You can connect later under Users.";
     public static final String LATER = "Later";
+    /** A switch's state, as TalkBack says it */
+    public static final String ON = "On", OFF = "Off";
 
     // ---- Nextendo's notice, once on this device before the first sign-in (Nextendo.CONSENT in the text rules) ----
     public static final String NOTICE_TITLE = "Online play with Nextendo";

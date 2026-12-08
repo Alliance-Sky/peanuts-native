@@ -37,6 +37,14 @@ class Sources(unittest.TestCase):
         self.assertIn('(last != 0 && now - last < NextendoSession.EVERY_MS)', b)
         self.assertIn('static final long EVERY_MS = 60_000;', src(ONLINE / 'NextendoSession.java'))
 
+    def test_the_players_switch(self):
+        s = src(ONLINE / 'NextendoSession.java')
+        self.assertIn('if (a.granted(uid, PRESENCE) && showPlaying(a.read(uid))) {', s, "presence only while the player's switch is on")
+        self.assertIn('static boolean showPlaying(Map<String, Object> rec) { return !Boolean.FALSE.equals(rec == null ? null : rec.get(SHOW_PLAYING)); }', s,
+                      'on until the player turns it off')
+        p = src(ONLINE / 'AccountPage.java')
+        self.assertIn('switchLine(social, a, NextendoText.SHOW_PLAYING, Nextendo.showPlaying(a, uid), on -> Nextendo.showPlaying(a, uid, on));', p)
+
     def test_a_renewed_token_reaches_the_host(self):
         b = src(ONLINE / 'OnlineBeat.java')
         self.assertIn('if (renewed != null) { dev.nxnative.android.OnlineBridge.nextendoToken(renewed); given = renewed; }', b)

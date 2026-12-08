@@ -35,6 +35,12 @@ public final class NextendoSessionJvmTest {
             check("/api/presence".equals(p.path) && acc.access.containsKey(p.bearer), "presence with the access token");
             java.util.Map<String, Object> body = NextendoJson.object(p.body);
             check(NextendoJson.num(body, "status", -1) == 2 && TITLE.equals(NextendoJson.str(body, "app_id", 16)) && "emulator".equals(NextendoJson.str(body, "platform", 16)), "playing the title: " + p.body);
+            a.update(A, false, r -> r.put(NextendoSession.SHOW_PLAYING, false));
+            int before = f.count("/api/presence");
+            check(NextendoSession.beat(a, A, TITLE).outcome == NextendoAccount.Outcome.OK && f.count("/api/presence") == before, "the player's switch off: the device session, no presence");
+            a.update(A, false, r -> r.remove(NextendoSession.SHOW_PLAYING));
+            NextendoSession.beat(a, A, TITLE);
+            check(f.count("/api/presence") == before + 1, "on again: presence again");
             check(NextendoSession.end(a, A) == NextendoAccount.Outcome.OK, "the end");
             In off = f.calls.get(f.calls.size() - 1);
             check("/api/presence".equals(off.path) && NextendoJson.num(NextendoJson.object(off.body), "status", -1) == 0 && NextendoJson.str(NextendoJson.object(off.body), "app_id", 16) == null, "offline at once");
