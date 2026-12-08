@@ -109,6 +109,31 @@ class Sources(unittest.TestCase):
         self.assertRegex(ids[0], r'^nxc_[A-Za-z0-9_-]{4,64}$')
         self.assertIn('\n/android/app/nextendo-client-id @igawa6 @davdxpx\n', src(ROOT / '.github/CODEOWNERS'), 'only the listed accounts change it')
 
+    def test_sign_in_back_in_front(self):
+        n = src(ONLINE / 'Nextendo.java')
+        run = n[n.index('    private static String runSignIn('):]
+        run = run[:run.index('\n    }\n')]
+        self.assertLess(run.index('si.await('), run.index('toFront(a);'))
+        self.assertLess(run.index('toFront(a);'), run.index('exchangeInFront('), 'Android 15+ cuts the network behind the browser: Peanuts comes back before the code is spent')
+        self.assertNotIn('acct.exchange(', run, 'only through exchangeInFront')
+        ex = n[n.index('    private static NextendoAccount.Answer exchangeInFront('):]
+        ex = ex[:ex.index('\n    }\n')]
+        self.assertLess(ex.index('while (!inFront() && System.currentTimeMillis() < front) pause(250);'), ex.index('acct.exchange('), 'waits for the front first')
+        self.assertIn('if (t.outcome != NextendoAccount.Outcome.NETWORK || System.currentTimeMillis() > retry) return t;', ex, 'asked again only while no network, for a while')
+        self.assertIn('i.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND', n)
+        # Back to Peanuts: a browser opens only a BROWSABLE activity; MainActivity takes commands in its extras, so a stand-in brings it up with nothing passed on
+        self.assertIn('String back = "intent://back#Intent;scheme=" + pkg + ";package=" + pkg + ";end";', n)
+        m = src(APP / 'main/AndroidManifest.xml')
+        a = m[m.index('<activity android:name="dev.peanuts.online.SignInBack"'):]
+        a = a[:a.index('</activity>')]
+        for line in ('<category android:name="android.intent.category.BROWSABLE" />', '<data android:scheme="${applicationId}" android:host="back" />',
+                     'android:exported="true"', 'android:theme="@android:style/Theme.NoDisplay"'):
+            self.assertIn(line, a)
+        back = src(ONLINE / 'SignInBack.java')
+        self.assertIn('new Intent(this, dev.nxnative.android.MainActivity.class)', back)
+        self.assertNotIn('getIntent()', back, 'nothing of the link reaches MainActivity')
+        self.assertNotIn('putExtra', back)
+
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
 class Jvm(unittest.TestCase):

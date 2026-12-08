@@ -1,6 +1,7 @@
 package dev.peanuts.online;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.Application;
 import android.content.Context;
 import android.content.Intent;
@@ -255,7 +256,8 @@ public final class Nextendo {
             signing = null;
             String ended = answer.why;
             if (answer.code == null) { Log.i(TAG, "sign-in ended without a code: " + ended); return ended; }
-            NextendoAccount.Answer t = acct.exchange(uid, started, answer.code, si.redirect, si.verifier, SCOPES);
+            toFront(a);   // Android 15 and later cut the network of an app behind the browser: Peanuts comes back before the code is spent
+            NextendoAccount.Answer t = exchangeInFront(acct, uid, started, answer.code, si.redirect, si.verifier);
             if (t.outcome == NextendoAccount.Outcome.SIGNED_OUT) return NextendoSignIn.CANCELLED;
             if (!t.ok()) return t.outcome == NextendoAccount.Outcome.WAITING || t.outcome == NextendoAccount.Outcome.NETWORK
                     || t.outcome == NextendoAccount.Outcome.UNAVAILABLE ? NETWORK : NO_TOKENS;
@@ -268,9 +270,48 @@ public final class Nextendo {
         return g.ok() ? null : NO_GAME_TOKEN + ":" + g.outcome.name();
     }
 
-    /** The browser's page at the end: what happened, in Peanuts' look, and Back to Peanuts (a link to the app's own launcher entry, for the player's tap) */
+    /** How long the code waits for Peanuts to be in front (the player may come back by hand), then how long a connection that could not go out is tried again */
+    static final long FRONT_MS = 60_000, NETWORK_RETRY_MS = 10_000;
+
+    /** Peanuts to the front over the sign-in's tab (a Custom Tab sits in Peanuts' own task, so this may start it from behind the browser) */
+    private static void toFront(Activity a) {
+        UI.post(() -> {
+            try { a.startActivity(new Intent(a, a.getClass()).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)); }
+            catch (RuntimeException e) { Log.w(TAG, "back to the app: " + e.getClass().getSimpleName()); }
+        });
+    }
+
+    /** Whether this process is in front: only then may it reach the network on Android 15 and later */
+    private static boolean inFront() {
+        ActivityManager.RunningAppProcessInfo i = new ActivityManager.RunningAppProcessInfo();
+        ActivityManager.getMyMemoryState(i);
+        return i.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND;
+    }
+
+    /**
+     * The code exchange once Peanuts is in front (waiting up to FRONT_MS for it), asked again on NETWORK for up to NETWORK_RETRY_MS while the network
+     * comes back: a blocked connect sends nothing, so the code is still unused
+     */
+    private static NextendoAccount.Answer exchangeInFront(NextendoAccount acct, String uid, long started, String code, String redirect, String verifier) {
+        long front = System.currentTimeMillis() + FRONT_MS;
+        while (!inFront() && System.currentTimeMillis() < front) pause(250);
+        long retry = System.currentTimeMillis() + NETWORK_RETRY_MS;
+        while (true) {
+            NextendoAccount.Answer t = acct.exchange(uid, started, code, redirect, verifier, SCOPES);
+            if (t.outcome != NextendoAccount.Outcome.NETWORK || System.currentTimeMillis() > retry) return t;
+            Log.i(TAG, "the code exchange: no network yet, asked again");
+            pause(500);
+        }
+    }
+
+    private static void pause(long ms) { try { Thread.sleep(ms); } catch (InterruptedException e) { Thread.currentThread().interrupt(); } }
+
+    /**
+     * The browser's page at the end: what happened, in Peanuts' look, and Back to Peanuts (for the player's tap: SignInBack, the one activity a browser may
+     * open, by the app's own scheme; it only brings Peanuts up)
+     */
     static String page(boolean ok, String pkg) {
-        String back = "intent:#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;package=" + pkg + ";end";
+        String back = "intent://back#Intent;scheme=" + pkg + ";package=" + pkg + ";end";
         return "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
                 + "<title>Peanuts</title><style>html,body{height:100%;margin:0}body{display:flex;align-items:center;justify-content:center;"
                 + "background:#14110d;color:#f4eedf;font:16px/1.5 system-ui,sans-serif}div{max-width:26em;padding:2em;text-align:center}"
