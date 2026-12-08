@@ -120,7 +120,7 @@ final class AccountPage {
         PUi.add(list, heading(a, "users", NextendoText.FRIENDS_AND_ACTIVITY, false), 10);
         LinearLayout social = group(a);
         line(social, a, NextendoText.FRIENDS, null, Feel.row(v -> FriendsPage.open(a, uid, u.name)));
-        switchLine(social, a, NextendoText.SHOW_PLAYING, Nextendo.showPlaying(a, uid), on -> Nextendo.showPlaying(a, uid, on));
+        switchLine(social, a, NextendoText.SHOW_PLAYING, Nextendo.showPlaying(a, uid), on -> Nextendo.showPlaying(a, uid, on));   // not kept: it goes back
         line(social, a, NextendoText.PLAY_HISTORY, null, Feel.row(v -> HistoryPage.open(a, uid, u.name)));
         PUi.add(list, social, 6);
 
@@ -301,8 +301,8 @@ final class AccountPage {
         row.setOnClickListener(click);
     }
 
-    /** A line with a switch: its name on the left, the switch on the right; the whole line flips it (one stop for the D-pad) */
-    private static void switchLine(LinearLayout card, Context c, String label, boolean on, java.util.function.Consumer<Boolean> changed) {
+    /** A line with a switch: its name on the left, the switch on the right; the whole line flips it (one stop for the D-pad); kept false: it goes back */
+    private static void switchLine(LinearLayout card, Context c, String label, boolean on, java.util.function.Predicate<Boolean> kept) {
         if (card.getChildCount() > 0) card.addView(rule(c));
         LinearLayout r = PUi.row(c);
         r.setGravity(Gravity.CENTER_VERTICAL);
@@ -321,9 +321,10 @@ final class AccountPage {
         r.setContentDescription(label);
         r.setStateDescription(on ? NextendoText.ON : NextendoText.OFF);
         r.setOnClickListener(Feel.row(v -> {
-            s.setChecked(!s.isChecked());
-            r.setStateDescription(s.isChecked() ? NextendoText.ON : NextendoText.OFF);
-            changed.accept(s.isChecked());
+            boolean to = !s.isChecked();
+            if (!kept.test(to)) { Feel.refused(c); dev.peanuts.ui.Toasts.makeText(c, NextendoText.NOT_KEPT, android.widget.Toast.LENGTH_SHORT).show(); return; }
+            s.setChecked(to);
+            r.setStateDescription(to ? NextendoText.ON : NextendoText.OFF);
         }));
         card.addView(r, PUi.fill());
     }

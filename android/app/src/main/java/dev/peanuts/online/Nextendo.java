@@ -128,10 +128,11 @@ public final class Nextendo {
     }
     /** The user's switch Show friends what I play (presence while a game plays online, NextendoSession): on until the player turns it off */
     public static boolean showPlaying(Context c, String uid) { return NextendoSession.showPlaying(NextendoStore.read(c, uid)); }
-    public static void showPlaying(Context c, String uid, boolean on) {
-        if (!user(uid)) return;
-        try { core(c).update(uid, false, r -> { if (on) r.remove(NextendoSession.SHOW_PLAYING); else r.put(NextendoSession.SHOW_PLAYING, false); }); }
-        catch (IOException e) { Log.w(TAG, "the switch is not kept: " + e.getClass().getSimpleName()); }
+    /** false when it was not kept (the switch goes back) */
+    public static boolean showPlaying(Context c, String uid, boolean on) {
+        if (!user(uid)) return false;
+        try { return core(c).update(uid, false, r -> { if (on) r.remove(NextendoSession.SHOW_PLAYING); else r.put(NextendoSession.SHOW_PLAYING, false); }); }
+        catch (IOException e) { Log.w(TAG, "the switch is not kept: " + e.getClass().getSimpleName()); return false; }
     }
     /** The phone's country: its SIM's, else the mobile network's, else the region setting's (roaming keeps the home flag) */
     public static String phoneCountry(Context c) {

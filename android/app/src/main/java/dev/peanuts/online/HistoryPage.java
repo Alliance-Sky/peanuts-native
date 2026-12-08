@@ -58,7 +58,8 @@ final class HistoryPage {
         long now = System.currentTimeMillis();
         LinearLayout card = PUi.listCard(a);
         for (NextendoHistory.Played g : sorted) {
-            String when = g.lastPlayed <= 0 ? null : DateUtils.getRelativeTimeSpanString(g.lastPlayed * 1000L, now, DateUtils.DAY_IN_MILLIS).toString();
+            long ms = g.lastPlayed * 1000L;   // Nextendo sends seconds
+            String when = g.lastPlayed <= 0 ? null : NextendoText.lastPlayed((now - ms) / DateUtils.DAY_IN_MILLIS, java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(new java.util.Date(ms)));
             card.addView(row(a, g.name == null ? g.titleId : g.name, NextendoText.playedLine(g.seconds, when)), PUi.fill());
         }
         PUi.add(body, card, 0);

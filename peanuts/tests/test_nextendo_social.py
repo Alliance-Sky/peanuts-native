@@ -40,7 +40,7 @@ class Sources(unittest.TestCase):
         self.assertIn('if (danger) { PUi.confirmDanger(a, title, text == null ? "" : text, yes, go); return; }', f, 'remove, block and decline ask in the danger colour')
         self.assertIn('new Thread(() -> {\n            NextendoAccount.Answer r = change.apply(Nextendo.core(app));', f, 'writes off the UI thread')
         self.assertIn('NextendoAccount.Answer l = NextendoFriends.lists(acct, uid);', f)
-        self.assertIn('boolean signIn = r.outcome == NextendoAccount.Outcome.NOT_GRANTED || r.outcome == NextendoAccount.Outcome.SIGN_IN_AGAIN;', f,
+        self.assertIn('boolean scope = r.outcome == NextendoAccount.Outcome.NOT_GRANTED, signIn = scope || r.outcome == NextendoAccount.Outcome.SIGN_IN_AGAIN;', f,
                       'a sign-in from before Friends: Sign in again')
         self.assertIn('line(social, a, NextendoText.FRIENDS, null, Feel.row(v -> FriendsPage.open(a, uid, u.name)));', src(ONLINE / 'AccountPage.java'))
         self.assertIn('+ " " + NextendoFriends.SCOPE', src(ONLINE / 'Nextendo.java'), 'the friends scope comes in with its page')
@@ -49,7 +49,7 @@ class Sources(unittest.TestCase):
         h = src(ONLINE / 'HistoryPage.java')
         self.assertIn('NextendoAccount.Answer r = NextendoHistory.mine(Nextendo.core(app), uid);', h)
         self.assertIn('sorted.sort((x, y) -> Long.compare(y.lastPlayed, x.lastPlayed));   // newest first', h)
-        self.assertIn('DateUtils.getRelativeTimeSpanString(g.lastPlayed * 1000L, now, DateUtils.DAY_IN_MILLIS)', h, "Nextendo's last_played is in seconds")
+        self.assertIn('long ms = g.lastPlayed * 1000L;   // Nextendo sends seconds', h)
         self.assertIn('if (!r.ok()) { FriendsPage.trouble(a, body, uid, r, again); return; }', h)
         self.assertIn('line(social, a, NextendoText.PLAY_HISTORY, null, Feel.row(v -> HistoryPage.open(a, uid, u.name)));', src(ONLINE / 'AccountPage.java'))
         self.assertIn('+ " " + NextendoHistory.SCOPE', src(ONLINE / 'Nextendo.java'), 'the history scope comes in with its page')
@@ -61,6 +61,19 @@ class Sources(unittest.TestCase):
         self.assertIn('.setNegativeButton(NextendoText.NOT_NOW, null)', p, "Not now keeps the profile's own flag")
         self.assertIn('SignInPage.pickFlag(a, uid, picked[0])', p)
         self.assertIn('+ " " + NextendoProfile.SCOPE', src(ONLINE / 'Nextendo.java'), 'the profil scope comes in with its question')
+
+    def test_review_fixes(self):
+        f = src(ONLINE / 'FriendsPage.java')
+        self.assertIn('Runnable go = () -> {\n            keepFocus(body);\n            ring(a, body);\n            change(a, kind, change, ok -> again.run());', f,
+                      'one change at a time: the ring takes the lists place until they are read again')
+        self.assertIn('if (back == null || !back.requestFocus()) add.requestFocus();', f, 'the focus comes back to the same player')
+        self.assertIn('.setPositiveButton(NextendoText.CONTINUE, null)', f, 'a wrong friend code keeps the dialog and the text')
+        p = src(ONLINE / 'AccountPage.java')
+        self.assertIn('if (!kept.test(to)) {', p, 'a switch that was not kept goes back')
+        self.assertIn('try { return core(c).update(uid, false,', src(ONLINE / 'Nextendo.java'))
+        a = src(ONLINE / 'OnlineArea.java')
+        self.assertIn('String key = uid + " " + Nextendo.username(a, uid);', a, 'the game page keeps friends per Nextendo account')
+        self.assertIn('if (again != null && !a.isFinishing() && !a.isDestroyed()) again.run();', a)
 
     def test_a_friend_code_as_typed(self):
         f = src(ONLINE / 'FriendsPage.java')

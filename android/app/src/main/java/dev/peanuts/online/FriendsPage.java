@@ -52,10 +52,7 @@ final class FriendsPage {
 
     /** Nextendo's lists, read off the UI thread (a ring meanwhile), then laid out */
     private static void load(Activity a, LinearLayout body, String uid, Runnable again) {
-        body.removeAllViews();
-        ProgressBar ring = PUi.progress(a);
-        ring.setIndeterminate(true);
-        body.addView(ring, PUi.wrap());
+        ring(a, body);
         Context app = a.getApplicationContext();
         new Thread(() -> {
             NextendoAccount acct = Nextendo.core(app);
@@ -70,13 +67,29 @@ final class FriendsPage {
         }, "pn-online-friends").start();
     }
 
+    /** The page's ring in place of its lists (a read, or a change on its way: nothing else to press meanwhile) */
+    private static void ring(Activity a, LinearLayout body) {
+        body.removeAllViews();
+        ProgressBar ring = PUi.progress(a);
+        ring.setIndeterminate(true);
+        body.addView(ring, PUi.wrap());
+    }
+
+    /** The player whose row has the focus (its PID), kept on the page's body while the lists are read again */
+    private static void keepFocus(LinearLayout body) {
+        View v = body.findFocus();
+        while (v != null && v != body && !(v.getTag() instanceof Long)) v = v.getParent() instanceof View ? (View) v.getParent() : null;
+        body.setTag(v != null && v != body ? v.getTag() : null);
+    }
+
     /** No lists: why, and the way out (sign in again for a sign-in without the page's scope, else Try again); HistoryPage's too */
     static void trouble(Activity a, LinearLayout body, String uid, NextendoAccount.Answer r, Runnable again) {
         Log.i(TAG, "friends: " + r.outcome);
         LinearLayout card = PUi.card(a);
-        boolean signIn = r.outcome == NextendoAccount.Outcome.NOT_GRANTED || r.outcome == NextendoAccount.Outcome.SIGN_IN_AGAIN;
-        if (signIn) card.addView(PUi.text(a, NextendoText.NEEDS_SIGN_IN, 17, R.color.bn_text, 700));
-        PUi.add(card, PUi.body(a, signIn ? NextendoText.NEEDS_SIGN_IN_TEXT : NextendoText.trouble(r.outcome.name(), r.code(), NextendoText.TROUBLE_LIST)), signIn ? 6 : 0);
+        boolean scope = r.outcome == NextendoAccount.Outcome.NOT_GRANTED, signIn = scope || r.outcome == NextendoAccount.Outcome.SIGN_IN_AGAIN;
+        if (scope) card.addView(PUi.text(a, NextendoText.NEEDS_SIGN_IN, 17, R.color.bn_text, 700));
+        String text = scope ? NextendoText.NEEDS_SIGN_IN_TEXT : signIn ? NextendoText.SIGN_IN_RAN_OUT : NextendoText.trouble(r.outcome.name(), r.code(), NextendoText.TROUBLE_LIST);
+        PUi.add(card, PUi.body(a, text), scope ? 6 : 0);
         View out = PUi.button(a, signIn ? NextendoText.SIGN_IN_AGAIN : NextendoText.TRY_AGAIN, PUi.Kind.PRIMARY, Feel.button(v -> {
             if (!signIn) { again.run(); return; }
             Nextendo.signIn(a, uid, why -> {
@@ -94,7 +107,7 @@ final class FriendsPage {
         top.setGravity(Gravity.CENTER_VERTICAL);
         String mine = Nextendo.friendCode(a, uid);
         top.addView(PUi.small(a, mine == null ? "" : NextendoText.yourCode(mine)), PUi.weight());
-        View add = PUi.button(a, NextendoText.ADD_FRIEND, PUi.Kind.PRIMARY, Feel.button(v -> addFriend(a, uid, again)));
+        View add = PUi.button(a, NextendoText.ADD_FRIEND, PUi.Kind.PRIMARY, Feel.button(v -> addFriend(a, body, uid, again)));
         top.addView(add, PUi.wrap());
         PUi.add(body, top, 0);
 
@@ -103,11 +116,12 @@ final class FriendsPage {
             LinearLayout card = PUi.listCard(a);
             for (NextendoFriends.Person x : l.requests) {
                 LinearLayout r = row(a, x, NextendoText.WANTS_TO_BE_FRIENDS);
+                r.setTag(x.pid);
                 String n = x.shown();
-                r.addView(PUi.button(a, NextendoText.ACCEPT, PUi.Kind.PRIMARY, Feel.button(v -> onConfirm(a, NextendoText.acceptTitle(n), null, NextendoText.ACCEPT, false, acct -> NextendoFriends.act(acct, uid, NextendoFriends.ACCEPT, x.pid, new Confirmed(NextendoFriends.ACCEPT, x.pid, null)), again))), PUi.wrap());
+                r.addView(PUi.button(a, NextendoText.ACCEPT, PUi.Kind.PRIMARY, Feel.button(v -> onConfirm(a, body, NextendoText.acceptTitle(n), null, NextendoText.ACCEPT, false, acct -> NextendoFriends.act(acct, uid, NextendoFriends.ACCEPT, x.pid, new Confirmed(NextendoFriends.ACCEPT, x.pid, null)), again))), PUi.wrap());
                 LinearLayout.LayoutParams dl = PUi.wrap();
                 dl.leftMargin = PUi.dp(a, 8);
-                r.addView(PUi.button(a, NextendoText.DECLINE, PUi.Kind.TONAL, Feel.button(v -> onConfirm(a, NextendoText.declineTitle(n), null, NextendoText.DECLINE, true, acct -> NextendoFriends.act(acct, uid, NextendoFriends.DECLINE, x.pid, new Confirmed(NextendoFriends.DECLINE, x.pid, null)), again))), dl);
+                r.addView(PUi.button(a, NextendoText.DECLINE, PUi.Kind.TONAL, Feel.button(v -> onConfirm(a, body, NextendoText.declineTitle(n), null, NextendoText.DECLINE, true, acct -> NextendoFriends.act(acct, uid, NextendoFriends.DECLINE, x.pid, new Confirmed(NextendoFriends.DECLINE, x.pid, null)), again))), dl);
                 card.addView(r, PUi.fill());
             }
             PUi.add(body, card, 6);
@@ -126,11 +140,12 @@ final class FriendsPage {
             LinearLayout card = PUi.listCard(a);
             for (NextendoFriends.Person x : sorted) {
                 LinearLayout r = row(a, x, line(x));
+                r.setTag(x.pid);
                 if (x.favorite) r.addView(PUi.chip(a, NextendoText.FAVORITE), PUi.wrap());
                 r.setFocusable(true);
                 r.setClickable(true);
                 r.setBackground(dev.peanuts.ui.ThemeParts.pressable(a, dev.peanuts.ui.ThemeParts.Part.ROW, android.graphics.Color.TRANSPARENT, PUi.dp(a, 14), 0, 0));
-                r.setOnClickListener(Feel.row(v -> friend(a, uid, x, again)));
+                r.setOnClickListener(Feel.row(v -> friend(a, body, uid, x, again)));
                 card.addView(r, PUi.fill());
             }
             PUi.add(body, card, 6);
@@ -149,32 +164,36 @@ final class FriendsPage {
             LinearLayout card = PUi.listCard(a);
             for (NextendoFriends.Person x : blocked) {
                 LinearLayout r = row(a, x, null);
+                r.setTag(x.pid);
                 String n = x.shown();
-                r.addView(PUi.button(a, NextendoText.UNBLOCK, PUi.Kind.TONAL, Feel.button(v -> onConfirm(a, NextendoText.unblockTitle(n), null, NextendoText.UNBLOCK, false, acct -> NextendoFriends.act(acct, uid, NextendoFriends.UNBLOCK, x.pid, new Confirmed(NextendoFriends.UNBLOCK, x.pid, null)), again))), PUi.wrap());
+                r.addView(PUi.button(a, NextendoText.UNBLOCK, PUi.Kind.TONAL, Feel.button(v -> onConfirm(a, body, NextendoText.unblockTitle(n), null, NextendoText.UNBLOCK, false, acct -> NextendoFriends.act(acct, uid, NextendoFriends.UNBLOCK, x.pid, new Confirmed(NextendoFriends.UNBLOCK, x.pid, null)), again))), PUi.wrap());
                 card.addView(r, PUi.fill());
             }
             PUi.add(body, card, 6);
         }
-        add.requestFocus();
+        Object kept = body.getTag();   // after a change: the same player's row (a request now a friend), else Add a friend
+        body.setTag(null);
+        View back = kept == null ? null : body.findViewWithTag(kept);
+        if (back == null || !back.requestFocus()) add.requestFocus();
     }
 
     /** A friend's choice: Favorite (or no longer), Remove friend, Block; each asks first */
-    private static void friend(Activity a, String uid, NextendoFriends.Person x, Runnable again) {
+    private static void friend(Activity a, LinearLayout body, String uid, NextendoFriends.Person x, Runnable again) {
         String n = x.shown();
         boolean fav = !x.favorite;
         String[] items = {fav ? NextendoText.MAKE_FAVORITE : NextendoText.NOT_FAVORITE, NextendoText.REMOVE_FRIEND, NextendoText.BLOCK};
         AlertDialog d = new AlertDialog.Builder(a).setTitle(n).setItems(items, (dd, w) -> {
             Feel.picked(dd);
-            if (w == 0) onConfirm(a, NextendoText.favoriteTitle(n, fav), null, items[0], false, acct -> NextendoFriends.favorite(acct, uid, x.pid, fav, new Confirmed(NextendoFriends.FAVORITE, x.pid, fav)), again);
-            else if (w == 1) onConfirm(a, NextendoText.removeTitle(n), NextendoText.removeText(n), NextendoText.REMOVE_FRIEND, true, acct -> NextendoFriends.act(acct, uid, NextendoFriends.REMOVE, x.pid, new Confirmed(NextendoFriends.REMOVE, x.pid, null)), again);
-            else onConfirm(a, NextendoText.blockTitle(n), NextendoText.blockText(n), NextendoText.BLOCK, true, acct -> NextendoFriends.act(acct, uid, NextendoFriends.BLOCK, x.pid, new Confirmed(NextendoFriends.BLOCK, x.pid, null)), again);
+            if (w == 0) onConfirm(a, body, NextendoText.favoriteTitle(n, fav), null, items[0], false, acct -> NextendoFriends.favorite(acct, uid, x.pid, fav, new Confirmed(NextendoFriends.FAVORITE, x.pid, fav)), again);
+            else if (w == 1) onConfirm(a, body, NextendoText.removeTitle(n), NextendoText.removeText(n), NextendoText.REMOVE_FRIEND, true, acct -> NextendoFriends.act(acct, uid, NextendoFriends.REMOVE, x.pid, new Confirmed(NextendoFriends.REMOVE, x.pid, null)), again);
+            else onConfirm(a, body, NextendoText.blockTitle(n), NextendoText.blockText(n), NextendoText.BLOCK, true, acct -> NextendoFriends.act(acct, uid, NextendoFriends.BLOCK, x.pid, new Confirmed(NextendoFriends.BLOCK, x.pid, null)), again);
         }).setNegativeButton("Cancel", null).create();
         Feel.dialog(d);
         d.show();
     }
 
     /** Add a friend: the friend's code (with or without its dashes), then the question before the request goes */
-    private static void addFriend(Activity a, String uid, Runnable again) {
+    private static void addFriend(Activity a, LinearLayout body, String uid, Runnable again) {
         EditText f = new EditText(a);
         f.setSingleLine(true);
         f.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
@@ -185,11 +204,13 @@ final class FriendsPage {
         box.setOrientation(LinearLayout.VERTICAL);
         box.addView(f);
         PUi.add(box, PUi.small(a, NextendoText.FRIEND_CODE_LINE), 8);
-        AlertDialog d = PUi.sheet(a, NextendoText.ADD_FRIEND, box).setPositiveButton(NextendoText.CONTINUE, Feel.confirm((x, w) -> {
+        AlertDialog d = PUi.sheet(a, NextendoText.ADD_FRIEND, box).setPositiveButton(NextendoText.CONTINUE, null).setNegativeButton("Cancel", null).create();
+        d.setOnShowListener(x -> d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(Feel.button(v -> {   // its own press: a wrong code keeps the dialog and the text
             String code = friendCode(f.getText().toString());
             if (code == null) { Feel.refused(a); Toasts.makeText(a, NextendoText.CODE_FORM, Toast.LENGTH_LONG).show(); return; }
-            onConfirm(a, NextendoText.sendTitle(code), null, NextendoText.SEND_REQUEST, false, NextendoText.TROUBLE_REQUEST, acct -> NextendoFriends.send(acct, uid, code, new Confirmed(NextendoFriends.SEND, 0, code)), again);
-        })).setNegativeButton("Cancel", null).create();
+            d.dismiss();
+            onConfirm(a, body, NextendoText.sendTitle(code), null, NextendoText.SEND_REQUEST, false, NextendoText.TROUBLE_REQUEST, acct -> NextendoFriends.send(acct, uid, code, new Confirmed(NextendoFriends.SEND, 0, code)), again);
+        })));
         f.setOnEditorActionListener((v, action, e) -> {   // the keyboard's Done (or Enter) is Continue
             boolean enter = e != null && e.getKeyCode() == android.view.KeyEvent.KEYCODE_ENTER && e.getAction() == android.view.KeyEvent.ACTION_DOWN;
             if (action != EditorInfo.IME_ACTION_DONE && !enter) return false;
@@ -208,13 +229,20 @@ final class FriendsPage {
         return s.substring(0, 2) + "-" + s.substring(2, 6) + "-" + s.substring(6, 10) + "-" + s.substring(10);
     }
 
-    /** Asks first (danger: the yes in the danger colour, Cancel the default); yes makes the change (change below), then reads the lists again */
-    private static void onConfirm(Activity a, String title, String text, String yes, boolean danger, Function<NextendoAccount, NextendoAccount.Answer> change, Runnable again) {
-        onConfirm(a, title, text, yes, danger, NextendoText.TROUBLE_CHANGE, change, again);
+    /**
+     * Asks first (danger: the yes in the danger colour, Cancel the default); yes puts the ring in the lists' place (one change at a time), makes the
+     * change (change below), then reads the lists again with the focus back on the same player
+     */
+    private static void onConfirm(Activity a, LinearLayout body, String title, String text, String yes, boolean danger, Function<NextendoAccount, NextendoAccount.Answer> change, Runnable again) {
+        onConfirm(a, body, title, text, yes, danger, NextendoText.TROUBLE_CHANGE, change, again);
     }
 
-    private static void onConfirm(Activity a, String title, String text, String yes, boolean danger, int kind, Function<NextendoAccount, NextendoAccount.Answer> change, Runnable again) {
-        Runnable go = () -> change(a, kind, change, ok -> again.run());
+    private static void onConfirm(Activity a, LinearLayout body, String title, String text, String yes, boolean danger, int kind, Function<NextendoAccount, NextendoAccount.Answer> change, Runnable again) {
+        Runnable go = () -> {
+            keepFocus(body);
+            ring(a, body);
+            change(a, kind, change, ok -> again.run());
+        };
         if (danger) { PUi.confirmDanger(a, title, text == null ? "" : text, yes, go); return; }
         AlertDialog.Builder b = new AlertDialog.Builder(a).setTitle(title);
         if (text != null) b.setMessage(text);

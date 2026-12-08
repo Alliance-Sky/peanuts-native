@@ -43,8 +43,8 @@ class Wiring(unittest.TestCase):
         self.assertIn('friendsNow(a, body, uid, titleId, again);', a)
         self.assertIn('if (!Nextendo.granted(a, uid, NextendoFriends.SCOPE)) return;', a, 'only with the friends scope')
         self.assertIn('if (x.presence != null && x.presence.status == 2 && titleId.equalsIgnoreCase(x.presence.titleId))', a, 'only friends playing this title')
-        self.assertIn('if (f == null || System.currentTimeMillis() - f.at > FRIENDS_MS) readFriends(a, uid, again);', a, 'a lay reads again at most once a minute')
-        self.assertIn('if (!readingFriends.add(uid)) return;', a, 'one read at a time')
+        self.assertIn('if (f == null || System.currentTimeMillis() - f.at > FRIENDS_MS) readFriends(a, uid, key, again);', a, 'a lay reads again at most once a minute')
+        self.assertIn('if (!readingFriends.add(key)) return;', a, 'one read at a time')
         self.assertIn('static final long FRIENDS_MS = 60_000;', a)
 
     def test_area(self):

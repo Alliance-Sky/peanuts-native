@@ -186,8 +186,9 @@ public final class OnlineArea {
     /** The section under the area's cards: the friends whose presence plays this title, with their line; nothing without the scope or when the list did not load */
     private static void friendsNow(Activity a, LinearLayout body, String uid, String titleId, Runnable again) {
         if (!Nextendo.granted(a, uid, NextendoFriends.SCOPE)) return;
-        Friends f = friends.get(uid);
-        if (f == null || System.currentTimeMillis() - f.at > FRIENDS_MS) readFriends(a, uid, again);
+        String key = uid + " " + Nextendo.username(a, uid);   // another Nextendo account for the same user: its own friends
+        Friends f = friends.get(key);
+        if (f == null || System.currentTimeMillis() - f.at > FRIENDS_MS) readFriends(a, uid, key, again);
         if (f != null && f.all == null) return;
         PUi.add(body, PUi.section(a, NextendoText.FRIENDS_PLAYING), 18);
         if (f == null) {
@@ -205,17 +206,17 @@ public final class OnlineArea {
     }
 
     /** Reads the friends off the UI thread, one read a user at a time; again lays the page anew once it is in */
-    private static void readFriends(Context c, String uid, Runnable again) {
-        if (!readingFriends.add(uid)) return;
-        Context app = c.getApplicationContext();
+    private static void readFriends(Activity a, String uid, String key, Runnable again) {
+        if (!readingFriends.add(key)) return;
+        Context app = a.getApplicationContext();
         new Thread(() -> {
             NextendoAccount.Answer r = NextendoFriends.lists(Nextendo.core(app), uid);
             java.util.List<NextendoFriends.Person> all = r.ok() ? NextendoFriends.lists(r.reply.json).friends : null;
             if (!r.ok()) Log.i(TAG, "friends for the game page: " + r.outcome);
             UI.post(() -> {
-                readingFriends.remove(uid);
-                friends.put(uid, new Friends(System.currentTimeMillis(), all));
-                if (again != null) again.run();
+                readingFriends.remove(key);
+                friends.put(key, new Friends(System.currentTimeMillis(), all));
+                if (again != null && !a.isFinishing() && !a.isDestroyed()) again.run();
             });
         }, "pn-online-area-friends").start();
     }

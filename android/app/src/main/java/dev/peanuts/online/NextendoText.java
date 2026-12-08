@@ -100,6 +100,8 @@ public final class NextendoText {
     public static String blockTitle(String name) { return "Block " + name + "?"; }
     public static String blockText(String name) { return "Blocking ends your friendship with " + name + " and moves them to Blocked. You can unblock them there."; }
     public static final String NEEDS_SIGN_IN = "This needs one more sign-in";
+    public static final String SIGN_IN_RAN_OUT = "The sign-in to Nextendo ran out. Sign in again to see this.";
+    public static final String NOT_KEPT = "Peanuts couldn't keep that. Try again.";
     public static final String NEEDS_SIGN_IN_TEXT = "This sign-in is from before Peanuts showed friends and play history. Sign in once more and allow them on Nextendo's page.";
 
     // ---- A new flag, on Nextendo's profile too (the profil scope) ----
@@ -114,12 +116,14 @@ public final class NextendoText {
 
     // ---- Play history (the account's page › Play history) ----
     public static final String NO_HISTORY = "Nextendo has no games in this account's play history yet.";
-    /** A game's line: the hours played, then when last (DateUtils' words, or null when Nextendo did not say) */
+    /** A game's line: the hours played, then when last (lastPlayed's words, or null when Nextendo did not say) */
     public static String playedLine(long seconds, String when) {
         long h = seconds / 3600;
         String hours = h < 1 ? "Under an hour" : h == 1 ? "1 hour" : h + " hours";
-        return when == null ? hours : hours + ", last played " + when.substring(0, 1).toLowerCase(java.util.Locale.ROOT) + when.substring(1);
+        return when == null ? hours : hours + ", last played " + when;
     }
+    /** When a game was last played: days ago (0 today), and the date for a week and longer (the phone's own form of it) */
+    public static String lastPlayed(long days, String date) { return days <= 0 ? "today" : days == 1 ? "yesterday" : days < 7 ? days + " days ago" : "on " + date; }
 
     /** trouble's kinds: a list that did not load, a change the player asked for, a friend request */
     static final int TROUBLE_LIST = 0, TROUBLE_CHANGE = 1, TROUBLE_REQUEST = 2;
