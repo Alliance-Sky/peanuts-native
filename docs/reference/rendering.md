@@ -2221,6 +2221,14 @@ On the Retroid Pocket Flip 2, PurpleVK T30 (`git-62ac221a33`) reports a 33.11 ns
 - **Fix:** `vka_draw.c` (`rp_begin`, `vka_rp_clear`) and `vka_imgstore.h` (`vka_rp_keeps_color_store`) keep `VK_ATTACHMENT_STORE_OP_DONT_CARE` on loaded colour attachments until a raster colour output or clear actually writes them (`c_dc`), and split the dynamic rendering pass at any boundary between image-only and raster writes to the same attachment (`vka_rp_keeps_color_store`, checked in `dm/host/tests/t_android_imgstore_dc.c`).
 - **Found on:** DARK SOULS: REMASTERED (`01004AB00A260000`), AYN Thor (Adreno 740), PurpleVK Turnip T30 and Qualcomm `512.676.53`.
 
+<!-- PEANUTS begin -->
+### Mid-submission VkImage replacement leaves Set 1 bindless pool descriptors stale until next submission (Android)
+
+- **Symptom:** (Android) Intermittent pitch-black crowd and arena probes (~50% of cold fast-skip launches) even with `DM_VK_EAGER_TEX=1`, while players and court remain lit.
+- **Cause:** when `img_storage_upgrade` or `img_own` replaces `im->img` mid-submission inside `id_view` or `vka_tex_own` (`dm/gfx/vk_android/vka_tex.c`), `redirty_ids(im)` only queues Descriptor Set 1 (`g_set`) updates for the next submission's `vka_tex_prepare`. A subsequent draw or dispatch in the same submission that reads `im` through Set 1 (`OpImageFetch` / sampled image) still reads the old zeroed `VkImage` and misses the writes just recorded to the new one.
+- **Fix:** return `2` from `img_storage_upgrade` and `img_own` when `im->img` is swapped, and call `rewrite_pool_slots_now(im)` in `dm/gfx/vk_android/vka_tex.c` to batch-update every registered Set 1 pool slot of `im` immediately via `vkUpdateDescriptorSets` before the next draw or dispatch in the submission runs.
+- **Found on:** NBA 2K26 (`0100CBF022E18000`, update 1.03): static 128x128x12 `B10G11R11_UFLOAT` arena probe cubemap upgraded on its first compute write and immediately sampled through Set 1 in the same submission to bake the crowd probe cubemap. Verified 6/6 consecutive fast-skip launches on AYN Odin 2 (Turnip 27.0.0-R2 and Qualcomm 676.0).
+<!-- PEANUTS end -->
 <!-- PEANUTS(upstream-candidate) begin -->
 ### Multisample depth resolves skipped on Vulkan (Android)
 
