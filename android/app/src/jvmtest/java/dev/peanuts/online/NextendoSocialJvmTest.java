@@ -94,6 +94,20 @@ public final class NextendoSocialJvmTest {
             check(mine.get(1).icon == null && mine.get(1).seconds == 0, "an icon elsewhere is not loaded, a negative time is 0");
             check(NextendoFriends.history(a, A, 5).ok() && NextendoFriends.history(a, A, 6).code() == 403, "a friend's history; 403 for no friend");
             check(NextendoFriends.history(a, A, 0).outcome == NextendoAccount.Outcome.REFUSED, "no PID, no call");
+            // Favorites first, the one played with most lately at the top; then the others by what they do, each by name
+            NextendoFriends.Presence playing = new NextendoFriends.Presence(2, "0100152000022000", "A kart game", null);
+            List<NextendoFriends.Person> fr = java.util.Arrays.asList(
+                    new NextendoFriends.Person(1, "ann", null, null, false, 0, playing), new NextendoFriends.Person(2, "bob", null, null, true, 0, null),
+                    new NextendoFriends.Person(3, "cat", null, null, true, 0, null), new NextendoFriends.Person(4, "dan", null, null, false, 0, null),
+                    new NextendoFriends.Person(5, "eve", null, null, true, 0, playing));
+            Map<Long, Long> seenAt = new java.util.HashMap<>();
+            seenAt.put(3L, 200L);
+            seenAt.put(2L, 100L);
+            StringBuilder order = new StringBuilder();
+            for (NextendoFriends.Person x : NextendoFriends.ordered(fr, seenAt)) order.append(x.username).append(' ');
+            check("cat bob eve ann dan ".equals(order.toString()), "favorites first by the last play together, then the rest by what they do: " + order);
+            check(NextendoFriends.seenAt(java.util.Arrays.asList(new NextendoFriends.Recent(7, null, null, null, null, true, 5), new NextendoFriends.Recent(7, null, null, null, null, true, 9))).get(7L) == 9L,
+                    "a player met twice: the latest time");
             List<NextendoHistory.Played> far = NextendoHistory.parse(NextendoJson.object("{\"history\":[{\"title_id\":\"0100152000022000\",\"seconds\":1,\"last_played\":99999999999999}]}"));
             check(far.size() == 1 && far.get(0).lastPlayed <= System.currentTimeMillis() / 1000 + 86_400, "a last play far ahead is a day ahead at most");
             Map<String, Object> names = new java.util.LinkedHashMap<>();

@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.function.Function;
 
 import dev.nxnative.android.R;
@@ -58,11 +59,13 @@ final class FriendsPage {
             NextendoAccount acct = Nextendo.core(app);
             NextendoAccount.Answer l = NextendoFriends.lists(acct, uid);
             NextendoAccount.Answer b = l.ok() ? NextendoFriends.blocked(acct, uid) : null;
+            NextendoAccount.Answer rp = l.ok() ? NextendoFriends.recent(acct, uid) : null;   // the favorites' order: played with most lately first
+            Map<Long, Long> seen = rp != null && rp.ok() ? NextendoFriends.seenAt(NextendoFriends.recent(rp.reply.json)) : Collections.emptyMap();
             a.runOnUiThread(() -> {
                 if (a.isFinishing() || a.isDestroyed()) return;
                 body.removeAllViews();
                 if (!l.ok()) { trouble(a, body, uid, l, again); return; }
-                lay(a, body, uid, NextendoFriends.lists(l.reply.json), b != null && b.ok() ? NextendoFriends.blocked(b.reply.json) : Collections.emptyList(), again);
+                lay(a, body, uid, NextendoFriends.lists(l.reply.json), b != null && b.ok() ? NextendoFriends.blocked(b.reply.json) : Collections.emptyList(), seen, again);
             });
         }, "pn-online-friends").start();
     }
@@ -101,6 +104,30 @@ final class FriendsPage {
         out.requestFocus();
     }
 
+    /** A menu's choices, each with its icon on the left (the Peanuts icons) */
+    private static android.widget.ListAdapter menu(Context c, String[] words, String[] icons) {
+        return new android.widget.BaseAdapter() {
+            @Override public int getCount() { return words.length; }
+            @Override public Object getItem(int i) { return words[i]; }
+            @Override public long getItemId(int i) { return i; }
+            @Override public View getView(int i, View old, android.view.ViewGroup parent) {
+                LinearLayout r = PUi.row(c);
+                r.setGravity(Gravity.CENTER_VERTICAL);
+                r.setMinimumHeight(PUi.dp(c, 52));
+                r.setPadding(PUi.dp(c, 24), PUi.dp(c, 8), PUi.dp(c, 24), PUi.dp(c, 8));
+                android.widget.ImageView ic = new android.widget.ImageView(c);
+                ic.setImageDrawable(dev.peanuts.ui.Icons.get(c, icons[i], dev.peanuts.ui.Icons.Ink.NORMAL));
+                ic.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                r.addView(ic, new LinearLayout.LayoutParams(PUi.dp(c, 24), PUi.dp(c, 24)));
+                TextView t = PUi.text(c, words[i], 16, R.color.bn_text, 500);
+                LinearLayout.LayoutParams tl = PUi.weight();
+                tl.leftMargin = PUi.dp(c, 16);
+                r.addView(t, tl);
+                return r;
+            }
+        };
+    }
+
     /** Sign in again for a page's scope the Users page's way (Nextendo's notice once, the ring, Cancel, the answer's page), for the user the page shows */
     private static void signInAgain(Activity a, String uid, Runnable again) {
         List<dev.peanuts.users.UsersPort.User> all = dev.peanuts.users.UsersPort.list(a);
@@ -118,7 +145,7 @@ final class FriendsPage {
         d.show();
     }
 
-    private static void lay(Activity a, LinearLayout body, String uid, NextendoFriends.Lists l, List<NextendoFriends.Person> blocked, Runnable again) {
+    private static void lay(Activity a, LinearLayout body, String uid, NextendoFriends.Lists l, List<NextendoFriends.Person> blocked, Map<Long, Long> seen, Runnable again) {
         LinearLayout top = PUi.row(a);
         top.setGravity(Gravity.CENTER_VERTICAL);
         String mine = Nextendo.friendCode(a, uid);
@@ -146,18 +173,10 @@ final class FriendsPage {
         PUi.add(body, PUi.section(a, NextendoText.FRIENDS), 18);
         if (l.friends.isEmpty()) PUi.add(body, PUi.body(a, NextendoText.NO_FRIENDS), 6);
         else {
-            List<NextendoFriends.Person> sorted = new ArrayList<>(l.friends);
-            sorted.sort((x, y) -> {
-                int s = Integer.compare(status(y), status(x));
-                if (s != 0) return s;
-                if (x.favorite != y.favorite) return x.favorite ? -1 : 1;
-                return x.shown().compareToIgnoreCase(y.shown());
-            });
             LinearLayout card = PUi.listCard(a);
-            for (NextendoFriends.Person x : sorted) {
+            for (NextendoFriends.Person x : NextendoFriends.ordered(l.friends, seen)) {
                 LinearLayout r = row(a, x, line(x));
                 r.setTag(x.pid);
-                if (x.favorite) r.addView(PUi.chip(a, NextendoText.FAVORITE), PUi.wrap());
                 r.setFocusable(true);
                 r.setClickable(true);
                 r.setBackground(dev.peanuts.ui.ThemeParts.pressable(a, dev.peanuts.ui.ThemeParts.Part.ROW, android.graphics.Color.TRANSPARENT, PUi.dp(a, 14), 0, 0));
@@ -198,8 +217,10 @@ final class FriendsPage {
         String n = x.shown();
         boolean fav = !x.favorite;
         String[] items = {fav ? NextendoText.MAKE_FAVORITE : NextendoText.NOT_FAVORITE, NextendoText.REMOVE_FRIEND, NextendoText.BLOCK};
-        AlertDialog d = new AlertDialog.Builder(a).setTitle(n).setItems(items, (dd, w) -> {
+        String[] icons = {fav ? "star" : "star_off", "trash", "block"};
+        AlertDialog d = new AlertDialog.Builder(a).setTitle(n).setAdapter(menu(a, items, icons), (dd, w) -> {
             Feel.picked(dd);
+            dd.dismiss();   // the menu goes before its question opens: one dialog at a time (show) would drop the question otherwise
             if (w == 0) onConfirm(a, body, NextendoText.favoriteTitle(n, fav), null, items[0], false, acct -> NextendoFriends.favorite(acct, uid, x.pid, fav, new Confirmed(NextendoFriends.FAVORITE, x.pid, fav)), again);
             else if (w == 1) onConfirm(a, body, NextendoText.removeTitle(n), NextendoText.removeText(n), NextendoText.REMOVE_FRIEND, true, acct -> NextendoFriends.act(acct, uid, NextendoFriends.REMOVE, x.pid, new Confirmed(NextendoFriends.REMOVE, x.pid, null)), again);
             else onConfirm(a, body, NextendoText.blockTitle(n), NextendoText.blockText(n), NextendoText.BLOCK, true, acct -> NextendoFriends.act(acct, uid, NextendoFriends.BLOCK, x.pid, new Confirmed(NextendoFriends.BLOCK, x.pid, null)), again);
@@ -272,7 +293,7 @@ final class FriendsPage {
         Context app = a.getApplicationContext();
         new Thread(() -> {
             NextendoAccount.Answer r = change.apply(Nextendo.core(app));
-            Log.i(TAG, "a change on Nextendo: " + r.outcome);
+            Log.i(TAG, "a change on Nextendo: " + r);   // the outcome and Nextendo's status and word, nothing of the player
             a.runOnUiThread(() -> {
                 if (a.isFinishing() || a.isDestroyed()) return;
                 if (!r.ok()) Toasts.makeText(a, NextendoText.trouble(r.outcome.name(), r.code(), kind), Toast.LENGTH_LONG).show();
@@ -311,7 +332,18 @@ final class FriendsPage {
         TextView name = PUi.text(c, n, 16, R.color.bn_text, 600);
         name.setSingleLine(true);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        words.addView(name);
+        if (x.favorite) {   // a favorite: the star left of the name
+            LinearLayout top = PUi.row(c);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            android.widget.ImageView star = new android.widget.ImageView(c);
+            star.setImageDrawable(dev.peanuts.ui.Icons.get(c, "star", dev.peanuts.ui.Icons.Ink.NORMAL));
+            star.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(PUi.dp(c, 18), PUi.dp(c, 18));
+            sl.rightMargin = PUi.dp(c, 6);
+            top.addView(star, sl);
+            top.addView(name, PUi.weight());
+            words.addView(top);
+        } else words.addView(name);
         if (line != null) {
             TextView l = PUi.small(c, line);
             l.setSingleLine(true);
@@ -322,7 +354,8 @@ final class FriendsPage {
         wl.leftMargin = PUi.dp(c, 12);
         wl.rightMargin = PUi.dp(c, 8);
         r.addView(words, wl);
-        r.setContentDescription(line == null ? n : n + ". " + line);
+        String said = x.favorite ? n + ", " + NextendoText.FAVORITE : n;
+        r.setContentDescription(line == null ? said : said + ". " + line);
         return r;
     }
 }

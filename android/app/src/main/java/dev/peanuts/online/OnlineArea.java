@@ -198,7 +198,7 @@ public final class OnlineArea {
             return;
         }
         LinearLayout card = PUi.listCard(a);
-        for (NextendoFriends.Person x : f.all)
+        for (NextendoFriends.Person x : NextendoFriends.ordered(f.all, java.util.Collections.emptyMap()))   // the favorites first, as on the Friends page
             if (x.presence != null && x.presence.status == 2 && titleId.equalsIgnoreCase(x.presence.titleId))
                 card.addView(FriendsPage.row(a, x, x.presence.detail != null ? x.presence.detail : NextendoText.PLAYING_NOW), PUi.fill());
         if (card.getChildCount() == 0) PUi.add(body, PUi.small(a, NextendoText.NO_FRIENDS_PLAYING), 6);

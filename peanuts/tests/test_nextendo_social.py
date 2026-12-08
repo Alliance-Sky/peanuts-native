@@ -45,6 +45,19 @@ class Sources(unittest.TestCase):
         self.assertIn('line(social, a, NextendoText.FRIENDS, null, Feel.row(v -> FriendsPage.open(a, uid, u.name)));', src(ONLINE / 'AccountPage.java'))
         self.assertIn('+ " " + NextendoFriends.SCOPE', src(ONLINE / 'Nextendo.java'), 'the friends scope comes in with its page')
 
+    def test_the_friend_menu_and_favorites(self):
+        f = src(ONLINE / 'FriendsPage.java')
+        menu = f[f.index('    private static void friend(Activity a'):]
+        menu = menu[:menu.index('show(d);')]
+        self.assertLess(menu.index('dd.dismiss();'), menu.index('onConfirm('), 'the menu closes before its question: one dialog at a time would drop it (Make a favorite did nothing)')
+        self.assertIn('String[] icons = {fav ? "star" : "star_off", "trash", "block"};', menu, 'each choice with its icon')
+        for icon in ('star', 'star_off', 'block', 'trash'):
+            self.assertTrue((ROOT / f'android/app/src/peanuts/res/drawable/pi_{icon}.xml').is_file(), icon)
+        self.assertIn('star.setImageDrawable(dev.peanuts.ui.Icons.get(c, "star", dev.peanuts.ui.Icons.Ink.NORMAL));', f, "a favorite's star left of the name")
+        self.assertIn('NextendoFriends.ordered(l.friends, seen)', f, 'favorites first on the Friends page')
+        self.assertIn('NextendoFriends.ordered(f.all, java.util.Collections.emptyMap())', src(ONLINE / 'OnlineArea.java'), 'and on the game page')
+        self.assertIn('Log.i(TAG, "a change on Nextendo: " + r);', f, "each write's outcome with Nextendo's status in the log")
+
     def test_the_history_page(self):
         h = src(ONLINE / 'HistoryPage.java')
         self.assertIn('NextendoAccount.Answer r = NextendoHistory.mine(Nextendo.core(app), uid);', h)

@@ -61,6 +61,34 @@ final class NextendoFriends {
         }
     }
 
+    /**
+     * Friends in the order every list shows them: the favorites first, the one played with most lately at the top (seenAt: a PID's time in the recent
+     * players, empty when not read), then by what they do (playing, online, offline); then the others by what they do; each by name within that
+     */
+    static List<Person> ordered(List<Person> friends, Map<Long, Long> seenAt) {
+        List<Person> out = new ArrayList<>(friends);
+        out.sort((x, y) -> {
+            if (x.favorite != y.favorite) return x.favorite ? -1 : 1;
+            if (x.favorite) {
+                int seen = Long.compare(seenAt.getOrDefault(y.pid, 0L), seenAt.getOrDefault(x.pid, 0L));
+                if (seen != 0) return seen;
+            }
+            int s = Integer.compare(status(y), status(x));
+            return s != 0 ? s : x.shown().compareToIgnoreCase(y.shown());
+        });
+        return out;
+    }
+
+    /** 2 playing, 1 online, 0 offline */
+    static int status(Person x) { return x.presence == null ? 0 : x.presence.status; }
+
+    /** The recent players' times by PID, for {@link #ordered} */
+    static Map<Long, Long> seenAt(List<Recent> recent) {
+        Map<Long, Long> m = new LinkedHashMap<>();
+        for (Recent r : recent) m.merge(r.pid, r.seenAt, Math::max);
+        return m;
+    }
+
     // ---- Reads ----
 
     /** GET /api/friends without pictures (images=0) */
