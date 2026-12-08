@@ -498,6 +498,13 @@ Frame pacing: the host's frame step, engine frame limiters, present intervals an
 - **Found on:** [Super Mario Odyssey](../../dm/games/0100000000010000/README.md) 1.4.1 on the AYN Thor (Adreno 740, Turnip T30 by Mr_Purple_666, Mesa 26.3.0-devel, 2026-11-21 to 2026-11-23). In the light start screens the GPU read 401 MHz with the beat off and 680 MHz with it on (`/sys/class/kgsl/kgsl-3d0/gpuclk`, switched live twice, steady). In Bonneton the slow state did not come back on the day of the A/B (Thor charging, 21 °C: the governor reached 680 MHz by itself), so the fps gain there is not measured: 59.8 fps with and without the beat. Reported the same on the Snapdragon 8 Gen 3 (#113, Link's Awakening) and 8 Gen 2 (#257, Echoes of Wisdom).
 <!-- PEANUTS end -->
 
+### The auto GPU clock floor holds the highest clock longer after every boost (Android)
+
+- **Symptom:** (Android) on a host-DCVS Adreno with Turnip (8 Gen 2 / 8 Gen 3, the AYN Thor), where `DM_VK_GPU_FLOOR_AUTO` is on by default since 0.1.10, the GPU stays at its highest clock long after a heavy moment has passed, and the phone runs warmer than the scene needs (GitHub issue #606). With `DM_VK_GPU_FLOOR_LOG=1` the floor goes `0 -> 100 %` at a burst and back to 0 only hundreds to thousands of frames later, a longer wait each time.
+- **Cause:** `floor_auto` (`vka_dev.c`) took the step down to 0 again on every calm frame that was already at 0 and wrote the frame into `lowered_f` each time. The rule that resets the backoff after a step down that held (`f - lowered_f > 600`) could then never fire, and every later boost counted as a failed step down: the hold doubled from 300 frames up to 4,800 (the floor held the highest clock 182, 482, 1082, 2282 and then 4682 frames after each burst, about 78 s at 60 fps). The queue hint's stepped floor had the same pattern at 0.
+- **Fix:** a step down happens only from above 0 (`cur > 0`), on both paths. A step down that has to be taken back within 300 frames still backs off as before. `dm/tools/tests/test_vk_floor_latch.py` drives `floor_auto` through repeated calm and burst stretches.
+- **Found on:** the floor's own logic, from the review of GitHub pull request #1799 (by g0giberry) for #606; checked by the test, not yet on a phone.
+
 ### The KGSL floor's beat read its switches at every submission (Android)
 
 - **Symptom:** (Android) in a game that submits many times a frame, the replay thread spends a few percent of its time in `getenv`: about 4 % of it in Rhythm Heaven Groove's RPG mode (about 24 submissions a frame), on a host-DCVS Adreno with Turnip where the floor's beat runs.
