@@ -153,7 +153,7 @@ class Jvm(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             h = Path(t) / 'GuardHarness.java'
             h.write_text(HARNESS % {'protected': prot, 'guard': guard.strip()}, encoding='utf-8')
-            out = self.run_java([LOCAL / 'ArmedStart.java', LOCAL / 'RoomCode.java', h], 'dev.peanuts.local.GuardHarness')
+            out = self.run_java([LOCAL / 'ArmedStart.java', LOCAL / 'RoomCode.java', APP / 'main/java/dev/peanuts/online/OnlineEnv.java', h], 'dev.peanuts.local.GuardHarness')   # guard refuses online play's keys (OnlineEnv)
         self.assertEqual(out[-1], 'ok')
         keys = set(out[:-1])
         self.assertEqual(keys, {'DM_COOP', 'DM_COOP_DISCOVERY', 'DM_UID', 'DM_COOP_MODS', 'DM_COOP_INTERNET', 'DM_COOP_ROOM'})
