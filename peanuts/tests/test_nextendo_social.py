@@ -31,6 +31,25 @@ class Sources(unittest.TestCase):
                 if 'new Confirmed(' in line:
                     self.assertRegex(line, r'setPositiveButton|onConfirm|confirmed\(', f'{f.name}: a Confirmed outside a confirm: {line.strip()}')
 
+    def test_the_friends_page(self):
+        f = src(ONLINE / 'FriendsPage.java')
+        for action in ('ACCEPT', 'DECLINE', 'UNBLOCK', 'REMOVE', 'BLOCK'):
+            self.assertIn(f'NextendoFriends.act(acct, uid, NextendoFriends.{action}, x.pid, new Confirmed(NextendoFriends.{action}, x.pid, null))', f)
+        self.assertIn('NextendoFriends.favorite(acct, uid, x.pid, fav, new Confirmed(NextendoFriends.FAVORITE, x.pid, fav))', f)
+        self.assertIn('NextendoFriends.send(acct, uid, code, new Confirmed(NextendoFriends.SEND, 0, code))', f)
+        self.assertIn('if (danger) { PUi.confirmDanger(a, title, text == null ? "" : text, yes, go); return; }', f, 'remove, block and decline ask in the danger colour')
+        self.assertIn('new Thread(() -> {\n                NextendoAccount.Answer r = change.apply(Nextendo.core(app));', f, 'writes off the UI thread')
+        self.assertIn('NextendoAccount.Answer l = NextendoFriends.lists(acct, uid);', f)
+        self.assertIn('boolean signIn = r.outcome == NextendoAccount.Outcome.NOT_GRANTED || r.outcome == NextendoAccount.Outcome.SIGN_IN_AGAIN;', f,
+                      'a sign-in from before Friends: Sign in again')
+        self.assertIn('line(social, a, NextendoText.FRIENDS, null, Feel.row(v -> FriendsPage.open(a, uid, u.name)));', src(ONLINE / 'AccountPage.java'))
+        self.assertIn('+ " " + NextendoFriends.SCOPE', src(ONLINE / 'Nextendo.java'), 'the friends scope comes in with its page')
+
+    def test_a_friend_code_as_typed(self):
+        f = src(ONLINE / 'FriendsPage.java')
+        self.assertIn(r'String s = typed == null ? "" : typed.replaceAll("[\\s-]", "").toUpperCase(Locale.ROOT);', f)
+        self.assertIn('if (!s.matches("[A-Z]{2}[0-9]{12}")) return null;', f)
+
     def test_never_from_the_game(self):
         for name in ('NextendoProvider.java', 'OnlineBeat.java', 'NextendoSession.java'):
             s = src(ONLINE / name)

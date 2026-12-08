@@ -78,6 +78,49 @@ public final class NextendoText {
     }
     public static final String ASK_SMALL = "Local play with friends needs no account. You can connect later under Users.";
     public static final String LATER = "Later";
+    // ---- Friends (the account's page › Friends) ----
+    public static final String FRIENDS_REQUESTS = "Friend requests", FRIENDS_SENT = "Waiting for an answer", FRIENDS_BLOCKED = "Blocked";
+    public static final String ADD_FRIEND = "Add a friend", SEND_REQUEST = "Send request", ACCEPT = "Accept", DECLINE = "Decline", UNBLOCK = "Unblock";
+    public static final String FAVORITE = "Favorite", MAKE_FAVORITE = "Make a favorite", NOT_FAVORITE = "No longer a favorite", REMOVE_FRIEND = "Remove friend", BLOCK = "Block";
+    public static final String WANTS_TO_BE_FRIENDS = "Wants to be friends", WAITING_FOR_ANSWER = "Hasn't answered yet", ONLINE_NOW = "Online", OFFLINE_NOW = "Offline";
+    public static String playing(String game) { return game == null || game.isEmpty() ? "Playing" : "Playing " + game; }
+    public static String yourCode(String code) { return "Your friend code: " + code; }
+    public static final String NO_FRIENDS = "No friends on Nextendo yet. Add one with their friend code.";
+    public static final String LIST_CUT = "Nextendo sent more than 300. These are the first 300.";
+    public static final String FRIEND_CODE_HINT = "SW-1234-5678-9012";
+    public static final String FRIEND_CODE_LINE = "Your friend's code is on their account page in Peanuts, or on nextendo.network.";
+    public static final String CODE_FORM = "A friend code has two letters and twelve digits, like SW-1234-5678-9012.";
+    public static String sendTitle(String code) { return "Send a friend request to " + code + "?"; }
+    public static String acceptTitle(String name) { return "Accept " + name + " as a friend?"; }
+    public static String declineTitle(String name) { return "Decline " + name + "'s request?"; }
+    public static String unblockTitle(String name) { return "Unblock " + name + "?"; }
+    public static String favoriteTitle(String name, boolean on) { return on ? "Make " + name + " a favorite?" : "Remove " + name + " from your favorites?"; }
+    public static String removeTitle(String name) { return "Remove " + name + " as a friend?"; }
+    public static String removeText(String name) { return name + " is no longer your friend on Nextendo, in every game. Either of you can send a new request later."; }
+    public static String blockTitle(String name) { return "Block " + name + "?"; }
+    public static String blockText(String name) { return "Blocking ends your friendship with " + name + " and moves them to Blocked. You can unblock them there."; }
+    public static final String NEEDS_SIGN_IN = "Friends needs one more sign-in";
+    public static final String NEEDS_SIGN_IN_TEXT = "This sign-in is from before Peanuts showed friends. Sign in once more and allow Friends on Nextendo's page.";
+
+    /**
+     * Why a friends or profile call did not go through, in the player's words: outcome is NextendoAccount.Outcome's name (this class compiles alone for its
+     * test), code the answer's HTTP status; change: a change the player asked for (else a list that did not load)
+     */
+    static String trouble(String outcome, int code, boolean change) {
+        switch (outcome) {
+            case "NETWORK": case "UNAVAILABLE": return "Nextendo didn't answer. Check the connection and try again.";
+            case "WAITING": return "Nextendo asked Peanuts to wait a moment. Try again shortly.";
+            case "NOT_GRANTED": return NEEDS_SIGN_IN + ".";
+            case "SIGNED_OUT": case "SIGN_IN_AGAIN": return "The sign-in to Nextendo ran out. Sign in again under Users.";
+            case "APP_SUSPENDED": return "Nextendo turned this version of Peanuts away for now.";
+            default:
+                if (change && code == 404) return "Nextendo knows no player with this friend code.";
+                if (change && code == 400) return "That's your own friend code.";
+                if (change && code == 409) return "A friend list is full at 300 friends.";
+                return change ? "Nextendo didn't take that change." : "Nextendo didn't send the list.";
+        }
+    }
+
     /** A switch's state, as TalkBack says it */
     public static final String ON = "On", OFF = "Off";
 

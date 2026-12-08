@@ -27,7 +27,8 @@ import java.util.function.Consumer;
  * <ul>
  * <li>One account per Peanuts user, kept encrypted by NextendoStore. Sign-in is OAuth 2.0 with PKCE in a browser tab on nextendo.network (the password is
  *     only ever typed there), back to a loopback port this app opens for it; Nextendo accepts any port of the registered http://127.0.0.1/callback. Scopes:
- *     game.matchmaking (the game token), identity (the account's name) and presence (friends see the game while it plays online, NextendoSession). Every
+ *     game.matchmaking (the game token), identity (the account's name), presence (friends see the game while it plays online, NextendoSession) and friends
+ *     (the friend list, FriendsPage). Every
  *     call sends the build's client ID.</li>
  * <li>Tokens: the access token lasts an hour and lives in memory only; the refresh token lasts 30 days and is replaced at each use; the game token (nx2)
  *     lasts 24 hours and is opaque. A start gets it only with 4 hours left. Every refresh runs in the launcher's process, one at a time a user; the game's
@@ -41,7 +42,7 @@ public final class Nextendo {
     private Nextendo() {}
 
     static final String TAG = "peanuts-online";
-    static final String BASE = "https://nextendo.network", SCOPES = NextendoAccount.MATCHMAKING + " " + NextendoAccount.IDENTITY + " " + NextendoSession.PRESENCE;
+    static final String BASE = "https://nextendo.network", SCOPES = NextendoAccount.MATCHMAKING + " " + NextendoAccount.IDENTITY + " " + NextendoSession.PRESENCE + " " + NextendoFriends.SCOPE;
     private static final String CLIENT_ID = dev.nxnative.android.BuildConfig.NEXTENDO_CLIENT_ID;
     private static final int BROWSER_MS = 5 * 60_000;
     private static final long RENEW_BELOW_MS = 12 * 3600_000L;
