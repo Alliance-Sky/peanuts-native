@@ -86,6 +86,27 @@ public final class NextendoTextJvmTest {
         NextendoText.Say ok = NextendoText.say(false, OnlineStatus.Reason.AVAILABLE, -1, false, kai, user, "4.0.1", null);
         check(ok.way == NextendoText.Way.NONE && ok.tile.equals("Plays online as kai_k"), "ready: " + ok.tile);
         check(NextendoText.version("4.0.1", "4.0.1").endsWith("Yours is the same."), "same version");
+        NextendoText.Say some = NextendoText.say(false, null, NextendoText.SOME, false, kai, user, "4.0.1", null);
+        rules(some.sentence);
+        check(some.sentence.endsWith("without mods and cheats.") && some.way == NextendoText.Way.MODS, "mods on, count not known: " + some.sentence);
+        check(NextendoText.connection("tls_ok 2 tls_failed 1 connect_failed 0") == NextendoText.Connection.CONNECTED, "one finished handshake is connected");
+        check(NextendoText.connection("tls_ok 0 tls_failed 0 connect_failed 3") == NextendoText.Connection.NO_ANSWER, "failures alone: no answer");
+        check(NextendoText.connection("") == NextendoText.Connection.WAITING && NextendoText.connection(null) == NextendoText.Connection.WAITING
+                && NextendoText.connection("tls_ok x") == NextendoText.Connection.WAITING, "nothing yet, no host, garbage: waiting");
+        check(NextendoText.connection("tls_ok 2 tls_failed 0 connect_failed 0 session 1") == NextendoText.Connection.PLAYING
+                && NextendoText.connection("tls_ok 2 tls_failed 0 connect_failed 0 session 0") == NextendoText.Connection.CONNECTED, "the game's online play open: playing online");
+        check(NextendoText.playingOnline("session 1") && !NextendoText.playingOnline("session 0") && !NextendoText.playingOnline(""), "session 1 only");
+        check(NextendoText.onlineNow("tls_ok 1 tls_failed 0 connect_failed 0 tls_open 1 session 0") && NextendoText.onlineNow("tls_open 0 session 1")
+                && !NextendoText.onlineNow("tls_ok 3 tls_failed 0 connect_failed 0 tls_open 0 session 0") && !NextendoText.onlineNow(""), "in the online menus or a session");
+        check(NextendoText.connection("tls_ok 1 tls_failed 0 connect_failed 0 tls_open 1 session 0") == NextendoText.Connection.CONNECTED, "the online menus: connected");
+        java.util.List<String> met = NextendoText.players("Ann\nBob\nAnn\n\u202Eevil\u200B\n\u3164\u2800\n  Cy  \n");
+        check(met.equals(java.util.Arrays.asList("Ann", "Bob", "evil", "Cy")), "names cleaned: no repeats, no marks, no blank ones: " + met);
+        StringBuilder many = new StringBuilder();
+        for (int i = 0; i < 20; i++) many.append("P").append(i).append('\n');
+        check(NextendoText.players(many.toString()).size() == 12 && NextendoText.players(null).isEmpty(), "12 at most");
+        for (NextendoText.Connection cn : NextendoText.Connection.values()) { rules(cn.pill); rules(cn.line); }
+        for (String x : new String[] {NextendoText.CARD_ON, NextendoText.CARD_OFF, NextendoText.RESTART, NextendoText.RESTART_LINE, NextendoText.SIGN_IN_FIRST,
+                NextendoText.cardAccount(user), NextendoText.cardAccount(null), NextendoText.cardFlag("Germany"), NextendoText.cardFlag(null)}) rules(x);
         System.out.println("ok");
     }
 }

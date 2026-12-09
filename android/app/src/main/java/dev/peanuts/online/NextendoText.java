@@ -145,6 +145,74 @@ public final class NextendoText {
     public static final String VERSION = "Game version";
     public static String intro(String game) { return game + "'s online mode plays on Nextendo Network, with players worldwide."; }
 
+    // ---- The quick menu's Online card (Players tab) ----
+    public static final String CARD_ON = "Online with Nextendo";
+    public static final String CARD_OFF = "Online play is off for this start";
+    public static String cardAccount(String account) { return account == null || account.isEmpty() ? "Playing with your Nextendo account" : "Playing as " + account; }
+    public static String cardFlag(String country) { return country == null ? "No flag beside your name" : country + "'s flag beside your name"; }
+    public static final String RESTART = "Restart online";
+    public static final String RESTART_LINE = "Online works now. Restart the game to go online: progress since the last save is lost.";
+    public static final String SIGN_IN_FIRST = "Sign in under Settings, Users, then come back and restart the game.";
+
+    /** How the running game's connection to Nextendo stands: a pill's word and one line */
+    public enum Connection {
+        WAITING("Not connected yet", "Pick Online in the game's menu to connect."),
+        CONNECTED("Connected", "Connected to Nextendo Network."),
+        PLAYING("Playing online", "Playing online on Nextendo Network."),
+        NO_ANSWER("No answer", "Nextendo didn't answer. Check the internet connection, then try again in the game.");
+        public final String pill, line;
+        Connection(String pill, String line) { this.pill = pill; this.line = line; }
+    }
+
+    /**
+     * The host's counters (Bridge.onlineState: "tls_ok N tls_failed N connect_failed N session 0|1"; "" without a host) as the connection: the game's online
+     * play open is playing online, one finished handshake is connected
+     */
+    public static Connection connection(String state) {
+        if (playingOnline(state)) return Connection.PLAYING;
+        int ok = count(state, "tls_ok"), failed = count(state, "tls_failed") + count(state, "connect_failed");
+        return ok > 0 ? Connection.CONNECTED : failed > 0 ? Connection.NO_ANSWER : Connection.WAITING;
+    }
+
+    /** Whether the game has its online play open now (the host's "session 1") */
+    public static boolean playingOnline(String state) { return count(state, "session") > 0; }
+
+    /** Whether the game is in its online play now: in its online menus (a connection to Nextendo open, "tls_open N") or in an online session */
+    public static boolean onlineNow(String state) { return count(state, "tls_open") > 0 || playingOnline(state); }
+
+    /**
+     * The players the game met online (Bridge.onlinePlayers: a name a line) as plain names: control and format marks out, line breaks out, blank-looking
+     * spaces as spaces, trimmed, at most 32 characters; empty and repeated ones left out, at most 12
+     */
+    public static java.util.List<String> players(String lines) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if (lines == null) return out;
+        for (String l : lines.split("\n")) {
+            StringBuilder b = new StringBuilder();
+            for (int i = 0; i < l.length(); ) {
+                int cp = l.codePointAt(i), t = Character.getType(cp);
+                i += Character.charCount(cp);
+                if (t == Character.CONTROL || t == Character.FORMAT || t == Character.UNASSIGNED || t == Character.PRIVATE_USE || t == Character.SURROGATE
+                        || t == Character.LINE_SEPARATOR || t == Character.PARAGRAPH_SEPARATOR) continue;
+                if (t == Character.SPACE_SEPARATOR || cp == 0x115F || cp == 0x1160 || cp == 0x2800 || cp == 0x3164 || cp == 0xFFA0) b.append(' ');
+                else b.appendCodePoint(cp);
+            }
+            String n = b.toString().trim();
+            if (n.codePointCount(0, n.length()) > 32) n = n.substring(0, n.offsetByCodePoints(0, 32)).trim();
+            if (!n.isEmpty() && !out.contains(n) && out.size() < 12) out.add(n);
+        }
+        return out;
+    }
+    private static int count(String state, String key) {
+        if (state == null) return 0;
+        String[] w = state.trim().split("\\s+");
+        for (int i = 0; i + 1 < w.length; i++) if (w[i].equals(key)) try { return Math.max(0, Integer.parseInt(w[i + 1])); } catch (NumberFormatException e) { return 0; }
+        return 0;
+    }
+
+    /** say's mods when some are on and how many is not known (a start's own mods value) */
+    public static final int SOME = Integer.MAX_VALUE;
+
     /** The way out of a reason: what its button does */
     public enum Way { NONE, CONNECT, SIGN_IN_AGAIN, BUILD, MODS, NEXTENDO, TURN_ON }
 
@@ -187,7 +255,7 @@ public final class NextendoText {
             default: break;
         }
         if (mods > 0) return new Say("Off while mods or cheats are on",
-                "Online play needs the game without mods and cheats. " + (mods == 1 ? "1 is on." : mods + " are on."), Way.MODS, "Mods & Cheats");
+                "Online play needs the game without mods and cheats." + (mods == SOME ? "" : mods == 1 ? " 1 is on." : " " + mods + " are on."), Way.MODS, "Mods & Cheats");
         boolean named = account != null && !account.isEmpty();
         return new Say(named ? "Plays online as " + account : "Plays online", "Ready to play online" + (named ? " as " + account : "") + ".", Way.NONE, null);
     }
