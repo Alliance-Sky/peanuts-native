@@ -208,6 +208,7 @@ int pn_wait(struct pollfd *p, unsigned n, int64_t ms) {   // poll in slices unti
         if (r || (end >= 0 && mono_ms() >= end)) return r;
     }
 }
+static int64_t left_ms(int64_t end) { if (end < 0) return -1; int64_t l = end - mono_ms(); return l > 0 ? l : 0; }   // time left to a deadline (-1: none); 0 once it has passed, never "no end"
 int pn_wait_fd(int h, short events, int64_t ms) { struct pollfd p = {h, events, 0}; int r = pn_wait(&p, 1, ms); return r > 0 ? p.revents : r; }
 
 // ---------- sockaddr ----------
@@ -341,7 +342,7 @@ static int sk_accept(int g, void *a, unsigned *n) {
     HOST_FD(g, h); struct sockaddr_storage s; socklen_t l = sizeof s; int c;
     int64_t to = atomic_load(&g_rto[g]), end = to ? mono_ms() + to : -1;
     while ((c = accept4(h, (struct sockaddr *)&s, &l, SOCK_CLOEXEC | SOCK_NONBLOCK)) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) && !atomic_load(&g_nb[g])) {
-        int ev = pn_wait_fd(h, POLLIN, end < 0 ? -1 : end - mono_ms());
+        int ev = pn_wait_fd(h, POLLIN, left_ms(end));
         if (ev < 0) return fail();
         if (!ev) return fail_with(EAGAIN);   // SO_RCVTIMEO passed
         if (gone(g, h)) return fail();
@@ -430,7 +431,7 @@ static long count(_Atomic uint64_t *c, int g, long r) { if (r > 0) atomic_fetch_
 static int would_block(void) { return errno == EAGAIN || errno == EWOULDBLOCK; }
 static int blocks(int g, int f) { return !atomic_load(&g_nb[g]) && !(f & (MSG_DONTWAIT | 0x80)); }
 static int io_wait(int h, short ev, int64_t end) {   // 1 ready, 0 the timeout passed (EAGAIN), -1 failed; end < 0: no timeout
-    int r = pn_wait_fd(h, ev, end < 0 ? -1 : end - mono_ms());
+    int r = pn_wait_fd(h, ev, left_ms(end));
     if (!r) errno = EAGAIN;
     return r > 0 ? 1 : r;
 }
