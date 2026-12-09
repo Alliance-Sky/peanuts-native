@@ -53,21 +53,43 @@ final class FriendsPage {
 
     /** Nextendo's lists, read off the UI thread (a ring meanwhile), then laid out */
     private static void load(Activity a, LinearLayout body, String uid, Runnable again) {
-        ring(a, body);
         Context app = a.getApplicationContext();
-        new Thread(() -> {
+        read(a, body, uid, again, "pn-online-friends", () -> {
             NextendoAccount acct = Nextendo.core(app);
             NextendoAccount.Answer l = NextendoFriends.lists(acct, uid);
-            NextendoAccount.Answer b = l.ok() ? NextendoFriends.blocked(acct, uid) : null;
-            NextendoAccount.Answer rp = l.ok() ? NextendoFriends.recent(acct, uid) : null;   // the favorites' order: played with most lately first
-            Map<Long, Long> seen = rp != null && rp.ok() ? NextendoFriends.seenAt(NextendoFriends.recent(rp.reply.json)) : Collections.emptyMap();
+            if (!l.ok()) return () -> trouble(a, body, uid, l, again);
+            NextendoFriends.Lists lists = NextendoFriends.lists(l.reply.json);
+            NextendoAccount.Answer b = NextendoFriends.blocked(acct, uid);
+            NextendoAccount.Answer rp = NextendoFriends.recent(acct, uid);   // the favorites' order: played with most lately first
+            List<NextendoFriends.Person> blocked = b.ok() ? NextendoFriends.blocked(b.reply.json) : Collections.emptyList();
+            Map<Long, Long> seen = rp.ok() ? NextendoFriends.seenAt(NextendoFriends.recent(rp.reply.json)) : Collections.emptyMap();
+            return () -> lay(a, body, uid, lists, blocked, seen, again);
+        });
+    }
+
+    /** What a worker thread gives when it broke (an unexpected exception): Nextendo's words for a list or a change it did not take, with Try again */
+    static final NextendoAccount.Answer BROKE = new NextendoAccount.Answer(NextendoAccount.Outcome.REFUSED, null, null);
+
+    /**
+     * A page's read off the UI thread, the ring meanwhile; HistoryPage's too. work reads and parses on its thread and gives what the UI thread then lays. An
+     * unexpected exception shows Try again in the ring's place: never a crash, never a ring that stays
+     */
+    static void read(Activity a, LinearLayout body, String uid, Runnable again, String name, java.util.function.Supplier<Runnable> work) {
+        ring(a, body);
+        new Thread(() -> {
+            Runnable lay;
+            try { lay = work.get(); }
+            catch (RuntimeException e) {
+                Log.w(TAG, name + ": " + e.getClass().getSimpleName());   // never its message: it may hold Nextendo's text
+                lay = () -> trouble(a, body, uid, BROKE, again);
+            }
+            Runnable then = lay;
             a.runOnUiThread(() -> {
                 if (a.isFinishing() || a.isDestroyed()) return;
                 body.removeAllViews();
-                if (!l.ok()) { trouble(a, body, uid, l, again); return; }
-                lay(a, body, uid, NextendoFriends.lists(l.reply.json), b != null && b.ok() ? NextendoFriends.blocked(b.reply.json) : Collections.emptyList(), seen, again);
+                then.run();
             });
-        }, "pn-online-friends").start();
+        }, name).start();
     }
 
     /** The page's ring in place of its lists (a read, or a change on its way: nothing else to press meanwhile) */
@@ -292,7 +314,10 @@ final class FriendsPage {
     static void change(Activity a, int kind, Function<NextendoAccount, NextendoAccount.Answer> change, java.util.function.Consumer<Boolean> done) {
         Context app = a.getApplicationContext();
         new Thread(() -> {
-            NextendoAccount.Answer r = change.apply(Nextendo.core(app));
+            NextendoAccount.Answer res;
+            try { res = change.apply(Nextendo.core(app)); }
+            catch (RuntimeException e) { Log.w(TAG, "a change on Nextendo: " + e.getClass().getSimpleName()); res = BROKE; }   // as not taken: the lists are read again
+            NextendoAccount.Answer r = res;
             Log.i(TAG, "a change on Nextendo: " + r);   // the outcome and Nextendo's status and word, nothing of the player
             a.runOnUiThread(() -> {
                 if (a.isFinishing() || a.isDestroyed()) return;

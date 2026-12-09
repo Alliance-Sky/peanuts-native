@@ -210,12 +210,18 @@ public final class OnlineArea {
         if (!readingFriends.add(key)) return;
         Context app = a.getApplicationContext();
         new Thread(() -> {
-            NextendoAccount.Answer r = NextendoFriends.lists(Nextendo.core(app), uid);
-            java.util.List<NextendoFriends.Person> all = r.ok() ? NextendoFriends.lists(r.reply.json).friends : null;
-            if (!r.ok()) Log.i(TAG, "friends for the game page: " + r.outcome);
+            java.util.List<NextendoFriends.Person> all = null;
+            try {
+                NextendoAccount.Answer r = NextendoFriends.lists(Nextendo.core(app), uid);
+                if (r.ok()) all = NextendoFriends.lists(r.reply.json).friends;
+                else Log.i(TAG, "friends for the game page: " + r.outcome);
+            } catch (RuntimeException e) {
+                Log.w(TAG, "friends for the game page: " + e.getClass().getSimpleName());   // as a list that did not load: the section stays away
+            }
+            java.util.List<NextendoFriends.Person> got = all;
             UI.post(() -> {
                 readingFriends.remove(key);
-                friends.put(key, new Friends(System.currentTimeMillis(), all));
+                friends.put(key, new Friends(System.currentTimeMillis(), got));
                 if (again != null && !a.isFinishing() && !a.isDestroyed()) again.run();
             });
         }, "pn-online-area-friends").start();

@@ -5,7 +5,6 @@ import android.content.Context;
 import android.text.format.DateUtils;
 import android.view.Gravity;
 import android.widget.LinearLayout;
-import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import java.util.ArrayList;
@@ -35,20 +34,13 @@ final class HistoryPage {
     }
 
     private static void load(Activity a, LinearLayout body, String uid, Runnable again) {
-        body.removeAllViews();
-        ProgressBar ring = PUi.progress(a);
-        ring.setIndeterminate(true);
-        body.addView(ring, PUi.wrap());
         Context app = a.getApplicationContext();
-        new Thread(() -> {
+        FriendsPage.read(a, body, uid, again, "pn-online-history", () -> {
             NextendoAccount.Answer r = NextendoHistory.mine(Nextendo.core(app), uid);
-            a.runOnUiThread(() -> {
-                if (a.isFinishing() || a.isDestroyed()) return;
-                body.removeAllViews();
-                if (!r.ok()) { FriendsPage.trouble(a, body, uid, r, again); return; }
-                lay(a, body, NextendoHistory.parse(r.reply.json));
-            });
-        }, "pn-online-history").start();
+            if (!r.ok()) return () -> FriendsPage.trouble(a, body, uid, r, again);
+            List<NextendoHistory.Played> played = NextendoHistory.parse(r.reply.json);
+            return () -> lay(a, body, played);
+        });
     }
 
     private static void lay(Activity a, LinearLayout body, List<NextendoHistory.Played> played) {

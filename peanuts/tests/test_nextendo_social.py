@@ -38,7 +38,7 @@ class Sources(unittest.TestCase):
         self.assertIn('NextendoFriends.favorite(acct, uid, x.pid, fav, new Confirmed(NextendoFriends.FAVORITE, x.pid, fav))', f)
         self.assertIn('NextendoFriends.send(acct, uid, code, new Confirmed(NextendoFriends.SEND, 0, code))', f)
         self.assertIn('if (danger) { PUi.confirmDanger(a, title, text == null ? "" : text, yes, go); return; }', f, 'remove, block and decline ask in the danger colour')
-        self.assertIn('new Thread(() -> {\n            NextendoAccount.Answer r = change.apply(Nextendo.core(app));', f, 'writes off the UI thread')
+        self.assertIn('new Thread(() -> {\n            NextendoAccount.Answer res;\n            try { res = change.apply(Nextendo.core(app)); }', f, 'writes off the UI thread')
         self.assertIn('NextendoAccount.Answer l = NextendoFriends.lists(acct, uid);', f)
         self.assertIn('boolean scope = r.outcome == NextendoAccount.Outcome.NOT_GRANTED, signIn = scope || r.outcome == NextendoAccount.Outcome.SIGN_IN_AGAIN;', f,
                       'a sign-in from before Friends: Sign in again')
@@ -63,7 +63,8 @@ class Sources(unittest.TestCase):
         self.assertIn('NextendoAccount.Answer r = NextendoHistory.mine(Nextendo.core(app), uid);', h)
         self.assertIn('sorted.sort((x, y) -> Long.compare(y.lastPlayed, x.lastPlayed));   // newest first', h)
         self.assertIn('long ms = g.lastPlayed * 1000L;   // Nextendo sends seconds', h)
-        self.assertIn('if (!r.ok()) { FriendsPage.trouble(a, body, uid, r, again); return; }', h)
+        self.assertIn('if (!r.ok()) return () -> FriendsPage.trouble(a, body, uid, r, again);', h)
+        self.assertIn('FriendsPage.read(a, body, uid, again, "pn-online-history", () -> {', h, "the friends page's read: the ring, Try again when it broke")
         self.assertIn('line(social, a, NextendoText.PLAY_HISTORY, null, Feel.row(v -> HistoryPage.open(a, uid, u.name)));', src(ONLINE / 'AccountPage.java'))
         self.assertIn('+ " " + NextendoHistory.SCOPE', src(ONLINE / 'Nextendo.java'), 'the history scope comes in with its page')
 
@@ -96,6 +97,24 @@ class Sources(unittest.TestCase):
         a = src(ONLINE / 'OnlineArea.java')
         self.assertIn('String key = uid + " " + Nextendo.pid(a, uid);', a, 'the game page keeps friends per Nextendo account (its PID: a name may be unknown or reused)')
         self.assertIn('if (again != null && !a.isFinishing() && !a.isDestroyed()) again.run();', a)
+
+    def test_worker_threads_never_crash(self):
+        # an unexpected exception on a page's worker thread neither crashes the app nor leaves the ring: Try again, or the section stays away
+        for name in ('FriendsPage.java', 'HistoryPage.java', 'OnlineArea.java'):
+            s = src(ONLINE / name)
+            for m in re.finditer(r'new Thread\(', s):
+                body = s[m.start():s.index('.start();', m.start())]
+                self.assertIn('catch (RuntimeException e)', body, f'{name}: a worker thread without a catch: {body[:120]}')
+                self.assertNotIn('e.getMessage()', body, f"{name}: an exception's message may hold Nextendo's text")
+        f = src(ONLINE / 'FriendsPage.java')
+        read = f[f.index('    static void read(Activity a'):]
+        read = read[:read.index('\n    }\n')]
+        self.assertIn('lay = () -> trouble(a, body, uid, BROKE, again);', read, 'Try again in the ring\'s place')
+        self.assertIn('read(a, body, uid, again, "pn-online-friends", () -> {', f)
+        self.assertIn('catch (RuntimeException e) { Log.w(TAG, "a change on Nextendo: " + e.getClass().getSimpleName()); res = BROKE; }', f, 'a change that broke: as not taken')
+        a = src(ONLINE / 'OnlineArea.java')
+        self.assertIn('friends.put(key, new Friends(System.currentTimeMillis(), got));', a)
+        self.assertIn('readingFriends.remove(key);', a, 'a read that broke still lets the next one run')
 
     def test_a_friend_code_as_typed(self):
         f = src(ONLINE / 'FriendsPage.java')
