@@ -40,6 +40,9 @@ class Source(unittest.TestCase):
                       'not after the page went to the background, nor long after it opened')
         self.assertIn('if (!isFinishing() && !isChangingConfigurations()) PadPrefs.pageLeft(this);', PAGE.read_text(encoding='utf-8'),
                       'the page says when it went to the background (the game runs in another process)')
+        prefs = (CTL / 'PadPrefs.java').read_text(encoding='utf-8')
+        self.assertIn('&& (by == null || by.equals(own))) s = p.getString(what + sent, null);', prefs,
+                      "a re-sent copy's change goes to the model that came direct last, not to every model of its name")
 
     def test_menus_take_each_controllers_own_a_and_b(self):
         panel = (NX / 'InGamePanel.java').read_text(encoding='utf-8')

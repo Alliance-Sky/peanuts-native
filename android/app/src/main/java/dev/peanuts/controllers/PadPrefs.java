@@ -26,7 +26,8 @@ public final class PadPrefs {
     private static String read(Context c, String what, InputDevice d) {
         SharedPreferences p = of(c);
         String own = key(d), sent = PadSetup.sentKey(d.getName()), s = null;
-        if (sent != null && !own.equals(sent) && "sent".equals(p.getString("last:" + what + sent, null))) s = p.getString(what + sent, null);
+        String by = sent == null ? null : p.getString("by:" + what + sent, null);   // the model that came direct last: a re-sent copy's change is taken to be its
+        if (sent != null && !own.equals(sent) && "sent".equals(p.getString("last:" + what + sent, null)) && (by == null || by.equals(own))) s = p.getString(what + sent, null);
         if (s == null) s = p.getString(what + own, null);
         if (s == null) s = p.getString(what + PadSetup.oldKey(d.getVendorId(), d.getProductId(), d.getName()), null);
         return s;
@@ -37,6 +38,7 @@ public final class PadPrefs {
         String own = key(d), sent = PadSetup.sentKey(d.getName());
         SharedPreferences.Editor e = of(c).edit().putString(what + own, v);
         if (sent != null) e.putString(what + sent, v).putString("last:" + what + sent, own.equals(sent) ? "sent" : "direct");
+        if (sent != null && !own.equals(sent)) e.putString("by:" + what + sent, own);   // a genuine Pro and a clone of one name: only the one that came direct last takes the re-sent copy's changes
         e.commit();
     }
 
