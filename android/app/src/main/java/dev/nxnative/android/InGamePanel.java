@@ -761,6 +761,9 @@ public final class InGamePanel {
         return null;
     }
 
+    /** Closes the one menu when it is open (the on-screen controls' layout editor opens under it otherwise) */
+    static void closeOne() { SidePanel o = one(); if (o != null) o.close(); }
+
     /** Whether Home, Back and − + open one menu instead of the game menu and the quick menu */
     static boolean oneMode(Activity a) { return dev.peanuts.PeanutsPrefs.menuLayout(a) != dev.peanuts.PeanutsPrefs.LAYOUT_TWO; }
 
