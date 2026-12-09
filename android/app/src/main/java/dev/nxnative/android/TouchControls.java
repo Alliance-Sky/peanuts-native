@@ -26,6 +26,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
+import dev.peanuts.touch.AutoHide;
 import dev.peanuts.touch.Colors;
 import dev.peanuts.touch.ControllerSettings;
 import dev.peanuts.touch.ControlsDoc;
@@ -41,11 +42,12 @@ import dev.peanuts.touch.LegacyLayout;
  * drives, a control (its buttons and sticks go to the game as the handheld controller, dm_input_set) or the game's touchscreen, so a touch on a control never reaches the
  * touchscreen. The view reads back what each control holds to draw it and to give a haptic tick on each press.
  * The small button at the top centre (faint, its touch area larger than its drawing) shows or hides the controls; holding it opens the in-game panel. Settings ›
- * On-screen controller › Show / hide button turns it off: the controls then always show (in Auto, while no gamepad is connected). They hide by themselves
- * while a gamepad is connected and come back when the last one goes.
- * Show (Settings › On-screen controller, the in-game panel; for every game): Auto (the default) draws nothing while a gamepad is connected, not even the show /
- * hide button or the panel's handle (Back or the gamepad's Home button opens the panel), and everything comes back when the last one goes; On keeps them with a gamepad
- * too; Off never draws them, and every touch is the game's touchscreen.
+ * On-screen controller › Show / hide button turns it off: the controls then always show (in Auto, until a controller is used).
+ * Show (Settings › On-screen controller, the in-game panel; for every game): Auto (the default) draws nothing from the first input of a real controller (AutoHide),
+ * not even the show / hide button or the panel's handle (Back or the gamepad's Home button opens the panel), and everything comes back when the last controller
+ * disconnects; On keeps them with a controller too; Off never draws them, and every touch is the game's touchscreen. Hide after no touch (Settings) hides them in
+ * Auto and On after its seconds without a touch; the next touch only brings them back. Touch beside the buttons off drops a touch on no control instead of
+ * giving it to the game's touchscreen.
  * Without a game (withoutHost: Settings' preview, TouchPage, and its editor, TouchEditor) nothing reaches a host: the controls are drawn over a dark sample
  * picture, and a touch lights the control it is on.
  * Sticks (Settings › On-screen controller; for every game): Fixed (the default) tilts a stick from its drawn centre; Floating takes a touch near a stick
@@ -65,7 +67,12 @@ final class TouchControls extends View {
     private final boolean host;    // a host is loaded in this process; without one (Settings' preview and editor, withoutHost) touches light the controls in Java
     private SharedPreferences prefs() { return Prefs.open(getContext(), "touch_controls"); }   // read again when the other process wrote it (Prefs.open)
     private boolean available;     // the host takes a layout (nxhost_touch_controls_set): the controls can be drawn
-    private boolean shown = true, gamepad;
+    private boolean shown = true;
+    // Auto (a real controller used hides them until the last one disconnects) and Hide after no touch (hideAfter s; the touch that brings them back goes nowhere)
+    private final AutoHide rule = new AutoHide();
+    private int hideAfter;
+    private boolean beside = ControllerSettings.BESIDE;   // Touch beside the buttons: off drops a touch on no control instead of giving it to the game's touchscreen
+    private final java.util.HashSet<Integer> dropped = new java.util.HashSet<>();   // pointers that go nowhere (the waking touch, a touch beside the buttons)
     private boolean button = true;   // the show / hide button is there (toggleButton): without it the controls are never hidden by it
     private int mode = MODE_AUTO;   // the "On-screen controls" setting (setMode)
     private float opacity, scale;
@@ -151,6 +158,7 @@ final class TouchControls extends View {
         this.input = input;
         this.host = host;
         readPrefs();
+        rule.wake(android.os.SystemClock.uptimeMillis());
         shown = !host || prefs().getBoolean("shown", true);   // the preview shows the controls even when they were hidden in a game
         line.setStyle(Paint.Style.STROKE);
         text.setTextAlign(Paint.Align.CENTER);
@@ -163,6 +171,8 @@ final class TouchControls extends View {
         scale = prefs().getFloat("scale", ControllerSettings.SIZE);
         haptics = prefs().getBoolean("haptics", ControllerSettings.HAPTICS);
         fit = prefs().getBoolean("fit", ControllerSettings.FIT);
+        hideAfter = prefs().getInt("hide_after", ControllerSettings.HIDE_AFTER);
+        beside = prefs().getBoolean("beside", ControllerSettings.BESIDE);
         swipeSens = prefs().getFloat("swipe", ControllerSettings.SWIPE);
     }
 
@@ -186,6 +196,7 @@ final class TouchControls extends View {
         if (layoutChanged) prof = null;   // as reload(): the layout read again
         boolean sticksChanged = !placed && !(stickMode(getContext(), false) + " " + stickMode(getContext(), true)).equals(sticksRead);   // Left / Right stick on a default screen
         if (layoutChanged || sticksChanged || scale != scaleBefore || fit != fitBefore || !java.util.Arrays.equals(before, shiftValues(w2l()))) layout(getWidth(), getHeight());
+        scheduleHide();   // Hide after no touch may have changed on the page
         invalidate();
     }
 
@@ -203,27 +214,37 @@ final class TouchControls extends View {
     private void note(String line) { if (host) Native.note(line); }
 
 
-    private boolean pads, touchPlays;
+    private boolean touchPlays;
     /** The controls can be drawn in this game (the host took their layout) */
     boolean available() { return available; }
-    /** A gamepad connected (the controls hide) or the last one gone (they come back, unless the user hid them) */
-    void setGamepad(boolean connected) { pads = connected; gamepadNow(); }
-    /** The Players window gave the controls player 1 beside controllers (CtrlScreen): they stay shown in Auto while it holds */
-    void setTouchPlays(boolean on) { touchPlays = on; gamepadNow(); }
-    private void gamepadNow() {
-        boolean connected = pads && !touchPlays;
-        if (gamepad == connected) return;
-        gamepad = connected;
-        note("on-screen controls " + (active() ? "shown" : "hidden") + (connected ? ": a gamepad is connected" : pads ? ": they are player 1 beside the gamepads" : ": no gamepad"));
+    /** The Players window gave the controls player 1 beside controllers (CtrlScreen): while it holds they stay shown in Auto, a controller's input does not hide them */
+    void setTouchPlays(boolean on) {
+        if (touchPlays == on) return;
+        touchPlays = on;
+        if (on && rule.padUsed()) rule.padsGone();
+        note("on-screen controls " + (on ? "player 1 beside the controllers" : "no longer player 1 beside the controllers"));
         tell();
         apply();
     }
 
-    private boolean active() { return visible() && (shown || !button) && (mode == MODE_ON || !gamepad); }
+    /** A real controller used, its first button or a stick pushed past half (Auto hides the controls), or the last one gone (they come back, unless the user hid them) */
+    void setGamepad(boolean used) {
+        if (used && touchPlays) return;   // player 1 beside the controllers: Auto keeps them
+        if (rule.padUsed() == used) return;
+        if (used) rule.padInput(); else rule.padsGone();
+        rule.wake(android.os.SystemClock.uptimeMillis());   // a hide after no touch does not outlive the change
+        note("on-screen controls " + (active() ? "shown" : "hidden") + (used ? ": a controller was used" : ": no controller"));
+        tell();
+        apply();
+    }
+
+    private boolean active() { return visible() && (shown || !button); }
+    /** Whether the controls would show now but for Hide after no touch: only then does it hide them, and only then is the touch that wakes them dropped */
+    private boolean wouldShow() { return available && (mode == MODE_ON || mode == MODE_AUTO && !rule.padUsed()) && (shown || !button); }
 
     static final int MODE_AUTO = 0, MODE_ON = 1, MODE_OFF = 2;
     static final String[] MODE_NAMES = {"Auto", "On", "Off"};
-    /** The "On-screen controls" setting, kept for every game: Auto (hidden while a gamepad is connected), On or Off */
+    /** The "On-screen controls" setting, kept for every game: Auto (hidden once a controller is used, until it disconnects), On or Off */
     static int mode(Context c) { int m = Prefs.open(c, "touch_controls").getInt("mode", MODE_AUTO); return m >= 0 && m < MODE_NAMES.length ? m : MODE_AUTO; }
     static void mode(Context c, int m) { Prefs.open(c, "touch_controls").edit().putInt("mode", m).commit(); }
     /** Each stick's mode as the player reads it, at StickFloat's index (Swipe: the right stick only) */
@@ -269,13 +290,14 @@ final class TouchControls extends View {
     static void toggleButton(Context c, boolean on) { Prefs.open(c, "touch_controls").edit().putBoolean("button", on).commit(); }
 
     /** Whether anything is drawn, the show / hide button included; onSwitch gets each change (GameActivity: the panel's handle) */
-    private boolean visible() { return available && (mode == MODE_ON || mode == MODE_AUTO && !gamepad); }
+    private boolean visible() { return available && rule.shown(mode); }
     java.util.function.Consumer<Boolean> onSwitch;
     private boolean told = true;
-    private void tell() { boolean v = mode == MODE_ON || mode == MODE_AUTO && !gamepad; if (v != told) { told = v; if (onSwitch != null) onSwitch.accept(v); } }
+    private void tell() { boolean v = mode == MODE_ON || mode == MODE_AUTO && !rule.padUsed(); if (v != told) { told = v; if (onSwitch != null) onSwitch.accept(v); } }
 
     void setMode(int m) {
         mode = m;
+        rule.wake(android.os.SystemClock.uptimeMillis());
         note("on-screen controls: " + MODE_NAMES[m] + " (" + (active() ? "shown" : "hidden") + ")");
         tell();
         apply();
@@ -283,13 +305,41 @@ final class TouchControls extends View {
 
     private void apply() {
         if (input) Native.touchControlsEnable(active() && !editing);   // off: every touch in the picture is the game's touchscreen
+        scheduleHide();
         Arrays.fill(pressed, 0); Arrays.fill(prev, 0); Arrays.fill(sticks, 0);
         if (!active() || editing) Arrays.fill(floatId, -1);   // disabled: the host let go of every pointer (it keeps them while it stays enabled)
         invalidate();
     }
 
+    /** Hide after no touch: checked when the time since the last touch is up (never while a finger is down: its lift checks again) */
+    private final Runnable hideCheck = () -> {
+        if (editing || !wouldShow()) return;
+        if (rule.tick(android.os.SystemClock.uptimeMillis(), hideAfter * 1000L)) { note("on-screen controls hidden after " + hideAfter + " s without a touch"); apply(); }
+        else if (!rule.idle() && !rule.fingers()) scheduleHide();
+    };
+    private void scheduleHide() {
+        removeCallbacks(hideCheck);
+        if (host && hideAfter > 0 && !editing && wouldShow() && !rule.idle() && !rule.fingers())
+            postDelayed(hideCheck, Math.max(0, rule.due(hideAfter * 1000L) - android.os.SystemClock.uptimeMillis()) + 20);
+    }
+
+    /**
+     * A touch the controls take, as the host reaches them (input_map.c): a button within its radius, the D-pad 1.3, a stick 1.4, and the middle between two
+     * of A, B, X and Y within 1.5 radii of both (pressed together); Touch beside the buttons decides the rest
+     */
+    private boolean onControls(float x, float y) {
+        int face = 0;
+        for (int i = 0; i < n; i++) {
+            float dx = x - cx[i], dy = y - cy[i], d = (float) Math.sqrt(dx * dx + dy * dy) / r[i];
+            if (d <= (kind[i] == STICK ? 1.4f : kind[i] == DPAD ? 1.3f : 1f)) return true;
+            if (kind[i] == BUTTON && (buttons[i] & 0xF) != 0 && d <= 1.5f && ++face >= 2) return true;   // A B X Y: bits 0 to 3
+        }
+        return false;
+    }
+
     private void toggle() {
         shown = !shown;
+        rule.wake(android.os.SystemClock.uptimeMillis());
         prefs().edit().putBoolean("shown", shown).commit();
         note("on-screen controls " + (active() ? "shown" : "hidden") + " by the user");
         apply();
@@ -526,7 +576,7 @@ final class TouchControls extends View {
         editor = new EditorModel(start(), prefs().getBoolean("grid", ControllerSettings.GRID));
         editor.defaultBand = Defaults.band(getHeight(), unitSize());   // the default's band for this view (Fit to screen included)
         gridDp = prefs().getInt("grid_size", ControllerSettings.GRID_DP);
-        editing = true; shown = true; gamepad = false;
+        editing = true; shown = true; rule.padsGone(); rule.wake(android.os.SystemClock.uptimeMillis());
         note("on-screen controls: the layout editor is open (screen " + prof + ", " + source + ", editing " + scope() + ")");
         relayout();
     }
@@ -569,6 +619,7 @@ final class TouchControls extends View {
         editing = false; editor = null; dragI = -1; dragId = -1; pinchId = -1; sliding = false;
         relayout();
         if (onEditEnd != null) onEditEnd.run();
+        rule.wake(android.os.SystemClock.uptimeMillis()); scheduleHide();
     }
 
     /** The editor's controls into the layout it edits (This game: the game's own; All games, or no game: all games'), once anything was changed */
@@ -879,6 +930,18 @@ final class TouchControls extends View {
             return true;
         }
         int act = e.getActionMasked();
+        long now = e.getEventTime();
+        if (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_POINTER_DOWN) {
+            if (rule.down(now) && wouldShow()) {   // hidden after no touch: this touch only brings them back, and goes nowhere until it lifts
+                dropped.add(e.getPointerId(e.getActionIndex()));
+                note("on-screen controls shown again by a touch");
+                apply();
+                return true;
+            }
+            scheduleHide();
+        } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_POINTER_UP) rule.up(now);
+        else if (act == MotionEvent.ACTION_MOVE) rule.moved(now);
+        else if (act == MotionEvent.ACTION_CANCEL) rule.cancel(now);
         switch (act) {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN: {
@@ -897,11 +960,12 @@ final class TouchControls extends View {
                     waitX[s] = e.getX(i); waitY[s] = e.getY(i); waitT[s] = e.getEventTime();   // sent once it moves or lifts (send)
                     break;
                 }
+                if (!beside && active() && !onControls(e.getX(i), e.getY(i))) { dropped.add(id); break; }   // Touch beside the buttons off: not the game's touchscreen
                 send(act, id, e.getX(i), e.getY(i), e.getEventTime(), e.getTouchMajor(i));
                 break;
             }
             case MotionEvent.ACTION_MOVE:
-                for (int i = 0; i < e.getPointerCount(); i++) if (e.getPointerId(i) != toggleId) send(act, e.getPointerId(i), e.getX(i), e.getY(i), e.getEventTime(), e.getTouchMajor(i));
+                for (int i = 0; i < e.getPointerCount(); i++) if (e.getPointerId(i) != toggleId && !dropped.contains(e.getPointerId(i))) send(act, e.getPointerId(i), e.getX(i), e.getY(i), e.getEventTime(), e.getTouchMajor(i));
                 break;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_POINTER_UP: {
@@ -912,10 +976,13 @@ final class TouchControls extends View {
                     if (!toggleLong && onToggle(e.getX(i), e.getY(i))) toggle();
                     return true;
                 }
+                if (dropped.remove(id)) { scheduleHide(); return true; }
                 send(act, id, e.getX(i), e.getY(i), e.getEventTime(), e.getTouchMajor(i));
+                scheduleHide();
                 break;
             }
             case MotionEvent.ACTION_CANCEL:
+                dropped.clear();
                 toggleId = -1;
                 removeCallbacks(longPress);
                 Arrays.fill(floatId, -1); invalidate();   // a floated stick goes back home, also at zero tilt

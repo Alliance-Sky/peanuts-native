@@ -64,6 +64,19 @@ public final class TouchPage extends Activity {
                 .setSingleChoiceItems(TouchControls.MODE_NAMES, TouchControls.mode(this), (d, w) -> { TouchControls.mode(this, w); mode.value(modeLabel(w)); d.dismiss(); })
                 .setNegativeButton("Cancel", null).show());
         show.addView(mode.view);
+        PUi.Setting after = row("clock", "Hide after no touch", afterLabel(prefs().getInt("hide_after", ControllerSettings.HIDE_AFTER)), null).chevron(this);
+        after.view.setOnClickListener(v -> {
+            int[] secs = dev.peanuts.touch.AutoHide.AFTER;
+            String[] names = new String[secs.length];
+            int at = 0, now = prefs().getInt("hide_after", ControllerSettings.HIDE_AFTER);
+            for (int k = 0; k < secs.length; k++) { names[k] = secs[k] == 0 ? "Off" : secs[k] + " s"; if (secs[k] == now) at = k; }
+            new dev.peanuts.ui.Sheet(this).setTitle("Hide after no touch").setSingleChoiceItems(names, at, (d, w) -> {
+                prefs().edit().putInt("hide_after", secs[w]).commit();
+                after.value(afterLabel(secs[w]));
+                d.dismiss();
+            }).setNegativeButton("Cancel", null).show();
+        });
+        show.addView(after.view);
         PUi.Setting button = toggle("eye", "Show / hide button", "The small button at the top centre that hides the controls", "button", ControllerSettings.BUTTON);
         button.toggle.setOnCheckedChangeListener((b, on) -> { TouchControls.toggleButton(this, on); Icons.tile(tile(button), on ? "eye" : "eye-off"); preview.reload(); });
         Icons.tile(tile(button), button.toggle.isChecked() ? "eye" : "eye-off");
@@ -79,6 +92,7 @@ public final class TouchPage extends Activity {
 
         LinearLayout feel = card(content, "Feel");
         feel.addView(toggle("haptics", "Vibrate on press", null, "haptics", ControllerSettings.HAPTICS).view);
+        feel.addView(toggle("beside", "Touch beside the buttons", "Goes to the game's touch screen", "beside", ControllerSettings.BESIDE).view);
         feel.addView(stickRow(false));
         feel.addView(stickRow(true));
         feel.addView(slider("motion", "Swipe sensitivity", "swipe", ControllerSettings.SWIPE, 25, 300));
@@ -171,10 +185,13 @@ public final class TouchPage extends Activity {
         return true;
     }
 
+    /** Hide after no touch's value */
+    private static String afterLabel(int s) { return s <= 0 ? "Off" : "After " + s + " s. Tap the screen to bring it back"; }
+
     /** Show's value: what each choice does */
     private static String modeLabel(int m) {
-        return m == TouchControls.MODE_AUTO ? "Auto: hidden while a controller is connected"
-                : m == TouchControls.MODE_ON ? "On: also while a controller is connected" : "Off: never shown";
+        return m == TouchControls.MODE_AUTO ? "Auto: hides when you use a controller, back when it disconnects"
+                : m == TouchControls.MODE_ON ? "On: also while you use a controller" : "Off: never shown";
     }
 
     /** The preview: the controls laid out for the game's window in landscape (so for the layout a game gets), drawn smaller, at most 480 dp wide */
