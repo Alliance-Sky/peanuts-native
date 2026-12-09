@@ -105,6 +105,28 @@ public final class ControlsDoc {
         }
     }
 
+    /** A Switch button's name on a control: A, ZL, −, +, L3, and the D-pad's directions as arrows */
+    public static String pressName(String p) {
+        switch (p) {
+            case "minus": return "−";
+            case "plus": return "+";
+            case "left": return "←";
+            case "up": return "↑";
+            case "right": return "→";
+            case "down": return "↓";
+            default: return p.toUpperCase(java.util.Locale.ROOT);
+        }
+    }
+
+    /** What a button shows: its own name while it presses just that, else what it presses ("A+B"); empty for a stick, the D-pad, Home and Capture (drawn) */
+    public static String label(Control c) {
+        if (!BUTTON.equals(c.kind)) return "";
+        if (c.presses != null && c.presses.size() == 1 && c.presses.get(0).equals(c.id)) return pressName(c.id);
+        StringBuilder b = new StringBuilder();
+        if (c.presses != null) for (String p : c.presses) b.append(b.length() > 0 ? "+" : "").append(pressName(p));
+        return b.toString();
+    }
+
     /** A control as it is when nothing is set: shown, size 1, a button pressing its own name, a stick fixed */
     public static Control control(String id, float x, float y) {
         Control c = new Control();
@@ -251,7 +273,7 @@ public final class ControlsDoc {
     // ---- Pixels ----
     /**
      * Where a list's controls go in a w x h view: {cx[], cy[], r[]} in list order, r = base radius × size × d (d = pixels per unit × overall size × fit);
-     * a hidden control and Home and Capture (not drawn yet) get r = 0. Each is kept inside the view. With overlap (the defaults only, never controls a player
+     * a hidden control gets r = 0. Each is kept inside the view. With overlap (the defaults only, never controls a player
      * placed), what overlaps is first pushed apart, the later control towards the middle, as the layout before always did
      */
     public static float[][] place(List<Control> cs, int w, int h, float d, boolean overlap) {
@@ -260,7 +282,7 @@ public final class ControlsDoc {
         for (int i = 0; i < n; i++) {
             Control c = cs.get(i);
             cx[i] = c.x * w; cy[i] = c.y * h;
-            r[i] = c.shown && c.host() ? baseRadius(c.id) * c.size * d : 0;
+            r[i] = c.shown ? baseRadius(c.id) * c.size * d : 0;
         }
         if (overlap)
             for (int pass = 0; pass < 4; pass++)

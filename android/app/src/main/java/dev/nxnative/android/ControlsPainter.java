@@ -135,6 +135,31 @@ final class ControlsPainter {
         return r << 16 | g << 8 | bl;
     }
 
+    /** Home (a house) or Capture (a rounded square with a dot): a round button of the same look, the sign drawn in its label's colour */
+    void icon(Canvas c, float x, float y, float r, boolean home, boolean held, int rgb) {
+        if (held) r *= 0.94f;
+        base(rgb, held);
+        c.drawCircle(x, y, r, fill);
+        c.drawCircle(x, y, r, edge);
+        int col = inkFor(rgb, held);
+        bar.setColor(col);
+        bar.setStrokeWidth(Math.max(2f, 0.12f * r));
+        float k = r * 0.46f;
+        if (home) {
+            path.reset();
+            path.moveTo(x - k, y - k * 0.05f); path.lineTo(x, y - k); path.lineTo(x + k, y - k * 0.05f);   // the roof
+            path.moveTo(x - k * 0.7f, y - k * 0.3f); path.lineTo(x - k * 0.7f, y + k * 0.8f); path.lineTo(x + k * 0.7f, y + k * 0.8f); path.lineTo(x + k * 0.7f, y - k * 0.3f);
+            c.drawPath(path, bar);
+        } else {
+            rect.set(x - k, y - k, x + k, y + k);
+            c.drawRoundRect(rect, k * 0.35f, k * 0.35f, bar);
+            fill.setShader(null);
+            fill.clearShadowLayer();
+            fill.setColor(col);
+            c.drawCircle(x, y, k * 0.42f, fill);
+        }
+    }
+
     /** The show / hide button: the same look, quieter; on: the controls are shown (a pad outline), off: hidden (struck through) */
     void toggle(Canvas c, float x, float y, float r, boolean on) {
         float t = on ? 1f : 0.7f;

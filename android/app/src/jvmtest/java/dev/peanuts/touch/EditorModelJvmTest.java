@@ -108,6 +108,32 @@ public final class EditorModelJvmTest {
         check(sm.get(sa).mode == null, "a button has no mode");
         sm.openBar(sr); sm.nextMode(sr); sm.cancelBar();
         check("fixed".equals(sm.get(sr).mode), "Cancel puts the mode back");
+        // ---- buttons of your own and what a button presses (several ORed: R9); at most 24 controls for the host
+        EditorModel x = new EditorModel(Defaults.controls(true), false);
+        check(x.hostCount() == 15, "15 for the host (Home and Capture stay in the launcher): " + x.hostCount());
+        int e1 = x.add(java.util.List.of("a", "b"), 0.5f, 0.4f);
+        check(e1 >= 0 && x.get(e1).id.equals("extra1") && x.get(e1).shown && x.get(e1).size == 1f && x.get(e1).x == 0.5f, "an added button: extra1, shown, size 1, where asked");
+        check(x.get(e1).bits() == 3L && ControlsDoc.label(x.get(e1)).equals("A+B"), "it presses A and B: bits " + x.get(e1).bits() + ", label " + ControlsDoc.label(x.get(e1)));
+        check(x.add(java.util.List.of(), 0.5f, 0.5f) == -1, "nothing to press: none added");
+        int e2 = x.add(java.util.List.of("zl", "up"), 2f, -1f);
+        check(x.get(e2).id.equals("extra2") && x.get(e2).x == 1f && x.get(e2).y == 0f && ControlsDoc.label(x.get(e2)).equals("ZL+↑"), "extra2, kept inside the view, ZL+up");
+        check(x.remove(e1) && x.index("extra1") < 0 && x.add(java.util.List.of("x"), 0.5f, 0.5f) >= 0 && x.index("extra1") >= 0, "removed; its name is free again");
+        check(!x.remove(x.index("a")), "a Switch button is never removed (it is hidden)");
+        int k = 0;
+        while (x.add(java.util.List.of("y"), 0.5f, 0.5f) >= 0) k++;
+        check(x.hostCount() == ControlsDoc.HOST_MAX && k == ControlsDoc.HOST_MAX - 17, "the limit: " + x.hostCount() + " after " + k + " more");
+        ControlsDoc kept = new ControlsDoc();
+        kept.screens.put("20x9", x.controls());
+        check(ControlsDoc.read(kept.write()).screens.get("20x9").size() == x.controls().size(), "24 for the host plus Home and Capture read back");
+        int ia = x.index("a");
+        x.setPresses(ia, java.util.List.of("a", "x"));
+        check(x.get(ia).bits() == 5L && ControlsDoc.label(x.get(ia)).equals("A+X"), "A pressing A and X: its label says so");
+        x.setPresses(ia, java.util.List.of());
+        check(x.get(ia).bits() == 5L, "nothing to press changes nothing");
+        x.setPresses(x.index("dpad"), java.util.List.of("a"));
+        check(x.get(x.index("dpad")).presses == null, "the D-pad presses its directions only");
+        check(ControlsDoc.label(Defaults.control("minus", true)).equals("−") && ControlsDoc.label(Defaults.control("l3", true)).equals("L3")
+                && ControlsDoc.label(Defaults.control("stick_l", true)).isEmpty() && ControlsDoc.label(Defaults.control("home", true)).isEmpty(), "labels as before");
         System.out.println("ok");
     }
 }

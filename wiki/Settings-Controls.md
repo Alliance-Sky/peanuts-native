@@ -12,7 +12,7 @@ How you play: the on-screen controls, a controller, rumble, button mapping and m
 - **Layout**
   - **Edit layout**: opens the layout editor without a game, full screen over a dark sample picture (below). The layout is for all games. A game's own layout is edited in the game.
   - **Games with their own layout**: how many games have a layout of their own, or **None**. A tap lists them by name. Pick one to reset it (asks first): that game uses the layout for all games again.
-  - **Buttons shown**: how many controls show, for example **15 of 17**. A tap lists every control with a switch, and **Show all**. Home and Capture are off.
+  - **Buttons shown**: how many controls show, for example **15 of 17**. A tap lists every control with a switch, and **Show all**. Home and Capture are off; turn them on here or in the editor's **Buttons**. **Show all** leaves Home and Capture as they are.
 - **Show**
   - **Show**: **Auto** (default) hides the controls when you use a controller (its first button press, or a stick pushed past half) and brings them back when it disconnects. A controller that is only connected does not hide them. **On** shows them with a controller too, **Off** never shows them.
   - **Hide after no touch**: **Off** (default), **5 s**, **10 s** or **30 s**. In Auto and On the controls hide when nothing touched the screen for that long, never while a finger is down. Tap the screen to bring them back: that tap only brings them back and does nothing in the game.
@@ -40,11 +40,13 @@ In a game, the quick menu (Controls tab) keeps **Show** (Auto, On, Off), **Opaci
 **Edit layout** opens it, in a game from the quick menu, or without a game from the page above. Every button, stick and the D-pad is placed on its own:
 
 - Drag a control to move it. Put a second finger down to resize it.
-- Tap a control for its bar: **Size** (0.5× to 4.0×), for a stick its **Mode** (a tap gives the next: Fixed, Floating, Hidden, Swipe for the right stick), **Hide**, **Reset** (its default place and size), **Cancel** (puts back what you changed in the bar) and **OK**.
+- Tap a control for its bar: **Size** (0.5× to 4.0×), for a button **Presses** (one or more Switch buttons it presses at once, for example A and B; its label then says "A+B"), for a stick its **Mode** (a tap gives the next: Fixed, Floating, Hidden, Swipe for the right stick), **Hide**, **Reset** (its default place and size), **Cancel** (puts back what you changed in the bar) and **OK**.
 - The control you hold or tapped has a yellow ring. The dashed circle around it is the area a touch reaches it in.
 - Along the top: in a game **This game** / **All games** (below), **Undo**, **Grid** (a dragged control snaps to the grid of **Grid size**), **Buttons** (a switch for each control, and **Show all**), **Colors** (a preset or one of your designs, used at once), **Top**, **Centre** and **Bottom** for the picture, **Reset** (asks first: every control back to its default) and **Done**. Back is the same as **Done**.
 - Each change is kept at once. The layout is kept per screen shape, so a foldable keeps one layout per screen, and landscape and portrait have their own. Without a game the editor takes the shape a game's window gets (landscape on a phone).
 - Spacing and offset still apply while you edit, so you see the controls where you play with them.
+
+**Home, Capture and buttons of your own.** **Home** opens the game menu, as a controller's Home does. **Capture** saves a picture of the game (the picture only, without the controls) to **Pictures/Peanuts** on your phone and says **Picture saved**. Both are off by default; turn them on in **Buttons**. The editor's **Buttons** also has **Add a button**: pick what it presses (one or more buttons, the D-pad's directions too) and it appears in the middle of the screen, ready to move. A button of your own has **Remove** in its bar instead of **Hide**. A screen takes at most 24 buttons, sticks and D-pads.
 
 **A layout for each game.** In a game the editor starts on **This game**: what you change is kept for that game only. Its first change on a screen starts from the layout for all games there, and the layout for all games stays as it was. A tap on **This game** switches to **All games**, which changes the layout every game without its own uses; a tap on **All games** switches back. A screen the game has no layout of its own for uses the layout for all games. In a game, **Reset** asks which: **This game** (this screen goes back to the layout for all games) or **All games** (the layout for all games goes back to the default on this screen, and the picture to its default place; games with their own layout keep it). The picture's place is the same for every game.
 

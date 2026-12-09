@@ -61,6 +61,7 @@ final class TouchControls extends View {
     // DM_BTN_* of the D-pad (dm/host/dm_input.h, nn::hid::NpadButton order; ControlsDoc.PRESS has them all)
     private static final long LEFT = 1 << 12, UP = 1 << 13, RIGHT = 1 << 14, DOWN = 1 << 15;
     private static final int BUTTON = 0, STICK = 1, DPAD = 2, MAX = 24;   // input_map.h NXT_*, NXT_MAX
+    private static final int HOME = 3, CAPTURE = 4, ALL = MAX + 2;   // Home and Capture: the launcher's own, after the host's controls, never sent to it
     private static final int SHAPE_ROUND = 0, SHAPE_SHOULDER = 1;
 
     private final boolean input;   // the host takes touches (nxhost_input_touch)
@@ -80,11 +81,15 @@ final class TouchControls extends View {
     private float gridDp = ControllerSettings.GRID_DP;   // Grid size: a centre dragged with Grid on lands on a multiple of it
 
     // The layout in pixels, as the host has it (src: each one's index in the screen's list of controls)
-    private int n;
-    private final int[] kind = new int[MAX], stick = new int[MAX], shape = new int[MAX], src = new int[MAX];
-    private final long[] buttons = new long[MAX];
-    private final float[] cx = new float[MAX], cy = new float[MAX], r = new float[MAX];
-    private final String[] label = new String[MAX];
+    private int n, nHost;   // drawn; the first nHost go to the host
+    private final int[] kind = new int[ALL], stick = new int[ALL], shape = new int[ALL], src = new int[ALL];
+    private final long[] buttons = new long[ALL];
+    private final float[] cx = new float[ALL], cy = new float[ALL], r = new float[ALL];
+    private final String[] label = new String[ALL];
+    private final boolean[] held = new boolean[ALL];   // Home and Capture pressed now (the host knows nothing of them)
+    private final java.util.HashMap<Integer, Integer> ownPtr = new java.util.HashMap<>();   // a finger on Home or Capture: the control
+    /** What Home and Capture do (GameActivity: the game menu, a picture of the game) */
+    Runnable onHome, onCapture;
     private float tx, ty, tr;      // the show / hide button
     private float picX, picY, picW = 1, picH = 1;   // the game's picture in the view, normalized
 
@@ -138,7 +143,7 @@ final class TouchControls extends View {
     private static final String[] BAR = {"−", "+", "Hide", "Reset", "Cancel", "OK", "Mode"};   // Mode: a stick's, named by the mode it has
     private final DashPathEffect dash = new DashPathEffect(new float[] {6 * getResources().getDisplayMetrics().density, 4 * getResources().getDisplayMetrics().density}, 0);
 
-    private final long[] pressed = new long[MAX], prev = new long[MAX];
+    private final long[] pressed = new long[ALL], prev = new long[ALL];
     private final float[] sticks = new float[4];
     private int toggleId = -1;
     private boolean toggleLong;
@@ -323,6 +328,22 @@ final class TouchControls extends View {
             postDelayed(hideCheck, Math.max(0, rule.due(hideAfter * 1000L) - android.os.SystemClock.uptimeMillis()) + 20);
     }
 
+    /** Home or Capture under a touch (the nearest within 1.2 radii), or -1 */
+    private int ownHit(float x, float y) {
+        int best = -1; float bd = 0;
+        for (int i = nHost; i < n; i++) {
+            float d = (float) Math.hypot(x - cx[i], y - cy[i]) / r[i];
+            if (d <= 1.2f && (best < 0 || d < bd)) { best = i; bd = d; }
+        }
+        return best;
+    }
+
+    /** The game's picture in the view, in pixels (Capture saves what is in it) */
+    android.graphics.Rect pictureRect() {
+        int w = getWidth(), h = getHeight();
+        return new android.graphics.Rect(Math.round(picX * w), Math.round(picY * h), Math.round((picX + picW) * w), Math.round((picY + picH) * h));
+    }
+
     /**
      * A touch the controls take, as the host reaches them (input_map.c): a button within its radius, the D-pad 1.3, a stick 1.4, and the middle between two
      * of A, B, X and Y within 1.5 radii of both (pressed together); Touch beside the buttons decides the rest
@@ -352,7 +373,7 @@ final class TouchControls extends View {
 
     // ---- Layout: each control where the player's layout (or the default) puts it, its radius in units of 1/135 inch × its size × the overall size ----
     private int add(int k, long b, int s, int sh, float x, float y, float rad, String lb) {
-        if (n >= MAX) return -1;
+        if (n >= ALL) return -1;
         kind[n] = k; buttons[n] = b; stick[n] = s; shape[n] = sh; cx[n] = x; cy[n] = y; r[n] = rad; label[n] = lb;
         return n++;
     }
@@ -398,25 +419,30 @@ final class TouchControls extends View {
         sticksRead = stickMode(getContext(), false) + " " + stickMode(getContext(), true);
         float[][] at = ControlsDoc.place(shifted(list, w >= h), w, h, d, !placed);
         n = 0;
-        for (int i = 0; i < list.size(); i++) {
-            ControlsDoc.Control c = list.get(i);
-            if (at[2][i] <= 0) continue;   // hidden, or Home / Capture (not drawn yet)
-            int k = ControlsDoc.STICK.equals(c.kind) ? STICK : ControlsDoc.DPAD.equals(c.kind) ? DPAD : BUTTON;
-            int sh = c.id.equals("zl") || c.id.equals("l") || c.id.equals("zr") || c.id.equals("r") ? SHAPE_SHOULDER : SHAPE_ROUND;
-            int j = add(k, c.bits(), c.id.equals("stick_r") ? 1 : 0, sh, at[0][i], at[1][i], at[2][i], label(c.id));
-            if (j >= 0) src[j] = i;
+        for (int pass = 0; pass < 2; pass++) {   // the host's controls first, then Home and Capture
+            for (int i = 0; i < list.size(); i++) {
+                ControlsDoc.Control c = list.get(i);
+                if (at[2][i] <= 0 || c.host() == (pass == 1)) continue;   // hidden
+                int k = ControlsDoc.STICK.equals(c.kind) ? STICK : ControlsDoc.DPAD.equals(c.kind) ? DPAD : ControlsDoc.HOME.equals(c.kind) ? HOME
+                        : ControlsDoc.CAPTURE.equals(c.kind) ? CAPTURE : BUTTON;
+                int sh = c.id.equals("zl") || c.id.equals("l") || c.id.equals("zr") || c.id.equals("r") ? SHAPE_SHOULDER : SHAPE_ROUND;
+                int j = add(k, c.bits(), c.id.equals("stick_r") ? 1 : 0, sh, at[0][i], at[1][i], at[2][i], ControlsDoc.label(c));
+                if (j >= 0) src[j] = i;
+            }
+            if (pass == 0) nHost = n;
         }
+        Arrays.fill(held, false); ownPtr.clear();
         tr = 10 * u; tx = w / 2f; ty = m + tr;   // small and faint (onDraw); its touch area is larger (onToggle)
         // The host's units: centres normalized to the view, radii in units of its height; a stick's grab ring is its own (input_map.c)
-        float[] f = new float[n * 6];
-        for (int i = 0; i < n; i++) {
+        float[] f = new float[nHost * 6];
+        for (int i = 0; i < nHost; i++) {
             f[6 * i] = kind[i]; f[6 * i + 1] = buttons[i]; f[6 * i + 2] = stick[i];
             f[6 * i + 3] = cx[i] / w - (kind[i] == STICK && smode[stick[i]] != StickFloat.FIXED ? PARK : 0); f[6 * i + 4] = cy[i] / h; f[6 * i + 5] = r[i] / h;
         }
-        int kept = input ? Native.touchControlsSet(f) : host ? -1 : n;   // without a host nothing is handed over, and everything is drawn
+        int kept = input ? Native.touchControlsSet(f) : host ? -1 : nHost;   // without a host nothing is handed over, and everything is drawn
         Arrays.fill(floatId, -1);   // a new layout: the host let go of every pointer
         boolean was = available;
-        available = kept == n;
+        available = kept == nHost;
         if (!available && was != available) note("on-screen controls: this host takes no layout (" + kept + "): not drawn");
         if (!editing) note(String.format(java.util.Locale.ROOT, "on-screen controls: %d in a %dx%d view (%.1f dp high, %.2f px a unit, screen %s, %s), picture x %.3f y %.3f, size %.2f, opacity %.2f, %s",
                 n, w, h, h / dp, u, prof, source, picX, picY, scale, opacity, active() ? "shown" : "hidden")
@@ -437,23 +463,34 @@ final class TouchControls extends View {
         return v[0] == 0 && v[1] == 0 && v[2] == 0 && v[3] == 0 ? cs : ControllerSettings.shifted(cs, v[0], v[1], v[2], v[3]);
     }
 
-    private static String label(String id) {
-        switch (id) {
-            case "minus": return "−";
-            case "plus": return "+";
-            case "stick_l": case "stick_r": case "dpad": return "";
-            default: return id.toUpperCase(java.util.Locale.ROOT);
-        }
-    }
-
-    /** A control's name in the editor's lists: its label, the sticks and the D-pad by name */
-    private static String name(String id) {
-        switch (id) {
+    /** A control's name in the editor's lists: a button's label ("A", "A+B"), the sticks, the D-pad, Home and Capture by name */
+    private static String name(ControlsDoc.Control c) {
+        switch (c.id) {
             case "stick_l": return "Left stick";
             case "stick_r": return "Right stick";
             case "dpad": return "D-pad";
-            default: return label(id);
+            case "home": return "Home";
+            case "capture": return "Capture";
+            default: return ControlsDoc.label(c);
         }
+    }
+
+    /** The Switch buttons a button can press, as the Presses list names them (ControlsDoc.PRESS order) */
+    private static final String[] PRESS_NAMES = {"A", "B", "X", "Y", "L3", "R3", "L", "R", "ZL", "ZR", "+", "−", "Left", "Up", "Right", "Down"};
+
+    /** Presses: the Switch buttons a button presses, several at once (their bits ORed); done gets them, never none */
+    private void pressesDialog(String title, List<String> now, java.util.function.Consumer<List<String>> done) {
+        if (!(getContext() instanceof Activity)) return;
+        boolean[] on = new boolean[ControlsDoc.PRESS.length];
+        for (int k = 0; k < on.length; k++) on[k] = now != null && now.contains(ControlsDoc.PRESS[k]);
+        new PadFocus.Builder(getContext()).setTitle(title)
+                .setMultiChoiceItems(PRESS_NAMES, on, (d, k, v) -> on[k] = v)
+                .setPositiveButton("OK", (d, b) -> {
+                    List<String> got = new ArrayList<>();
+                    for (int k = 0; k < on.length; k++) if (on[k]) got.add(ControlsDoc.PRESS[k]);
+                    if (!got.isEmpty()) done.accept(got);
+                })
+                .setNegativeButton("Cancel", null).show();
     }
 
     // ---- The player's layout, kept per screen shape ----
@@ -794,10 +831,13 @@ final class TouchControls extends View {
         switch (k) {
             case 0: editor.setSize(s, editor.get(s).size - 0.1f); break;
             case 1: editor.setSize(s, editor.get(s).size + 0.1f); break;
-            case 2: editor.setShown(s, false); editor.okBar(); break;
+            case 2: if (!editor.remove(s)) editor.setShown(s, false); editor.okBar(); break;
             case 3: editor.reset(s, getWidth() >= getHeight()); break;
             case 4: editor.cancelBar(); break;
-            case 6: editor.nextMode(s); break;
+            case 6:
+                if (ControlsDoc.STICK.equals(editor.get(s).kind)) editor.nextMode(s);
+                else pressesDialog(name(editor.get(s)), editor.get(s).presses, got -> { if (editor.barOpen()) { editor.setPresses(s, got); relayout(); saveEdits(); } });
+                break;
             default: editor.okBar();
         }
         relayout(); saveEdits();
@@ -821,18 +861,26 @@ final class TouchControls extends View {
     private void buttonsDialog(Runnable closed) {
         if (!(getContext() instanceof Activity)) return;
         List<Integer> at = new ArrayList<>();
-        for (int i = 0; i < editor.controls().size(); i++) if (editor.get(i).host()) at.add(i);
+        for (int i = 0; i < editor.controls().size(); i++) at.add(i);
         String[] names = new String[at.size()];
         boolean[] on = new boolean[at.size()];
-        for (int k = 0; k < at.size(); k++) { names[k] = name(editor.get(at.get(k)).id); on[k] = editor.get(at.get(k)).shown; }
+        for (int k = 0; k < at.size(); k++) { names[k] = name(editor.get(at.get(k))); on[k] = editor.get(at.get(k)).shown; }
         boolean[] begun = {false};
         Runnable step = () -> { if (!begun[0]) { begun[0] = true; editor.begin(); } };
-        new dev.peanuts.ui.Sheet(getContext()).setTitle("Buttons")
+        dev.peanuts.ui.Sheet b = new dev.peanuts.ui.Sheet(getContext());
+        b.setTitle("Buttons")
                 .setMultiChoiceItems(names, on, (d, k, v) -> { step.run(); editor.setShown(at.get(k), v); relayout(); saveEdits(); })
-                .setNeutralButton("Show all", (d, b) -> { step.run(); editor.showAll(); relayout(); saveEdits(); })
+                .setNeutralButton("Show all", (d, w) -> { step.run(); editor.showAll(); relayout(); saveEdits(); })
                 .setPositiveButton("Done", null)
-                .setOnDismissListener(d -> { if (closed != null) closed.run(); })
-                .show();
+                .setOnDismissListener(d -> { if (closed != null) closed.run(); });
+        if (closed == null)   // in the editor: a button of your own, in the middle, pressing what you pick
+            b.setNegativeButton("Add a button", (d, w) -> pressesDialog("Add a button", null, got -> {
+                editor.begin();
+                if (editor.add(got, 0.5f, 0.5f) < 0) { editor.undo(); android.widget.Toast.makeText(getContext(), "A screen takes at most " + ControlsDoc.HOST_MAX + " buttons, sticks and D-pads", android.widget.Toast.LENGTH_LONG).show(); return; }
+                relayout(); saveEdits();
+                note("on-screen controls: a button of your own pressing " + got);
+            }));
+        b.show();
     }
 
     // The picture's position: free while dragged (clamped), pulled to the top, the centre and the bottom near them
@@ -952,6 +1000,13 @@ final class TouchControls extends View {
                     if (haptics) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                     return true;
                 }
+                int own = active() ? ownHit(e.getX(i), e.getY(i)) : -1;
+                if (own >= 0) {   // Home or Capture: pressed here, done when it lifts on it
+                    ownPtr.put(id, own); held[own] = true;
+                    if (haptics) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                    invalidate();
+                    break;
+                }
                 int fs = (smode[0] != StickFloat.FIXED || smode[1] != StickFloat.FIXED) && active()   // inactive: the touchscreen's; Hidden and Swipe: a stick takes its half
                         ? StickFloat.pick(n, kind, stick, cx, cy, r, floatId, e.getX(i), e.getY(i), smode, getWidth() / 2f) : -1;
                 if (fs >= 0 && onPicture(e.getX(i), e.getY(i)) && StickFloat.hit(n, kind, cx, cy, r, e.getX(i), e.getY(i)) != fs) fs = -1;   // on the picture: only a stick put there (the host has it parked)
@@ -965,7 +1020,7 @@ final class TouchControls extends View {
                 break;
             }
             case MotionEvent.ACTION_MOVE:
-                for (int i = 0; i < e.getPointerCount(); i++) if (e.getPointerId(i) != toggleId && !dropped.contains(e.getPointerId(i))) send(act, e.getPointerId(i), e.getX(i), e.getY(i), e.getEventTime(), e.getTouchMajor(i));
+                for (int i = 0; i < e.getPointerCount(); i++) if (e.getPointerId(i) != toggleId && !dropped.contains(e.getPointerId(i)) && !ownPtr.containsKey(e.getPointerId(i))) send(act, e.getPointerId(i), e.getX(i), e.getY(i), e.getEventTime(), e.getTouchMajor(i));
                 break;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_POINTER_UP: {
@@ -977,12 +1032,23 @@ final class TouchControls extends View {
                     return true;
                 }
                 if (dropped.remove(id)) { scheduleHide(); return true; }
+                Integer own = ownPtr.remove(id);
+                if (own != null) {
+                    held[own] = false; invalidate();
+                    if (ownHit(e.getX(i), e.getY(i)) == own) {
+                        note("on-screen controls: " + (kind[own] == HOME ? "Home" : "Capture") + " pressed");
+                        Runnable r0 = kind[own] == HOME ? onHome : onCapture;
+                        if (r0 != null) r0.run();
+                    }
+                    scheduleHide();
+                    return true;
+                }
                 send(act, id, e.getX(i), e.getY(i), e.getEventTime(), e.getTouchMajor(i));
                 scheduleHide();
                 break;
             }
             case MotionEvent.ACTION_CANCEL:
-                dropped.clear();
+                dropped.clear(); ownPtr.clear(); Arrays.fill(held, false);
                 toggleId = -1;
                 removeCallbacks(longPress);
                 Arrays.fill(floatId, -1); invalidate();   // a floated stick goes back home, also at zero tilt
@@ -1022,13 +1088,15 @@ final class TouchControls extends View {
      * its direction (four ways), a stick's knob follows the finger. Nothing goes anywhere
      */
     private void light(MotionEvent e) {
-        Arrays.fill(pressed, 0); Arrays.fill(sticks, 0);
+        Arrays.fill(pressed, 0); Arrays.fill(sticks, 0); Arrays.fill(held, false);
+        invalidate();
         int act = e.getActionMasked();
         if (act == MotionEvent.ACTION_CANCEL) return;
         for (int p = 0; p < e.getPointerCount(); p++) {
             if ((act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_POINTER_UP) && p == e.getActionIndex()) continue;
             int j = EditorModel.hit(cx, cy, r, n, e.getX(p), e.getY(p), 0);
             if (j < 0) continue;
+            if (j >= nHost) { held[j] = true; continue; }   // Home or Capture
             float dx = (e.getX(p) - cx[j]) / r[j], dy = (e.getY(p) - cy[j]) / r[j], len = Math.max(1, (float) Math.hypot(dx, dy));
             if (kind[j] == STICK) { sticks[2 * stick[j]] = dx / len; sticks[2 * stick[j] + 1] = -dy / len; }
             else if (kind[j] == DPAD) pressed[j] |= Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? LEFT : RIGHT) : (dy < 0 ? UP : DOWN);
@@ -1083,7 +1151,8 @@ final class TouchControls extends View {
             else if (kind[i] == DPAD) {
                 for (int k = 0; k < 4; k++) dir[k] = (pressed[i] & dirs[k]) != 0;
                 painter.dpad(c, cx[i], cy[i], r[i], dir, rgb);
-            } else painter.button(c, cx[i], cy[i], r[i], label[i], shape[i] == SHAPE_SHOULDER, pressed[i] != 0, rgb);
+            } else if (kind[i] == HOME || kind[i] == CAPTURE) painter.icon(c, cx[i], cy[i], r[i], kind[i] == HOME, held[i], rgb);
+            else painter.button(c, cx[i], cy[i], r[i], label[i], shape[i] == SHAPE_SHOULDER, pressed[i] != 0, rgb);
         }
     }
 
@@ -1133,7 +1202,7 @@ final class TouchControls extends View {
         }
         text.setTextSize(13 * u);
         text.setColor(Color.argb(230, 255, 255, 255));
-        String hint = dragI >= 0 ? name(editor.get(dragI).id) + String.format(java.util.Locale.ROOT, ": %.1f×", editor.get(dragI).size)
+        String hint = dragI >= 0 ? name(editor.get(dragI)) + String.format(java.util.Locale.ROOT, ": %.1f×", editor.get(dragI).size)
                 : dragI == PICTURE ? "Picture: drag it into the black bars" : editor.barOpen() ? "" : trying ? "Press the controls to try them. Tap Try again to move them."
                 : "Drag a control to move it. Tap it for its size. Two fingers resize it.";
         if (!hint.isEmpty() && hintY < h) c.drawText(hint, w / 2f, hintY, text);
@@ -1165,7 +1234,7 @@ final class TouchControls extends View {
         float y1 = top + pad, nameW = 72 * u, valW = 52 * u, btnW = rowH;
         text.setTextSize(15 * u); text.setColor(Color.WHITE);
         text.setTextAlign(Paint.Align.LEFT);
-        c.drawText(name(ctl.id), left + pad, y1 + rowH / 2 - (text.descent() + text.ascent()) / 2, text);
+        c.drawText(name(ctl), left + pad, y1 + rowH / 2 - (text.descent() + text.ascent()) / 2, text);
         c.drawText(String.format(java.util.Locale.ROOT, "%.1f×", ctl.size), bar.right - pad - valW + 6 * u, y1 + rowH / 2 - (text.descent() + text.ascent()) / 2, text);
         text.setTextAlign(Paint.Align.CENTER);
         for (int b = 0; b < barBtn.length; b++) if (barBtn[b] == null) barBtn[b] = new RectF();
@@ -1178,15 +1247,16 @@ final class TouchControls extends View {
         fill.setColor(Color.argb(120, 255, 255, 255)); c.drawRoundRect(slider, 3 * u, 3 * u, fill);
         fill.setColor(Color.rgb(255, 210, 60)); rect.set(slider.left, slider.top, tx0, slider.bottom); c.drawRoundRect(rect, 3 * u, 3 * u, fill);
         c.drawCircle(tx0, slider.centerY(), 10 * u, fill);
-        boolean st = ControlsDoc.STICK.equals(ctl.kind);   // a stick's bar has its Mode first (a tap: the next mode)
-        int[] row = st ? new int[] {6, 2, 3, 4, 5} : new int[] {2, 3, 4, 5};
+        boolean st = ControlsDoc.STICK.equals(ctl.kind), bt = ControlsDoc.BUTTON.equals(ctl.kind);   // a stick's bar has its Mode first (a tap: the next), a button's Presses
+        int[] row = st || bt ? new int[] {6, 2, 3, 4, 5} : new int[] {2, 3, 4, 5};
         float y2 = y1 + rowH + pad, bwn = (bw - 2 * pad - (row.length - 1) * gap) / row.length;
-        if (!st) barBtn[6].setEmpty();
+        if (!st && !bt) barBtn[6].setEmpty();
         for (int k = 0; k < row.length; k++) {
             int b = row[k];
             float x = left + pad + k * (bwn + gap);
             barBtn[b].set(x, y2, x + bwn, y2 + rowH);
-            drawButton(c, barBtn[b], b == 6 ? STICK_NAMES[StickFloat.mode(ctl.mode)] : BAR[b], b == 5 ? 2 : 0, u);
+            String lb = b == 6 ? (st ? STICK_NAMES[StickFloat.mode(ctl.mode)] : "Presses") : b == 2 && ctl.id.startsWith("extra") ? "Remove" : BAR[b];   // a button of your own goes
+            drawButton(c, barBtn[b], lb, b == 5 ? 2 : 0, u);
         }
         return top > m ? m + 22 * u : bar.bottom + 22 * u;
     }
