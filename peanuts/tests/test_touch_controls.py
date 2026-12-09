@@ -42,6 +42,11 @@ class Wiring(unittest.TestCase):
         self.assertIn('save(opacityMoved, sizeMoved)', t)
         self.assertIn('if (opacityMoved) e.putFloat("opacity", opacity);', t)
         self.assertIn('if (sizeMoved) e.putFloat("scale", scale);', t)
+        self.assertIn('boolean opacityMoved = b == os, sizeMoved = b == ss;', t)
+        refresh = t.split('void refreshPrefs()')[1].split('private boolean w2l')[0]
+        self.assertIn('layoutRead', refresh)   # the layout pref changed on the page: read again
+        self.assertIn('scale != scaleBefore || fit != fitBefore', refresh)   # layout() (which lets go of held fingers) only when something layout-relevant changed
+        self.assertIn('invalidate();', refresh)
         self.assertIn('refreshPrefs();', t.split('void controlRows')[1])   # the rows read the page's changes first
         page = (VIEW.parent / 'TouchPage.java').read_text(encoding='utf-8')
         self.assertIn('"Reset the controls"', page)

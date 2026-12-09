@@ -77,6 +77,7 @@ final class TouchControls extends View {
     // The player's layout, one per screen shape (prof: the view's size in steps of 40 units, so a foldable's two screens keep one each), and where the picture sits
     // in the free space (placeX, placeY: 0 left / top, 0.5 centred, 1 right / bottom; nxhost_picture_place, pref picture@<shape>)
     private String prof;
+    private String layoutRead;   // the "layout" pref as last read or written (refreshPrefs: another process changed it)
     private ControlsDoc doc = new ControlsDoc();
     private List<ControlsDoc.Control> list = new ArrayList<>();   // this screen's controls as drawn now
     private boolean placed;   // placed by the player (or moved over from the groups): kept where they are; the default is pushed apart where it overlaps
@@ -156,8 +157,27 @@ final class TouchControls extends View {
     /** Settings' page, after a row changed or the editor closed: every setting and the layout read again, laid out anew */
     void reload() { readPrefs(); prof = null; relayout(); }
 
-    /** A running game: the page (another process, or the other screen) may have changed opacity, size, fit or the tick since the last read; read them again, laid out anew */
-    void refreshPrefs() { if (editing) return; readPrefs(); layout(getWidth(), getHeight()); invalidate(); }
+    /** A running game: the page (another process, or the other screen) may have changed the prefs since the last read. Opacity and the tick only redraw; Size, Fit,
+     *  Spacing and offset or the layout lay the controls out anew, which the host answers by letting go of every held finger, so that happens only when one changed */
+    void refreshPrefs() {
+        if (editing) return;
+        float[] before = shiftValues(w2l());
+        float scaleBefore = scale;
+        boolean fitBefore = fit;
+        readPrefs();
+        boolean layoutChanged = prof != null && !java.util.Objects.equals(prefs().getString("layout", null), layoutRead);
+        if (layoutChanged) prof = null;   // as reload(): the layout read again
+        if (layoutChanged || scale != scaleBefore || fit != fitBefore || !java.util.Arrays.equals(before, shiftValues(w2l()))) layout(getWidth(), getHeight());
+        invalidate();
+    }
+
+    private boolean w2l() { return getWidth() >= getHeight(); }
+
+    private float[] shiftValues(boolean landscape) {
+        float[] v = new float[4];
+        for (int k = 0; k < 4; k++) v[k] = prefs().getFloat(ControllerSettings.shiftKey(ControllerSettings.SHIFTS[k], landscape), 0);
+        return v;
+    }
 
     private void note(String line) { if (host) Native.note(line); }
 
@@ -295,8 +315,7 @@ final class TouchControls extends View {
 
     /** Spacing and offset of this orientation (Settings' page), applied to the centres before they are kept inside the view */
     private List<ControlsDoc.Control> shifted(List<ControlsDoc.Control> cs, boolean landscape) {
-        float[] v = new float[4];
-        for (int k = 0; k < 4; k++) v[k] = prefs().getFloat(ControllerSettings.shiftKey(ControllerSettings.SHIFTS[k], landscape), 0);
+        float[] v = shiftValues(landscape);
         return v[0] == 0 && v[1] == 0 && v[2] == 0 && v[3] == 0 ? cs : ControllerSettings.shifted(cs, v[0], v[1], v[2], v[3]);
     }
 
@@ -345,6 +364,7 @@ final class TouchControls extends View {
 
     private ControlsDoc readDoc() {
         String s = prefs().getString("layout", null);
+        layoutRead = s;   // the "layout" pref as read; layout.bak below is another key
         unreadable = false;
         if (s == null) return new ControlsDoc();
         try { return ControlsDoc.read(s); }
@@ -367,6 +387,7 @@ final class TouchControls extends View {
         d.screens.put(prof, ControlsDoc.copy(cs));
         prefs().edit().putString("layout", d.write()).commit();   // commit: the game process may end right after (Stop)
         doc = d;
+        layoutRead = prefs().getString("layout", null);
     }
 
     private void load() {
@@ -928,12 +949,11 @@ final class TouchControls extends View {
         SeekBar.OnSeekBarChangeListener live = new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar b, int v, boolean user) {
                 labels.run();
-                float no = (os.getProgress() + 10) / 100f, ns = (ss.getProgress() + 60) / 100f;
-                boolean sizeMoved = ns != scale, opacityMoved = no != opacity;
-                opacity = no;
-                if (sizeMoved) { scale = ns; layout(getWidth(), getHeight()); }
+                boolean opacityMoved = b == os, sizeMoved = b == ss;   // the slider the finger is on; the other value may have been changed on the page meanwhile
+                if (opacityMoved) opacity = (os.getProgress() + 10) / 100f;
+                if (sizeMoved) { scale = (ss.getProgress() + 60) / 100f; layout(getWidth(), getHeight()); }
                 invalidate();
-                save(opacityMoved, sizeMoved);   // only what moved: the other value may have been changed on the page meanwhile
+                save(opacityMoved, sizeMoved);
             }
             @Override public void onStartTrackingTouch(SeekBar b) {}
             @Override public void onStopTrackingTouch(SeekBar b) {}
