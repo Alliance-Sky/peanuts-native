@@ -7,12 +7,16 @@ import dev.peanuts.online.NextendoAccountJvmTest.Mem;
 import dev.peanuts.online.NextendoAccountJvmTest.Out;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /**
  * NextendoSession against the account test's fake Nextendo: the device session's beat goes with the game token (never the account's access token), not for
  * a signed-out user or a title that is no title ID, a 401 drops the kept game token, a 429 holds the next beats. Presence only with its scope, with the
- * access token: playing the title while the game runs, offline at its end; a presence that stays 401 drops only presence. Every token holds SECRET: no log
+ * access token: playing the title while the game runs, offline at its end, after a beat still under way; a presence that stays 401 drops only presence. Every token holds SECRET: no log
  * line may.
  * Run by peanuts/tests/test_nextendo_session.py; prints "ok".
  */
@@ -90,6 +94,40 @@ public final class NextendoSessionJvmTest {
         } finally { f.stop(); }
     }
 
+    /**
+     * The game's end while a beat is still under way (both run in the launcher's process, NextendoProvider): the end's offline waits for the beat, so offline is
+     * the last word Nextendo gets and friends do not see the game for another 90 seconds
+     */
+    static void endAfterBeat() throws IOException, InterruptedException {
+        Accounts acc = new Accounts();
+        acc.scope = "game.matchmaking identity presence";
+        Fake f = NextendoAccountJvmTest.fake(acc);
+        try {
+            CountDownLatch inBeat = new CountDownLatch(1), go = new CountDownLatch(1);
+            f.routes.put("/api/nex-session", in -> {
+                inBeat.countDown();
+                try { go.await(10, TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                return new Out(200, "{\"ok\":true,\"session_id\":\"s1\"}");
+            });
+            f.routes.put("/api/presence", in -> new Out(200, "{\"ok\":true}"));
+            Mem m = new Mem();
+            NextendoAccount a = NextendoAccountJvmTest.signedIn(f, m, A);
+            check(a.gameToken(A).ok() && a.granted(A, NextendoSession.PRESENCE), "signed in with presence");
+            Thread beat = new Thread(() -> NextendoSession.beat(a, A, TITLE, true)), end = new Thread(() -> NextendoSession.end(a, A));
+            beat.start();
+            check(inBeat.await(10, TimeUnit.SECONDS), "a beat under way");
+            end.start();
+            Thread.sleep(300);   // an end that does not wait has sent its offline by now
+            check(f.count("/api/presence") == 0, "the end waits for the beat under way");
+            go.countDown();
+            beat.join(10_000);
+            end.join(10_000);
+            List<Long> said = new ArrayList<>();
+            synchronized (f.calls) { for (In i : f.calls) if ("/api/presence".equals(i.path)) said.add(NextendoJson.num(NextendoJson.object(i.body), "status", -1)); }
+            check(said.size() == 2 && said.get(0) == NextendoSession.PLAYING && said.get(1) == NextendoSession.OFFLINE, "playing, then offline as the last word: " + said);
+        } finally { f.stop(); }
+    }
+
     /** The kept game token with 2 hours left */
     static void runLow(Mem m) {
         Map<String, Object> rec = m.read(A);
@@ -98,7 +136,7 @@ public final class NextendoSessionJvmTest {
         m.write(A, rec);
     }
 
-    public static void main(String[] args) throws IOException {
+    public static void main(String[] args) throws IOException, InterruptedException {
         Accounts acc = new Accounts();
         Fake f = NextendoAccountJvmTest.fake(acc);
         try {
@@ -133,6 +171,7 @@ public final class NextendoSessionJvmTest {
         } finally { f.stop(); }
         presence();
         renewal();
+        endAfterBeat();
         synchronized (NextendoAccountJvmTest.LOG) { for (String l : NextendoAccountJvmTest.LOG) check(!l.contains("SECRET"), "a token in the log: " + l); }
         System.out.println("ok");
     }

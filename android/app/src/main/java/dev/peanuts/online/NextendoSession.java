@@ -44,7 +44,7 @@ final class NextendoSession {
      * One beat for a user playing a title online: the game token renewed first when it runs low or a 401 dropped it, then the device session, and presence
      * while showPlaying. given: the game token the running host has; a kept one that differs (renewed here, or by the launcher before a start) is handed over
      */
-    static Beat beat(NextendoAccount a, String uid, String titleId, String given, boolean showPlaying) {
+    static synchronized Beat beat(NextendoAccount a, String uid, String titleId, String given, boolean showPlaying) {   // one at a time with end: a beat under way sends its "playing" before the end's offline
         if (titleId == null || !titleId.matches("[0-9A-Fa-f]{16}")) return new Beat(NextendoAccount.Outcome.REFUSED, null);
         Map<String, Object> rec = a.read(uid), g = NextendoAccount.game(rec);
         long now = a.api.now();
@@ -67,7 +67,7 @@ final class NextendoSession {
     }
 
     /** The game's end: presence offline at once when the sign-in allows it (the device session needs no word: it ages out on Nextendo's side) */
-    static NextendoAccount.Outcome end(NextendoAccount a, String uid) {
+    static synchronized NextendoAccount.Outcome end(NextendoAccount a, String uid) {
         if (!a.granted(uid, PRESENCE)) return NextendoAccount.Outcome.OK;
         return a.authed(uid, PRESENCE, "POST", "/api/presence", null, presence(OFFLINE, null)).outcome;
     }

@@ -11,7 +11,8 @@ import android.os.Process;
 /**
  * The launcher's process answers the game's process here (not exported: only this app's own processes reach it): a running online game's beats
  * (OnlineBeat) are made where the account lives, so every refresh of a sign-in stays in one process and two processes never spend the same refresh token.
- * call("beat", title ID, {uid, given}) and call("end", title ID, {uid}); the answer's "outcome" is NextendoAccount.Outcome's name, a beat's "nx2" the
+ * call("beat", title ID, {uid, given}) and call("end", title ID, {uid}), answered at once ("OK"): the game's process ends right after it, so the offline goes
+ * from a thread of this process; the answer's "outcome" is NextendoAccount.Outcome's name, a beat's "nx2" the
  * kept game token when it is not the one the running host was given. call("token", scope, {uid, rejected}): an access token for another part of Peanuts (Nextendo.accessToken), "token".
  */
 public final class NextendoProvider extends ContentProvider {
@@ -37,8 +38,13 @@ public final class NextendoProvider extends ContentProvider {
             NextendoSession.Beat beat = NextendoSession.beat(a, uid, arg, extras.getString(GIVEN), Nextendo.showPlaying(getContext(), uid));
             b.putString(OUTCOME, beat.outcome.name());
             if (beat.renewed != null) b.putString(NX2, beat.renewed);
-        } else if (END.equals(method)) b.putString(OUTCOME, NextendoSession.end(a, uid).name());
-        else if (TOKEN.equals(method)) b.putString(TOKEN, Nextendo.accessTokenHere(getContext(), uid, arg, extras.getString(REJECTED)));
+        } else if (END.equals(method)) {
+            new Thread(() -> {
+                NextendoAccount.Outcome o = NextendoSession.end(a, uid);   // after a beat still under way (NextendoSession's lock): offline is the last word
+                if (o != NextendoAccount.Outcome.OK) android.util.Log.i("peanuts-online", "end: " + o);
+            }, "nextendo-end").start();
+            b.putString(OUTCOME, NextendoAccount.Outcome.OK.name());
+        } else if (TOKEN.equals(method)) b.putString(TOKEN, Nextendo.accessTokenHere(getContext(), uid, arg, extras.getString(REJECTED)));
         else return null;
         return b;
     }
