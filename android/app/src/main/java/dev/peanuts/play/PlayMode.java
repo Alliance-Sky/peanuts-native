@@ -79,10 +79,11 @@ public final class PlayMode {
         uid = WhoPlaysActivity.startUser(a, a.getIntent(), UsersPort.defaultUid(a));
         modLines = null;
         modsRead = false;
-        online = OnlineRun.decide(Nextendo.status(a, uid, titleId), false);   // reads small files only
-        if (!online.offered() || online.status.reason == dev.peanuts.online.OnlineStatus.Reason.NO_APPLICATION) {
+        boolean off = !dev.peanuts.online.OnlineArea.on(a, titleId);   // the player turned Online play off on the game's page
+        online = OnlineRun.decide(Nextendo.status(a, uid, titleId), false, off);   // reads small files only
+        if (!online.offered() || off || online.status.reason == dev.peanuts.online.OnlineStatus.Reason.NO_APPLICATION) {
             Log.i(TAG, "online for this start: " + online);
-            return false;   // a game Peanuts does not play online, or a build that cannot sign in: nothing to read
+            return false;   // a game Peanuts does not play online, turned off, or a build that cannot sign in: nothing to read
         }
         if (online.status.reason == dev.peanuts.online.OnlineStatus.Reason.SIGNED_OUT) {   // nobody to go online as: the start does not wait and no mods are read
             Log.i(TAG, "online for this start: " + online);

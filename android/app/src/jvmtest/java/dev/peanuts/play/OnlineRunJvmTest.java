@@ -34,6 +34,9 @@ public final class OnlineRunJvmTest {
         check(!other.on() && !other.offered(), "a game without online_play is not offered: " + other);
 
         check(OnlineRun.decide(null, false) == OnlineRun.NONE && !OnlineRun.NONE.on() && !OnlineRun.NONE.offered(), "no status: no start");
+        OnlineRun off = OnlineRun.decide(ok, true, true);
+        check(off.why == OnlineRun.Why.TURNED_OFF && off.offered() && !off.on(), "turned off for the game comes first: " + off);
+        check(OnlineRun.decide(s(false, "tested", "4.0.1"), false, true).why == OnlineRun.Why.TURNED_OFF, "turned off before signed out");
         check("on".equals(on.toString()) && mods.toString().contains("mods"), "log words");
         System.out.println("ok");
     }

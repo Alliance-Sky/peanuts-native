@@ -12,6 +12,7 @@ public final class OnlineRun {
         ON,
         STATUS,       // Nextendo.status was not available: status.reason says why (signed out, the version, no application in the build, ...)
         MODS,         // this start runs mods or cheats (its mods value is not ModsFingerprint.NONE): online play only without (contract 4)
+        TURNED_OFF,   // the player turned Online play off for this game (its page's switch, dev.peanuts.online.OnlineArea)
         NO_START,     // no start asked yet in this process (the quick menu of a run PlayMode did not start, a shader preparation run)
     }
 
@@ -29,12 +30,18 @@ public final class OnlineRun {
     public boolean offered() { return status != null && status.offered; }
 
     /** The decision: Nextendo's status for the start's user and game, then the start's mods (modsOn: its mods value is not NONE, or it could not be read) */
-    public static OnlineRun decide(OnlineStatus status, boolean modsOn) {
+    public static OnlineRun decide(OnlineStatus status, boolean modsOn) { return decide(status, modsOn, false); }
+
+    /** The same, first whether the player turned Online play off for the game */
+    public static OnlineRun decide(OnlineStatus status, boolean modsOn, boolean turnedOff) {
         if (status == null) return NONE;
+        if (turnedOff) return new OnlineRun(Why.TURNED_OFF, status);
         if (!status.available()) return new OnlineRun(Why.STATUS, status);
         if (modsOn) return new OnlineRun(Why.MODS, status);
         return new OnlineRun(Why.ON, status);
     }
 
-    @Override public String toString() { return why == Why.STATUS ? "off: " + status : why == Why.MODS ? "off: mods or cheats on" : why == Why.ON ? "on" : "no start"; }
+    @Override public String toString() {
+        return why == Why.STATUS ? "off: " + status : why == Why.MODS ? "off: mods or cheats on" : why == Why.TURNED_OFF ? "off: turned off for this game" : why == Why.ON ? "on" : "no start";
+    }
 }
