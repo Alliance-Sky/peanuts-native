@@ -98,16 +98,15 @@ class Sources(unittest.TestCase):
         self.assertIn("providers.gradleProperty('nxNextendoClientId')", g)
         self.assertIn("buildConfigField 'String', 'NEXTENDO_CLIENT_ID'", g)
 
-    def test_client_id_file(self):
+    def test_client_id_not_in_source(self):
         g = src(ROOT / 'android/app/build.gradle')
-        self.assertIn("def nxNextendoIdLines = file('nextendo-client-id').readLines()*.trim().findAll { it && !it.startsWith('#') }", g)
-        self.assertIn("def nxNextendoOwn = nxApp == 'peanuts' && nxAppId == 'peanuts'", g, 'only Peanuts Native (and its test app) takes the verified ID')
-        self.assertIn("def nxNextendoClientId = providers.gradleProperty('nxNextendoClientId').getOrElse(nxNextendoOwn ? nxNextendoIdLines[0] : '').trim()", g,
-                      'the file gives the ID; the property only overrides it for a test build')
-        ids = [l.strip() for l in src(ROOT / 'android/app/nextendo-client-id').splitlines() if l.strip() and not l.strip().startswith('#')]
-        self.assertEqual(len(ids), 1, 'one client ID')
-        self.assertRegex(ids[0], r'^nxc_[A-Za-z0-9_-]{4,64}$')
-        self.assertIn('\n/android/app/nextendo-client-id @igawa6 @davdxpx\n', src(ROOT / '.github/CODEOWNERS'), 'only the listed accounts change it')
+        self.assertIn("def nxNextendoClientId = providers.gradleProperty('nxNextendoClientId').getOrElse(nxRelease ? (System.getenv('NX_NEXTENDO_CLIENT_ID') ?: '') : '').trim()", g,
+                      'only the release takes the verified ID, from its environment; a test build gives its own')
+        self.assertIn("if (nxRelease && !nxNextendoClientId && !providers.gradleProperty('nxNextendoClientId').isPresent()) throw new GradleException(", g, 'a release never ships without deciding its ID')
+        self.assertFalse((ROOT / 'android/app/nextendo-client-id').exists(), 'the verified ID is not in the source')
+        tracked = subprocess.run(['git', 'grep', '-lE', 'nxc_[A-Za-z0-9_-]{12,}', '--', '.', ':!peanuts/tests/test_nextendo_account.py'],
+                                 cwd=ROOT, capture_output=True, text=True).stdout.split()
+        self.assertEqual(tracked, [], 'no Nextendo client ID in a tracked file')
 
     def test_sign_in_back_in_front(self):
         n = src(ONLINE / 'Nextendo.java')

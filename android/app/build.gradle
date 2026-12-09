@@ -71,14 +71,11 @@ def nxLsfg = providers.gradleProperty('nxLsfg').getOrElse('true') != 'false'
 // simulated engine instead (FakeEngine: the flow without the tools, for UI work; no stage needed, the pack it makes is a placeholder that is never started)
 def nxPackEngine = providers.gradleProperty('nxPackEngine').getOrElse('native')
 // Online play on Nextendo Network: the Nextendo application this build signs players in with, its public client ID from nextendo.network/developers. A
-// public client has no secret: the ID alone, read by dev.peanuts.online.Nextendo. The ID is in nextendo-client-id, which .github/CODEOWNERS protects; a
-// test build overrides it with -PnxNextendoClientId=nxc_... (a test server's application), or -PnxNextendoClientId= for a build that cannot sign in.
-// Only Peanuts Native's own app ID (and its test app, the same build with another ID) takes the file's ID: any other app ID cannot sign in unless it
-// gives its own (misuse would get the verified application suspended for every player)
-def nxNextendoIdLines = file('nextendo-client-id').readLines()*.trim().findAll { it && !it.startsWith('#') }
-if (nxNextendoIdLines.size() != 1) throw new GradleException("nextendo-client-id must hold one client ID, not ${nxNextendoIdLines.size()} lines")
-def nxNextendoOwn = nxApp == 'peanuts' && nxAppId == 'peanuts'
-def nxNextendoClientId = providers.gradleProperty('nxNextendoClientId').getOrElse(nxNextendoOwn ? nxNextendoIdLines[0] : '').trim()
+// public client has no secret, but the verified "Peanuts Native" ID stays out of the source, so no other build signs players in under its name (misuse
+// would get that application suspended for every player): the release (-PnxRelease=true) reads it from NX_NEXTENDO_CLIENT_ID, as it reads the release key;
+// a test build gives its own application's ID with -PnxNextendoClientId=nxc_...; any other build carries none and cannot sign in
+def nxNextendoClientId = providers.gradleProperty('nxNextendoClientId').getOrElse(nxRelease ? (System.getenv('NX_NEXTENDO_CLIENT_ID') ?: '') : '').trim()
+if (nxRelease && !nxNextendoClientId && !providers.gradleProperty('nxNextendoClientId').isPresent()) throw new GradleException('nxRelease needs the Nextendo client ID: NX_NEXTENDO_CLIENT_ID (or -PnxNextendoClientId=, empty for a release that cannot sign in)')
 if (!(nxNextendoClientId ==~ /(nxc_[A-Za-z0-9_-]{4,64})?/)) throw new GradleException("nxNextendoClientId must be nxc_ followed by letters, digits, _ or -, not $nxNextendoClientId")
 if (!(nxPackEngine in ['fake', 'native'])) throw new GradleException("nxPackEngine must be native or fake, not $nxPackEngine")
 // PEANUTS: build kits (peanuts/docs/BUILD-KITS.md). -PnxKits=bundled keeps every game's tables in tools.zip as before (the default, for every build); remote

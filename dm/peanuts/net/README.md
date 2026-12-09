@@ -80,8 +80,8 @@ The host takes the signed-in Nextendo account from `PN_NEXTENDO_PID` and `PN_NEX
 writes, from its own sign-in (the next change of this series). Without them online play stays off for the run (a `[RED]`
 line says so), even with `PN_ONLINE=1`.
 
-The launcher signs players in as one Nextendo application, whose public client ID is in `android/app/nextendo-client-id` (only the
-accounts `.github/CODEOWNERS` lists for it change it; `-PnxNextendoClientId` overrides it for a test build). Forks and unofficial
+The launcher signs players in as one Nextendo application. Its public client ID is not in the source: the release build reads it from
+`NX_NEXTENDO_CLIENT_ID`, a test build gives its own with `-PnxNextendoClientId`, and any other build cannot sign in. Forks and unofficial
 builds must register their own Nextendo client ID: Nextendo's third-party rules require an app to sign in with its own client ID,
 never under another app's name.
 

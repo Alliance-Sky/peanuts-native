@@ -68,7 +68,7 @@ public final class Nextendo {
 
     // ---- What the frontend asks ----
 
-    /** The build carries a Nextendo application (android/app/nextendo-client-id; a test build may override or clear it with -PnxNextendoClientId) */
+    /** The build carries a Nextendo application (the release reads it from NX_NEXTENDO_CLIENT_ID; a test build gives its own with -PnxNextendoClientId; any other build has none) */
     public static boolean configured() { return !CLIENT_ID.isEmpty(); }
 
     /** Whether uid is a Peanuts user's ID (Settings › Users: 32 hex digits): the only names an account is kept under */
