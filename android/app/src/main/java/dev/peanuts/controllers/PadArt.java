@@ -14,6 +14,7 @@ import java.util.Map;
  * from photos: each drawing split by height (face, button tops, stick cap rims and tops), the body as depth slices, the shoulder buttons as slice stacks
  * on the real top edge, the AYN Thor as its own model (top edge, L1 and L2 blocks, hinge, lid). The tilt turns the drawing about its middle, top toward the viewer, with perspective,
  * so the shoulder buttons show. Planes are listed in drawing order, deepest first. Plain Java: PadArtJvmTest checks it on the JVM; PadView draws it.
+ * The six models, drawings and pseudo-3D planes alike, are drawn by davdxpx (the asset names him on each kind).
  */
 public final class PadArt {
     /** Live parts; LT and RT only name the Thor's L1 and R1 tops */

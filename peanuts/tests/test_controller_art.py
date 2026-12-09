@@ -43,6 +43,13 @@ class Asset(unittest.TestCase):
                 self.assertRegex(l, r' d=M[-0-9.,MLCZ]+$', l[:60])
         self.assertLess(len(raw), 600_000, 'stays small in the APK')
 
+    def test_each_model_names_its_author(self):
+        lines = ASSET.read_text(encoding='utf-8').splitlines()
+        for i, l in enumerate(lines):
+            if l.startswith('kind '):
+                self.assertEqual(lines[i - 1], f'# {l.split()[1]}: drawn by davdxpx', 'the generator writes the credit above each model')
+        self.assertIn('drawn by davdxpx', ART.read_text(encoding='utf-8'))
+
 
 class Source(unittest.TestCase):
     def test_nothing_allocated_while_drawing(self):
