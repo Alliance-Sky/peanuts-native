@@ -131,10 +131,10 @@ public final class Nextendo {
         catch (IOException e) { Log.w(TAG, "flag not kept: " + e.getClass().getSimpleName()); }
     }
     /**
-     * The user's switch Show friends what I play (presence while a game plays online, NextendoSession): on until the player turns it off. The user's own
+     * The user's switch Show friends what I play (presence while a game plays online, NextendoSession): off until the player turns it on. The user's own
      * choice, kept apart from the account's record, so a sign-out and a new sign-in keep it (Disconnect empties the record)
      */
-    public static boolean showPlaying(Context c, String uid) { return user(uid) && choices(c).getBoolean(SHOW_PLAYING + uid, true); }
+    public static boolean showPlaying(Context c, String uid) { return user(uid) && choices(c).getBoolean(SHOW_PLAYING + uid, false); }
     /** false when it was not kept (the switch goes back) */
     public static boolean showPlaying(Context c, String uid, boolean on) {
         if (!user(uid) || !choices(c).edit().putBoolean(SHOW_PLAYING + uid, on).commit()) return false;

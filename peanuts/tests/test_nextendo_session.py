@@ -42,7 +42,7 @@ class Sources(unittest.TestCase):
         self.assertIn('if (showPlaying && a.granted(uid, PRESENCE)) {', s, "presence only while the player's switch is on")
         self.assertIn('NextendoSession.beat(a, uid, arg, extras.getString(GIVEN), Nextendo.showPlaying(getContext(), uid));', src(ONLINE / 'NextendoProvider.java'), 'the launcher passes the switch and the token the run has')
         n = src(ONLINE / 'Nextendo.java')
-        self.assertIn('choices(c).getBoolean(SHOW_PLAYING + uid, true)', n, 'on until the player turns it off')
+        self.assertIn('choices(c).getBoolean(SHOW_PLAYING + uid, false)', n, 'off until the player turns it on')
         # off, then Disconnect and Connect: the choice is kept apart from the account's record, which a sign-out empties and a sign-in fills anew
         self.assertIn('c.getSharedPreferences("peanuts_online_choices", Context.MODE_PRIVATE)', n)
         out = n[n.index('    public static void signOut(Context c, String uid) {'):]

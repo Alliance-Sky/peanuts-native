@@ -58,7 +58,7 @@ When a sign-in ran out, the user's row and the page say **Sign in again**.
 
 The account's page has **Friends and activity**, from Nextendo:
 
-- **Show friends what I play** is on until you turn it off. While a game plays online, your friends on Nextendo see which game.
+- **Show friends what I play** is off until you turn it on. While it is on and a game plays online, your friends on Nextendo see which game.
   Turned off, Peanuts tells Nextendo at once that you stopped.
 - **Friends** lists your friends on Nextendo. A **Favorite** has a star before its name and comes first; with several, the one you
   played with last comes first. The others follow by what they do (playing, online, offline), then by name.
