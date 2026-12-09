@@ -95,6 +95,19 @@ public final class EditorModelJvmTest {
         check(EditorModel.hit(cx, cy, r, 3, 400, 400, 30) == -1, "not drawn: never");
         check(EditorModel.hit(cx, cy, r, 3, 100, 160, 0) == -1 && EditorModel.hit(cx, cy, r, 3, 100, 160, 10) == 0, "the pad widens the reach");
         check(EditorModel.hit(cx, cy, r, 1, 160, 100, 0) == -1, "only the first n");
+        // a stick's Mode in its bar: the format's order, Swipe for the right stick only; a button has none
+        EditorModel sm = new EditorModel(Defaults.controls(true), false);
+        int sl = sm.index("stick_l"), sr = sm.index("stick_r"), sa = sm.index("a");
+        StringBuilder seen = new StringBuilder();
+        for (int k = 0; k < 4; k++) { sm.nextMode(sl); seen.append(sm.get(sl).mode).append(' '); }
+        check(seen.toString().equals("floating hidden fixed floating "), "left stick: " + seen);
+        seen.setLength(0);
+        for (int k = 0; k < 4; k++) { sm.nextMode(sr); seen.append(sm.get(sr).mode).append(' '); }
+        check(seen.toString().equals("floating hidden swipe fixed "), "right stick: " + seen);
+        sm.nextMode(sa);
+        check(sm.get(sa).mode == null, "a button has no mode");
+        sm.openBar(sr); sm.nextMode(sr); sm.cancelBar();
+        check("fixed".equals(sm.get(sr).mode), "Cancel puts the mode back");
         System.out.println("ok");
     }
 }

@@ -17,6 +17,8 @@ public final class ControllerSettings {
     /** Grid size ("grid_size", dp): a dragged centre lands on a multiple of it */
     public static final int GRID_DP = 16;
     public static final int[] GRID_SIZES = {8, 12, 16, 24, 32};
+    /** Swipe sensitivity ("swipe", 0.25 to 3): how far a swipe of the right stick in Swipe mode tilts it (StickFloat.swipe) */
+    public static final float SWIPE = 1f;
     /** Spacing and offset: each of the four (pref spacing_x, spacing_y, offset_x, offset_y + "@landscape" or "@portrait") is -20 to 20 % of the view */
     public static final int SHIFT_MAX = 20;
     public static final String[] SHIFTS = {"spacing_x", "spacing_y", "offset_x", "offset_y"};

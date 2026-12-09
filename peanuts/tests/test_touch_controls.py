@@ -66,8 +66,8 @@ class Wiring(unittest.TestCase):
     def test_view_marshals_six_floats_as_before(self):
         t = VIEW.read_text(encoding='utf-8')
         self.assertIn('f[6 * i] = kind[i]; f[6 * i + 1] = buttons[i]; f[6 * i + 2] = stick[i];', t)
-        # a stick that floats (Floating, Hidden) is parked off the view for the host; every other control where it is drawn
-        self.assertIn('f[6 * i + 3] = cx[i] / w - (kind[i] == STICK && stickMode != STICK_FIXED ? PARK : 0); f[6 * i + 4] = cy[i] / h; f[6 * i + 5] = r[i] / h;', t)
+        # a stick that floats (Floating, Hidden, Swipe) is parked off the view for the host; every other control where it is drawn
+        self.assertIn('f[6 * i + 3] = cx[i] / w - (kind[i] == STICK && smode[stick[i]] != StickFloat.FIXED ? PARK : 0); f[6 * i + 4] = cy[i] / h; f[6 * i + 5] = r[i] / h;', t)
 
     def test_preview_opens_the_editor_full_screen_with_try(self):
         t = VIEW.read_text(encoding='utf-8')

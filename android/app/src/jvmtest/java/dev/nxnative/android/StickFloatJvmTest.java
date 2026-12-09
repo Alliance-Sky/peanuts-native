@@ -8,7 +8,10 @@ public final class StickFloatJvmTest {
     // (pixels in an 800-wide view, as TouchControls lays them out)
     static final int[] KIND = {StickFloat.STICK, StickFloat.DPAD, 0, StickFloat.STICK, 0}, STICK = {0, 0, 0, 1, 0};
     static final float[] CX = {100, 100, 700, 700, 158.7f}, CY = {300, 450, 300, 450, 358.7f}, R = {60, 50, 25, 54, 17};
-    static int pick(int[] taken, float x, float y, float mid) { return StickFloat.pick(5, KIND, STICK, CX, CY, R, taken, x, y, mid); }
+    static final int[] FLOATING = {StickFloat.FLOATING, StickFloat.FLOATING}, HIDDEN = {StickFloat.HIDDEN, StickFloat.HIDDEN};
+    // mid 0: both sticks Floating; mid > 0: both Hidden, mid the view's middle (as the tests had it before each stick had its own mode)
+    static int pick(int[] taken, float x, float y, float mid) { return StickFloat.pick(5, KIND, STICK, CX, CY, R, taken, x, y, mid > 0 ? HIDDEN : FLOATING, mid > 0 ? mid : 400); }
+    static int pick(int[] taken, float x, float y, int[] modes) { return StickFloat.pick(5, KIND, STICK, CX, CY, R, taken, x, y, modes, 400); }
     static int hit(float x, float y) { return StickFloat.hit(5, KIND, CX, CY, R, x, y); }
 
     public static void main(String[] a) {
@@ -49,6 +52,31 @@ public final class StickFloatJvmTest {
         check(StickFloat.settle(0, 0, 400, true, 24, 400) == StickFloat.TAP, "lifted at the tap limit: still a tap");
         check(StickFloat.settle(0, 0, 900, true, 24, 400) == StickFloat.NONE, "rested and lifted without moving: nothing");
         check(StickFloat.settle(40, 0, 100, true, 24, 400) == StickFloat.FLOAT, "lifted after moving past slop in one step: the stick");
+        // a button reaches 1.5 radii (#2303's feel): a touch there is the button's, never a floated stick, also on Hidden's open half
+        check(hit(700 + 25 * 1.4f, 300) == 2, "1.4 radii from A: still A");
+        check(pick(free, 700 + 25 * 1.4f, 300, 400) == -1, "and Hidden does not take it for the right stick");
+        check(hit(700 + 25 * 1.6f, 300) == -1 && pick(free, 700 + 25 * 1.6f, 300, 400) == 3, "1.6 radii from A: the right stick's half");
+        // each stick its own mode: the left Fixed takes nothing of its own, the right Hidden its half; Swipe takes its half as Hidden does
+        int[] fixedHidden = {StickFloat.FIXED, StickFloat.HIDDEN}, floatSwipe = {StickFloat.FLOATING, StickFloat.SWIPE};
+        check(pick(free, 220, 300, fixedHidden) == -1, "left Fixed: 2 radii out is the touchscreen's");
+        check(pick(free, 100, 300, fixedHidden) == -1, "left Fixed: its centre is the host's own stick, not floated");
+        check(pick(free, 410, 100, fixedHidden) == 3, "right Hidden: its half");
+        check(pick(free, 220, 300, floatSwipe) == 0, "left Floating: its zone");
+        check(pick(free, 390, 100, floatSwipe) == -1, "left Floating: not its whole half");
+        check(pick(free, 600, 100, floatSwipe) == 3, "right Swipe: its half");
+        check(pick(free, 700, 300, floatSwipe) == -1, "right Swipe: A still wins");
+        check(pick(free, 100, 300, new int[] {StickFloat.FIXED, StickFloat.FIXED}) == -1, "both Fixed: nothing floats");
+        check(StickFloat.mode("floating") == StickFloat.FLOATING && StickFloat.mode("swipe") == StickFloat.SWIPE && StickFloat.mode("nonsense") == StickFloat.FIXED
+                && StickFloat.mode(null) == StickFloat.FIXED, "the layout's names");
+        // swipe: movement since the last event, scaled by the stick's radius and the sensitivity, never past full tilt
+        float[] v = StickFloat.swipe(6, 0, 100, 1);
+        check(Math.abs(v[0] - 0.4f) < 1e-5 && v[1] == 0, "6 px right on a 100 px stick at 1x: 0.4 right (" + v[0] + ")");
+        v = StickFloat.swipe(0, 6, 100, 2);
+        check(Math.abs(v[1] + 0.8f) < 1e-5 && v[0] == 0, "6 px down at 2x: 0.8 down, y up is positive (" + v[1] + ")");
+        v = StickFloat.swipe(30, 40, 100, 1);
+        check(Math.abs(Math.hypot(v[0], v[1]) - 1) < 1e-5 && Math.abs(v[0] / v[1] + 0.75f) < 1e-5 && v[1] < 0, "a fast swipe: full tilt in its direction");
+        v = StickFloat.swipe(0, 0, 100, 1);
+        check(v[0] == 0 && v[1] == 0, "no movement: centre");
         System.out.println("ok");
     }
 }
