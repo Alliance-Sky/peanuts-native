@@ -12,6 +12,7 @@ import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
+import dev.peanuts.touch.Colors;
 import dev.peanuts.touch.ControllerSettings;
 import dev.peanuts.touch.GameLayouts;
 import dev.peanuts.ui.Icons;
@@ -22,7 +23,7 @@ import dev.peanuts.ui.PUi;
  * landscape window and drawn smaller; a touch lights the control), then the rows. Layout: Edit layout (TouchEditor, the editor without a game: the layout for
  * all games), Games with their own layout (each one's pref "layout@<title ID>", GameLayouts; opening one resets it) and Buttons shown. Show: Auto / On / Off and the show / hide button. Look: Size, Opacity, Fit to screen, Spacing and offset (for landscape and portrait). Feel: Vibrate
  * on press. Editor: Snap to grid and Grid size. Every row is kept at once in the touch_controls prefs, for every game (commit: a game's process reads them);
- * the defaults are ControllerSettings'. The in-game quick menu keeps Show, Opacity, Size and Edit layout (TouchControls.controlRows).
+ * the defaults are ControllerSettings'. Look also has Colors (TouchColors). The in-game quick menu keeps Show, Opacity, Size and Edit layout (TouchControls.controlRows).
  */
 public final class TouchPage extends Activity {
     private static final int SLIDER_STEP = 5;
@@ -30,8 +31,7 @@ public final class TouchPage extends Activity {
             {"Offset across", "Left", "Right"}, {"Offset up and down", "Up", "Down"}};
 
     private TouchControls preview;
-    private PUi.Setting shownRow, gamesRow;
-    private int gameW, gameH;   // the game's window in landscape: the preview lays the controls out for it, then draws them smaller
+    private PUi.Setting shownRow, gamesRow, colorsRow;
 
     static void open(Activity a) { a.startActivity(new Intent(a, TouchPage.class)); }
 
@@ -45,8 +45,10 @@ public final class TouchPage extends Activity {
         setContentView(frame);
         LinearLayout content = PUi.page(this, frame, 900);
         content.addView(PUi.header(this, PUi.back(this, v -> finish()), "On-screen controller", null));
-        PUi.add(content, previewBox(), 8);
+        preview = TouchControls.withoutHost(this);
+        preview.onLaidOut = () -> preview.post(() -> shownRow.value(ControllerSettings.shownLabel(preview.laidOut())));   // after the layout pass it runs in
         preview.onTap = () -> { if (!oldLayoutWaits()) TouchEditor.open(this); };   // full screen: edit, or Try the controls there
+        PUi.add(content, previewBox(this, preview), 8);
         PUi.add(content, PUi.small(this, "Tap the preview to edit and try the controls full screen."), 6);
 
         LinearLayout layout = card(content, "Layout");
@@ -72,6 +74,8 @@ public final class TouchPage extends Activity {
         look.addView(slider("layers", "Opacity", "opacity", ControllerSettings.OPACITY, 10, 100));
         look.addView(toggle("aspect", "Fit to screen", "Shrinks the controls on a short screen", "fit", ControllerSettings.FIT).view);
         look.addView(row("aim", "Spacing and offset", "Landscape and portrait", v -> spacing()).chevron(this).view);
+        colorsRow = row("prism", "Colors", null, v -> TouchColors.open(this)).chevron(this);
+        look.addView(colorsRow.view);
 
         LinearLayout feel = card(content, "Feel");
         feel.addView(toggle("haptics", "Vibrate on press", null, "haptics", ControllerSettings.HAPTICS).view);
@@ -102,6 +106,7 @@ public final class TouchPage extends Activity {
         super.onResume();
         preview.reload();   // back from the editor: its changes
         gamesRow.value(gamesLabel(GameLayouts.games(prefs().getAll()).size()));   // a game may have made its own since
+        colorsRow.value(Colors.name(TouchColors.look(this)));
     }
 
     /** Games with their own layout's value: how many */
@@ -149,15 +154,12 @@ public final class TouchPage extends Activity {
     }
 
     /** The preview: the controls laid out for the game's window in landscape (so for the layout a game gets), drawn smaller, at most 480 dp wide */
-    private View previewBox() {
-        android.graphics.Rect b = getWindowManager().getMaximumWindowMetrics().getBounds();
-        gameW = Math.max(b.width(), b.height());
-        gameH = Math.min(b.width(), b.height());
-        preview = TouchControls.withoutHost(this);
-        preview.onLaidOut = () -> preview.post(() -> shownRow.value(ControllerSettings.shownLabel(preview.laidOut())));   // after the layout pass it runs in
+    static View previewBox(Activity a, TouchControls preview) {
+        android.graphics.Rect b = a.getWindowManager().getMaximumWindowMetrics().getBounds();
+        int gameW = Math.max(b.width(), b.height()), gameH = Math.min(b.width(), b.height());
         preview.setPivotX(0);
         preview.setPivotY(0);
-        FrameLayout box = new FrameLayout(this) {
+        FrameLayout box = new FrameLayout(a) {
             @Override protected void onMeasure(int ws, int hs) {
                 int w = Math.min(MeasureSpec.getSize(ws), PUi.dp(getContext(), 480));
                 float s = w / (float) gameW;
@@ -167,7 +169,7 @@ public final class TouchPage extends Activity {
             }
         };
         box.setContentDescription("Preview of the on-screen controller");
-        box.setBackground(PUi.round(Color.BLACK, PUi.dp(this, 12), 0, 0));
+        box.setBackground(PUi.round(Color.BLACK, PUi.dp(a, 12), 0, 0));
         box.setClipToOutline(true);
         box.addView(preview, new FrameLayout.LayoutParams(gameW, gameH));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -177,16 +179,18 @@ public final class TouchPage extends Activity {
     }
 
     // ---- Rows ----
-    private LinearLayout card(LinearLayout content, String label) {
-        PUi.add(content, PUi.section(this, label), PUi.SECTION_GAP);
-        return PUi.add(content, PUi.listCard(this), 8);
+    private LinearLayout card(LinearLayout content, String label) { return card(this, content, label); }
+    static LinearLayout card(Activity a, LinearLayout content, String label) {
+        PUi.add(content, PUi.section(a, label), PUi.SECTION_GAP);
+        return PUi.add(content, PUi.listCard(a), 8);
     }
 
     private static TextView tile(PUi.Setting s) { return (TextView) s.view.getChildAt(0); }
 
     /** A row with its Peanuts icon, its title and the line under it */
-    private PUi.Setting row(String icon, String title, String line, View.OnClickListener l) {
-        PUi.Setting s = new PUi.Setting(this, "", title, l).value(line);
+    private PUi.Setting row(String icon, String title, String line, View.OnClickListener l) { return row(this, icon, title, line, l); }
+    static PUi.Setting row(Activity a, String icon, String title, String line, View.OnClickListener l) {
+        PUi.Setting s = new PUi.Setting(a, "", title, l).value(line);
         Icons.tile(tile(s), icon);
         return s;
     }

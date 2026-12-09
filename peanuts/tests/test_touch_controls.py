@@ -1,7 +1,7 @@
 """Every on-screen button on its own: the layout is one document (dev.peanuts.touch.ControlsDoc, touch_controls pref "layout") with each control's centre,
 size and whether it is shown, per screen shape; a shape nobody placed takes the default P1 / P2 (Defaults); a shape whose groups were moved before is moved
-over pixel for pixel (LegacyLayout, checked against numbers from the code before it); the editor places each control (EditorModel). The JVM part is
-skipped without a JDK."""
+over pixel for pixel (LegacyLayout, checked against numbers from the code before it); the editor places each control (EditorModel); the colours come from the layout's look
+(Colors). The JVM part is skipped without a JDK."""
 import re
 import shutil
 import subprocess
@@ -77,6 +77,18 @@ class Wiring(unittest.TestCase):
         # there, Try (the first button without a game) lights the controls instead of moving them; a game keeps This game / All games there
         self.assertIn('String label = k != T_SCOPE ? TOOL[k] : gameKey == null ? "Try" : forGame ? "This game" : "All games";', t)
         self.assertIn('if (trying) {   // Try:', t)
+    def test_look_and_colours(self):
+        t = VIEW.read_text(encoding='utf-8')
+        # every control drawn by the painter in its colour from the layout's look; the editor's Colors button picks a preset or a saved design
+        self.assertIn('int rgb = Colors.fill(doc.look, list.get(src[i]).id, accent);', t)
+        self.assertIn('"Buttons", "Colors", "Top"', t)
+        self.assertIn('else if (k == T_COLORS) colorsDialog();', t)
+        self.assertNotIn('Color.argb(alpha(0.35f), 0, 0, 0)', t)   # the fill before is gone
+        page = (VIEW.parent / 'TouchColors.java').read_text(encoding='utf-8')
+        # the look stays in the layout for all games, its size and opacity in their own prefs; an import is read and checked before anything is kept
+        self.assertIn('prefs().edit().putString(GameLayouts.ALL, d.write()).commit();', page)
+        self.assertLess(page.index('d = ControlsDoc.read('), page.index('e.putString(GameLayouts.ALL, file.write()).commit();'))
+        self.assertIn('android:name=".TouchColors"', (ROOT / 'android/app/src/main/AndroidManifest.xml').read_text(encoding='utf-8'))
 
     def test_snapshots_from_the_code_before(self):
         head = SNAPSHOTS.read_text(encoding='utf-8').splitlines()[0]
@@ -94,7 +106,7 @@ class TouchJvm(unittest.TestCase):
             src = [str(p) for p in sorted(TOUCH.glob('*.java'))] + [str(JSON)] + [str(p) for p in sorted(TESTS.glob('*.java'))]
             c = subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', d, *src], capture_output=True, text=True)
             self.assertEqual(c.returncode, 0, c.stderr)
-            for name, args in (('ControlsDocJvmTest', []), ('LegacyLayoutJvmTest', [str(SNAPSHOTS)]), ('EditorModelJvmTest', []), ('ControllerSettingsJvmTest', []), ('GameLayoutsJvmTest', [])):
+            for name, args in (('ControlsDocJvmTest', []), ('LegacyLayoutJvmTest', [str(SNAPSHOTS)]), ('EditorModelJvmTest', []), ('ControllerSettingsJvmTest', []), ('GameLayoutsJvmTest', []), ('ColorsJvmTest', [])):
                 with self.subTest(name):
                     r = subprocess.run(['java', '-cp', d, 'dev.peanuts.touch.' + name, *args], capture_output=True, text=True)
                     self.assertEqual(r.returncode, 0, r.stderr)

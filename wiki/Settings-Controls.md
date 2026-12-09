@@ -18,8 +18,9 @@ How you play: the on-screen controls, a controller, rumble, button mapping and m
   - **Show / hide button** (a switch): the small button at the top centre that hides the on-screen controls. Default on. A long press on it opens the quick menu.
 - **Look**
   - **Size**: 60 to 150 %, default 100 %.
-  - **Opacity**: 10 to 100 %, default 70 %. An opacity you set before stays.
+  - **Opacity**: 10 to 100 %, default 70 %. An opacity you set before stays. It makes the buttons see-through; their labels and arrows stay clear down to 40 %.
   - **Fit to screen** (a switch): shrinks the controls on a short screen. Default on.
+  - **Colors**: the colours of the controls, for every game (below).
   - **Spacing and offset**: for **Landscape** and **Portrait** apart. **Spacing across** moves the left and right halves apart (or closer), **Spacing up and down** the top and bottom halves, **Offset across** and **Offset up and down** move every control. Each is -20 to 20 % of the screen, default 0. A control never leaves the screen.
 - **Feel**
   - **Vibrate on press** (a switch): a short tick on each press. Default on.
@@ -37,13 +38,24 @@ In a game, the quick menu (Controls tab) keeps **Show** (Auto, On, Off), **Opaci
 - Drag a control to move it. Put a second finger down to resize it.
 - Tap a control for its bar: **Size** (0.5× to 4.0×), **Hide**, **Reset** (its default place and size), **Cancel** (puts back what you changed in the bar) and **OK**.
 - The control you hold or tapped has a yellow ring. The dashed circle around it is the area a touch reaches it in.
-- Along the top: in a game **This game** / **All games** (below), **Undo**, **Grid** (a dragged control snaps to the grid of **Grid size**), **Buttons** (a switch for each control, and **Show all**), **Top**, **Centre** and **Bottom** for the picture, **Reset** (asks first: every control back to its default) and **Done**. Back is the same as **Done**.
+- Along the top: in a game **This game** / **All games** (below), **Undo**, **Grid** (a dragged control snaps to the grid of **Grid size**), **Buttons** (a switch for each control, and **Show all**), **Colors** (a preset or one of your designs, used at once), **Top**, **Centre** and **Bottom** for the picture, **Reset** (asks first: every control back to its default) and **Done**. Back is the same as **Done**.
 - Each change is kept at once. The layout is kept per screen shape, so a foldable keeps one layout per screen, and landscape and portrait have their own. Without a game the editor takes the shape a game's window gets (landscape on a phone).
 - Spacing and offset still apply while you edit, so you see the controls where you play with them.
 
 **A layout for each game.** In a game the editor starts on **This game**: what you change is kept for that game only. Its first change on a screen starts from the layout for all games there, and the layout for all games stays as it was. A tap on **This game** switches to **All games**, which changes the layout every game without its own uses; a tap on **All games** switches back. A screen the game has no layout of its own for uses the layout for all games. In a game, **Reset** asks which: **This game** (this screen goes back to the layout for all games) or **All games** (the layout for all games goes back to the default on this screen, and the picture to its default place; games with their own layout keep it). The picture's place is the same for every game.
 
-**What to expect after an update:** a screen where you moved the controls before keeps every control where it was, at the size it had. A screen where you never moved them gets the new default places: the left stick on the left with the D-pad below and inward, A B X Y on the right with the right stick below and inward, ZL, L and L3 up the left edge, ZR, R and R3 up the right edge, - and + in the bottom corners. Portrait has its own default under the picture.
+### Colors
+
+The controls are flat and bold: dark buttons with a soft shadow that lifts them off a bright picture, large bold labels, and a pressed button turns white and sinks a little. The D-pad's pressed direction gets a white dot, and a stick's knob turns white while you hold it. **Settings > Controls > On-screen controller > Colors** sets their colours for every game, with a preview at the top:
+
+- **Presets**: **Default** (the dark look), **Light** (light buttons, dark labels), **App theme** (the colour of your Peanuts theme), **Red and blue** (the left side blue, the right side red) and **Four colors** (A red, B yellow, X blue, Y green, the rest dark).
+- **Your designs**: **Save these colors** keeps the colours in use under a name. Tap a design to use or delete it.
+- **Custom design**: **Base color** for every control, then each control its own colour or **Use base color**. Pick from the swatches or write a colour as `#RRGGBB`. Changing a colour here starts from the colours in use.
+- **Share**: **Export** saves the layout for all games with its colours, size and opacity as a `.json` file. **Import** reads such a file and, after a question, replaces the layout for all games and the colours. A file that is not a layout, comes from a newer version or has a wrong value changes nothing, and the message says what was wrong. Games with their own layout keep it.
+
+A label is white, or dark on a light colour such as yellow, so it stays readable. In a game the editor's **Colors** button picks a preset or one of your designs.
+
+**What to expect after an update:** every player gets the new look. A screen where you moved the controls before keeps every control where it was, at the size it had. A screen where you never moved them gets the new default places: the left stick on the left with the D-pad below and inward, A B X Y on the right with the right stick below and inward, ZL, L and L3 up the left edge, ZR, R and R3 up the right edge, - and + in the bottom corners. Portrait has its own default under the picture.
 
 ### How a touch is read
 
