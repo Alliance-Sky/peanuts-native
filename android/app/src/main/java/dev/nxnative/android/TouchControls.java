@@ -423,7 +423,7 @@ final class TouchControls extends View {
         switch (act) {
             case MotionEvent.ACTION_DOWN: {
                 dragI = -1; moved = false; sliding = false; dragId = id; downX = lastX = x; downY = lastY = y;
-                if (editor.barOpen() && bar.contains(x, y)) { barTouch(x, y); return true; }
+                if (editor.barOpen() && bar.contains(x, y)) { moved = true; barTouch(x, y); return true; }   // moved: its lift is no tap beside the bar, which would close it
                 if (!editor.barOpen()) for (int k = 0; k < tool.length; k++) if (tool[k] != null && tool[k].contains(x, y)) { toolTap(k); return true; }
                 int j = EditorModel.hit(cx, cy, r, n, x, y, 10 * unit());
                 if (j >= 0) { dragI = src[j]; startX = editor.get(dragI).x; startY = editor.get(dragI).y; }
