@@ -70,6 +70,10 @@ The DNS redirect, the token layout and the ssl fixes follow citron-nextendo and
 reference only; none of its code is here. Prelude-Nextendo (PolyForm Shield) gives Nextendo's root CA certificate and its
 two server addresses: Nextendo's public data for its clients, not its code (none of that is here either).
 
+This folder began with elliott-groves' Nextendo pull requests (#56, #57 and #66) and was reworked here. Peanuts Online as a whole,
+from this host to the launcher's account, pages and quick menu, was designed and built by davdxpx; the players' guide is
+`peanuts/docs/multiplayer/online/README.md`.
+
 ## The account (sign-in)
 
 The host takes the signed-in Nextendo account from `PN_NEXTENDO_PID` and `PN_NEXTENDO_TOKEN`, which only the launcher
@@ -99,6 +103,36 @@ game or a pack brings can start networking or stand in for the account. `PN_NET_
 | `PN_NEXTENDO_PIN` | more pinned server keys, each for one host: `host=key`, comma-separated (the key: SHA-256 of the SubjectPublicKeyInfo, 64 hex digits), for a Nextendo server whose self-signed key changed |
 | `PN_NEXTENDO_PID`, `PN_NEXTENDO_TOKEN` | the signed-in account, from the launcher; never logged |
 | `PN_NEXTENDO_COUNTRY` | the account's country, an ISO 3166-1 alpha-2 code (`US`, `GB`, ...): Mario Kart 8 Deluxe's flag |
+
+## Threads
+
+A game calls these from several threads at once, and closes or destroys what another thread still waits in:
+
+- A socket call holds the game's socket for the call (`fd_get` and `fd_put` in `pn_net.c`). A Close during a call frees the game's
+  number at once and shuts Android's socket down while it still holds the lock, so no new socket can have taken that number; the
+  waiting call wakes with EBADF, and the last call's end closes Android's socket. Until then neither the slot nor Android's number is
+  handed out again. Poll and Select hold each of their sockets the same way: one closed during the wait reports POLLNVAL (Poll) or
+  readable (Select), never another socket's state.
+- An ssl connection (`pn_ssl.c`) has a reference count and a lock. Mbed TLS's context is used under the lock alone; the waits for
+  the socket, Poll's among them, let the lock go. Destroy frees the connection after the last call has left it, and shuts its socket
+  down under the global lock. A second writer waits while another writer's record is half sent: Mbed TLS finishes a record only
+  with its own writer's data.
+- Blocking waits release the game core in 100 ms slices (`pn_wait`), as `hle_net.c` does.
+
+`dm/host/tests/t_pn_net_coop.c` and `t_pn_ssl_destroy.c` (built with the address and undefined-behaviour sanitizers) check these
+on Linux; each check failed against the code before its fix.
+
+## The quick menu
+
+The quick menu's Online card asks the host two things (`dm/peanuts/peanuts_services.c`, Android only):
+
+- `Bridge.onlineState`: `tls_ok N tls_failed N connect_failed N tls_open N session 0|1`. The run's finished and failed TLS
+  handshakes, the game's failed connects, the TLS connections open now (Mario Kart 8 Deluxe keeps one to Nextendo through its online
+  menus and closes it when the player leaves them), and whether the game has declared its online play open
+  (`DeclareOpenOnlinePlaySession` until `DeclareCloseOnlinePlaySession`, `pn_friends.c`).
+- `Bridge.onlinePlayers`: the in-game names of the players the game registered (`AddPlayHistory`), one a line, at most the last 12,
+  until the game closes its session. They come from other players: kept as printable text of the Basic Multilingual Plane only (no
+  controls, line breaks, zero-width or direction marks, no 4-byte forms), without repeats or the player's own name, and never logged.
 
 ## Status
 
@@ -138,5 +172,16 @@ game or a pack brings can start networking or stand in for the account. `PN_NET_
   Nextendo PID; ACNHRecomp gives the account's `baasUserID` (`nsa` of `/api/me`), which friend lists match on. The SDK's libcurl
   calls a non-blocking `DoHandshake` in a loop without polling: about 57,000 calls (0.4 s) for one handshake to
   `api-lp1.znc.srv.nintendo.net`.
+- 2026-12-08, Mario Kart 8 Deluxe 4.0.1 on the AYN Thor (Android 13) and a phone (Android 17), each with its own Nextendo account:
+  Worldwide races, first the Thor alone, then both devices in one room. A race moved about 4.9 MB of Pia traffic each way. The quick
+  menu's card says Connected in the online menus and Playing online in a room. Error 2618-0201 came twice, each time when the NAT
+  check's UDP got only part of its answers or none (1280 bytes out and 320 in; 640 out and none in); the next try passed. One race
+  ended with the game's communication error and no socket error on this side: the game closed its UDP socket itself.
 - Open: a Poll that mixes the game's sockets with upstream's eventfds reports nothing for the eventfds; ssl calls on
   a connection after its Destroy fail (`cn_id`), which Mario Kart only does while tearing down.
+- Open: friends in the game. `GetFriendList` answers an empty list, so Mario Kart 8 Deluxe's Friends menu shows nobody and rooms
+  with friends don't work. It needs the launcher's Nextendo friends handed to the host, and the game's presence data
+  (`UserPresence::SetAppField`) carried through Nextendo, which is not checked yet.
+- Open, not tested on a device: Peanuts Local and Online in one start on two devices; standby and quitting in the middle of an online
+  race. `onlinePlayers` takes `AddPlayHistory`'s first name as the other player's (switchbrew's order); the first device run listed
+  nobody, and the log of the next one says per name whether it was kept or why not.
