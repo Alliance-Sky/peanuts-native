@@ -269,9 +269,12 @@ void nxhost_input_device_setup(int device, const char *map, float dz_left, float
 }
 
 // The launcher lays the controls out and sends the feel before the host's environment and log exist (Native.start): both are logged with the next touch.
-// DM_TOUCH_LOG=1 (acceptance diagnostics, as hle_touch.c): the layout's controls and each change of what they hold, up to 500 lines. Read once, with the first touch (the game
-// is running by then and its environment set): a getenv per touch on the UI thread could race a setenv from the readiness thread
-static int touch_log(void) { static int on = -1; if (on < 0) on = getenv("DM_TOUCH_LOG") != NULL; return on; }   // under g_mu
+// DM_TOUCH_LOG=1 (acceptance diagnostics, as hle_touch.c): the layout's controls and each change of what they hold, up to 500 lines. Not read at all until Native.start has
+// set the game's environment (nxhost_input_env_changed): a touch before that (the controls exist during the GPU check) is not logged, and a getenv on the UI thread could
+// race the readiness thread's setenv. Then read once and kept
+static int g_env_ready, g_touch_log = -1;   // under g_mu
+static int touch_log(void) { if (!g_env_ready) return 0; if (g_touch_log < 0) g_touch_log = getenv("DM_TOUCH_LOG") != NULL; return g_touch_log; }
+void nxhost_input_env_changed(void) { pthread_mutex_lock(&g_mu); g_env_ready = 1; g_touch_log = -1; g_layout_said = 0; pthread_mutex_unlock(&g_mu); }
 static int g_feel_said, g_layout_said;   // under g_mu: logged since the last change
 static void log_said(void) {   // under g_mu
     static const char *const how[3] = {"finger point", "contact area", "both"};

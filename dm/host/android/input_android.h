@@ -119,3 +119,5 @@ NXHOST_API void nxhost_fps_cap_set(int fps);
 NXHOST_API int nxhost_fps_cap_status(char *buf, int n);
 // Logs which decoders the phone has for H.264, HEVC, VP8, VP9, AV1 and AAC (AMediaCodec_createDecoderByType), for a bring-up log
 NXHOST_API void nxhost_codecs_log(void);
+// Native.start has set the game's environment: the input reads its switches (DM_TOUCH_LOG) from here on
+NXHOST_API void nxhost_input_env_changed(void);

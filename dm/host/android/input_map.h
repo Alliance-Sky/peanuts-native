@@ -91,6 +91,7 @@ int nxin_touch_set_layout(nxin_touch *t, const nxhost_touch_control *c, int n, i
 int nxin_touch_event(nxin_touch *t, int action, int id, float x, float y);
 int nxin_touch_event2(nxin_touch *t, int action, int id, float x, float y, float size);   // with the contact's size (nxin_pointer)
 // How the buttons and the D-pad feel (clamped; nxin_touch_init sets the defaults in brackets):
+// - the ring between two such buttons (out to 1.5 radii, a lone button reaches 1) is theirs whatever the pair %; pair only decides when both press
 // - pair (0-100 %, 50): a point between two buttons that can be pressed together (A / B / X / Y, side-by-side D-pad directions) presses both. Measured as the angle between them, as on a diamond of four: at 50 % the middle third of the way presses
 //   both, at 0 % never two
 // - diagonal (0-100 %, 80): the D-pad's diagonal share; 80 % gives 50° straight and 40° diagonal zones, 100 % even eight ways, 0 % four

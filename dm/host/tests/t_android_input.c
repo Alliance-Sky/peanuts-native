@@ -166,6 +166,27 @@ static uint64_t tap_at(nxin_touch *t, const nxhost_touch_control *c, float deg, 
 static uint64_t tap_between(nxin_touch *t, const nxhost_touch_control *a, const nxhost_touch_control *b, float f) { float x, y; between(a, b, f, &x, &y); return tap(t, x, y, 0); }
 #define RT DM_BTN_RIGHT
 #define UP DM_BTN_UP
+// Which buttons may press together (chordable) and the pair share's boundary, on buttons 2 radii apart so the 1.5 radius reach does not decide it
+static void t_chord(void) {
+    nxin_touch t; nxin_touch_init(&t); float x, y; const float a = 16.f / 9, r = 0.05f, d = 2 * r / a;
+    const nxhost_touch_control c[] = {
+        {NXT_BUTTON, DM_BTN_A, 0, 0.5f, 0.5f, r, "A"}, {NXT_BUTTON, DM_BTN_B, 0, 0.5f + d, 0.5f, r, "B"},   // face: chordable
+        {NXT_BUTTON, DM_BTN_ZL, 0, 0.5f, 0.5f + 2.4f * r, r, "ZL"},   // 2.4 radii under A: the middle is 1.2 radii from each, in the ring, but not chordable with A
+        {NXT_BUTTON, DM_BTN_UP, 0, 0.2f, 0.3f, r, "U"}, {NXT_BUTTON, DM_BTN_LEFT, 0, 0.2f - d, 0.3f, r, "L"}, {NXT_BUTTON, DM_BTN_DOWN, 0, 0.2f, 0.3f + 2.4f * r, r, "D"},
+    };
+    nxin_touch_set_layout(&t, c, 6, NULL); t.gx = 0; t.gy = 0; t.gw = 1; t.gh = 1;
+    const nxhost_touch_control *A = &t.c[0], *B = &t.c[1], *Z = &t.c[2], *U = &t.c[3], *Lf = &t.c[4], *Dn = &t.c[5];
+    nxin_touch_tune(&t, 100, 80, 1, NXT_FINGER_POINT, 100);
+    CHECK(tap_between(&t, A, B, 0.27f) == DM_BTN_A && tap_between(&t, A, B, 0.32f) == (DM_BTN_A | DM_BTN_B), "100 %%: A alone below 29 %% of the way, both above");
+    CHECK(tap_between(&t, B, A, 0.32f) == (DM_BTN_A | DM_BTN_B) && tap_between(&t, B, A, 0.27f) == DM_BTN_B, "100 %%: and from B's side");
+    nxin_touch_tune(&t, 50, 80, 1, NXT_FINGER_POINT, 100);
+    CHECK(tap_between(&t, A, B, 0.34f) == DM_BTN_A && tap_between(&t, A, B, 0.39f) == (DM_BTN_A | DM_BTN_B), "50 %%: both from 37 %% of the way");
+    CHECK(tap_between(&t, A, Z, 0.5f) == 0, "A and ZL, 1.2 radii from each: the ring is for buttons that press together, so this is the game's");
+    CHECK(tap_between(&t, A, Z, 0.3f) == DM_BTN_A && tap_between(&t, A, Z, 0.7f) == DM_BTN_ZL, "A and ZL: one each inside their own radius, never both");
+    CHECK(tap_between(&t, U, Lf, 0.5f) == (DM_BTN_UP | DM_BTN_LEFT), "D-pad neighbours up and left press together");
+    CHECK(tap_between(&t, U, Dn, 0.5f) == 0, "opposite D-pad directions do not, and the ring between them is the game's");
+    around(&t, A, 90, 1.3f, &x, &y); CHECK(tap(&t, x, y, 0) == 0, "a lone button's ring: nothing");
+}
 static void t_feel(void) {
     nxin_touch t; nxin_touch_init(&t); float x, y; int32_t lx, ly, rx, ry; uint64_t b; nxin_finger f[16];
     const float a = 16.f / 9, r = 0.05f, off = 1.65f * r;   // the launcher's face buttons: 1.65 radii from the diamond's centre
@@ -226,13 +247,10 @@ static void t_feel(void) {
     CHECK(tap_between(&t, A, B, 0.25f) == DM_BTN_A, "50 %%: a quarter of the way from A presses A");
     CHECK(tap_between(&t, A, B, 0.6f) == (DM_BTN_A | DM_BTN_B) && tap_between(&t, A, B, 0.7f) == DM_BTN_B, "50 %%: the middle third presses both");
     b = tap_between(&t, L, R, 0.5f); CHECK(b == DM_BTN_L || b == DM_BTN_R, "50 %%: L and R are never pressed together: %#llx", (unsigned long long)b);
-    CHECK(tap_between(&t, &t.c[1], &t.c[5], 0.5f) == 0, "A and L are never pressed together; the middle between them is the game's");
     CHECK(tap_between(&t, A, &t.c[4], 0.5f) == 0, "the diamond's centre is in reach of none");
     nxin_touch_tune(&t, 0, 80, 1, NXT_FINGER_POINT, 100);
     b = tap_between(&t, A, B, 0.5f); CHECK(b == DM_BTN_A || b == DM_BTN_B, "0 %%: one at a time: %#llx", (unsigned long long)b);
     nxin_touch_tune(&t, 100, 80, 1, NXT_FINGER_POINT, 100);
-    CHECK(tap_between(&t, A, B, 0.36f) == (DM_BTN_A | DM_BTN_B) && tap_between(&t, A, B, 0.2f) == DM_BTN_A, "100 %%: both from 36 %% of the way");
-    CHECK(tap_between(&t, L, R, 0.32f) == DM_BTN_L, "100 %%: L and R still one at a time");
     CHECK(tap_between(&t, A, B, 0.5f) == (DM_BTN_A | DM_BTN_B), "100 %%: midway");
 
     // reach: a button takes a touch out to 1 radius; the ring out to 1.5 radii is only the middle between two buttons that can be pressed together, anywhere else it is
@@ -370,7 +388,7 @@ static void t_fit(void) {
 int main(void) {
     t_map(); t_map_over(); t_fit();
     t_keys(); t_pad(); t_anti_dz(); t_sticks(); t_touch(); t_layout(); t_motion(); t_shake();   // PEANUTS(upstream-candidate)
-    t_feel();
+    t_feel(); t_chord();
     if (fails) { printf("t_android_input: %d failures\n", fails); return 1; }
     printf("t_android_input: ok\n");
     return 0;
