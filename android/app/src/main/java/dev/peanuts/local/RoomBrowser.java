@@ -316,7 +316,7 @@ public final class RoomBrowser {
     }
 
     /** The library's games, title ID (upper case) to name. Reads the app's preferences: never on the main thread */
-    static Map<String, String> library(Context c) {
+    public static Map<String, String> library(Context c) {
         Map<String, String> out = new LinkedHashMap<>();
         for (Game g : games(c)) out.put(g.titleId.toUpperCase(Locale.ROOT), g.name);
         return out;
