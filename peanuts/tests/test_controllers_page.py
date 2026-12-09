@@ -37,6 +37,18 @@ class Source(unittest.TestCase):
         game = (NX / 'GameActivity.java').read_text(encoding='utf-8')
         self.assertIn('if (stopped && !paused && !fromControllers && Prefs.pauseOnReturn(', game)
 
+    def test_menus_take_each_controllers_own_a_and_b(self):
+        panel = (NX / 'InGamePanel.java').read_text(encoding='utf-8')
+        self.assertIn('static int[] keys(Activity a, int device) {', panel)
+        self.assertIn('dev.peanuts.controllers.PadPrefs.get(a, d).map', panel, "the controller's own map over the game's")
+        self.assertIn('int[] cb = keys(a, e.getDeviceId());', panel, 'the game menu')
+        self.assertIn('p.padKeysOf = device -> keys(a, device);', panel, 'the quick menu')
+        self.assertIn('@Override public int[] keys(int device) { return InGamePanel.keys(a, device); }', panel, 'the amiibo card')
+        self.assertIn('panel.padKeysOf = device -> InGamePanel.keys(this, device);', (NX / 'GameActivity.java').read_text(encoding='utf-8'), 'the side panel')
+        side = (NX / 'SidePanel.java').read_text(encoding='utf-8')
+        self.assertEqual(side.count('int[] cb = padButtons(e);'), 2, 'the panel and its dialogs')
+        self.assertIn('int[] ab = host.keys(e.getDeviceId());', (APP / 'main/java/dev/peanuts/amiibo/AmiiboWatch.java').read_text(encoding='utf-8'))
+
     def test_page(self):
         src = PAGE.read_text(encoding='utf-8')
         self.assertIn('bottom = new Bottom(this, inline);', src, "the Thor's bottom screen shows the controller live")

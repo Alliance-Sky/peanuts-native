@@ -153,6 +153,7 @@ public final class InGamePanel {
                 if (menu != null && menu.isOpen()) menu.close(null);
             }
             @Override public int[] keys() { return InGamePanel.keys(a); }
+            @Override public int[] keys(int device) { return InGamePanel.keys(a, device); }
             @Override public void lit(boolean on) { Rail.lit(on ? dev.peanuts.amiibo.AmiiboTab.NAME : null); }
         });
         // PEANUTS end
@@ -445,7 +446,7 @@ public final class InGamePanel {
         int k = e.getKeyCode();
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN, up = e.getAction() == KeyEvent.ACTION_UP;
         SidePanel shown = shownPanel(a);
-        if (shown != null && gamepad && down && e.getRepeatCount() == 0 && k == keys(a)[0]) dev.peanuts.ui.MenuFeel.select(shown.findFocus());   // A in the quick menu
+        if (shown != null && gamepad && down && e.getRepeatCount() == 0 && k == keys(a, e.getDeviceId())[0]) dev.peanuts.ui.MenuFeel.select(shown.findFocus());   // A in the quick menu
         SidePanel o = one();
         if (gamepad && o != null && k != KeyEvent.KEYCODE_BACK) {   // the one menu (at the right or on the bottom screen): L and R over Game and the tabs
             if (down) taken.add(k); else if (up) taken.remove(k);
@@ -464,7 +465,7 @@ public final class InGamePanel {
         if (!down || e.getRepeatCount() > 0) return true;
         int dir = PadPanel.ofKey(k);
         if (dir != PadPanel.NONE) { press(dir); return true; }
-        int[] cb = keys(a);
+        int[] cb = keys(a, e.getDeviceId());   // PEANUTS: this controller's own A and B
         if (k == cb[0] || k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER) menu.confirm();
         else if (k == cb[1]) menu.back();
         return true;
@@ -512,9 +513,16 @@ public final class InGamePanel {
     }
 
     /** The controller's confirm and back keys: the Switch's A and B in this game, as the panel takes them (PadPanel.confirmBack) */
-    static int[] keys(Activity a) {
+    static int[] keys(Activity a) { return keys(a, -1); }
+
+    /** The same for one controller (device id, -1 for none): its own map (the Controllers page) over the game's, as the host lays them */
+    static int[] keys(Activity a, int device) {
         String id = String.valueOf(a.getIntent().getStringExtra("title_id"));
-        return PadPanel.confirmBack(Prefs.padMap(a, id), 0);   // PEANUTS: 0, the Xbox button label swap is removed (owner 2026-11-26), as GameActivity's padButtons
+        String spec = Prefs.padMap(a, id);
+        InputDevice d = device < 0 ? null : InputDevice.getDevice(device);
+        String own = d == null ? "" : dev.peanuts.controllers.PadPrefs.get(a, d).map;   // PEANUTS: a later entry wins in PadMap.parse, as the controller's own does in the host
+        if (!own.isEmpty()) spec = spec.isEmpty() ? own : spec + "," + own;
+        return PadPanel.confirmBack(spec, 0);   // PEANUTS: 0, the Xbox button label swap is removed (owner 2026-11-26), as GameActivity's padButtons
     }
 
     // ---- The game menu's rows ----
@@ -823,6 +831,7 @@ public final class InGamePanel {
         makingBottom = g;
         try { p = new SidePanel(a, panelOf.rows()); } finally { makingBottom = null; }
         p.padButtons(keys(a));
+        p.padKeysOf = device -> keys(a, device);   // PEANUTS: each controller's own A and B
         p.onOpen = panelOf.onOpen;
         return p;
     }

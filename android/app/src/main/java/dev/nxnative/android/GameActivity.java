@@ -155,6 +155,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         controls.openSettings = panel::open;
         combo = new PadPanel.Combo(Prefs.panelPad(this));   // Settings › Controller: in-game panel
         panel.padButtons(PadPanel.confirmBack(Prefs.padMap(this, id), 0));   // the game's own A and B, as the host maps them from this start (PEANUTS: 0, Xbox button label swap removed)
+        panel.padKeysOf = device -> InGamePanel.keys(this, device);   // PEANUTS: each controller's own A and B (its own map from the Controllers page over the game's)
         panel.onOpen = this::releaseGameInput;
         // The layout editor needs the whole screen: the panel closes, and Paused (over the controls: its first tap would continue the game) hides while it is open;
         // the game stays paused
