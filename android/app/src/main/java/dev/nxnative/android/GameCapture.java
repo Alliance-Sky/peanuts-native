@@ -76,6 +76,6 @@ final class GameCapture {
     }
 
     private static void done(Activity a, boolean ok) {
-        Toast.makeText(a, ok ? "Picture saved" : "The picture was not saved. Try again.", Toast.LENGTH_SHORT).show();
+        dev.peanuts.ui.Toasts.makeText(a, ok ? "Picture saved" : "The picture was not saved. Try again.", Toast.LENGTH_SHORT).show();   // the theme's note, as every screen
     }
 }
