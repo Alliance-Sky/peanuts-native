@@ -212,10 +212,22 @@ public final class ControllersActivity extends Activity implements InputManager.
         });
     }
 
-    /** Settings' line for the page: who is connected, and which player each one is */
-    public static String summary(Activity a) {
+    /** The controllers connected now (Android's input devices that are gamepads), as Settings' line and the phone's Controls card count them */
+    private static List<InputDevice> gamepads(Activity a) {
         List<InputDevice> all = new ArrayList<>();
         for (int id : a.getSystemService(InputManager.class).getInputDeviceIds()) { InputDevice d = InputDevice.getDevice(id); if (PadPrefs.gamepad(d)) all.add(d); }
+        return all;
+    }
+
+    /** How many controllers are connected now (the phone's Controls card) */
+    public static int connected(Activity a) { return gamepads(a).size(); }
+
+    /** The count in a card's few words: "None connected", "1 connected", "2 connected" (Settings' own line names them, longer than a card shows) */
+    public static String connectedShort(int n) { return n <= 0 ? "None connected" : n + " connected"; }
+
+    /** Settings' line for the page: who is connected, and which player each one is */
+    public static String summary(Activity a) {
+        List<InputDevice> all = gamepads(a);
         if (all.isEmpty()) return "No controller connected. Buttons, set-up, sticks and rumble for each one";
         order(a, all);
         if (all.size() == 1) return "1 connected: " + name(all.get(0));

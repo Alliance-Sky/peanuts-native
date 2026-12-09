@@ -176,6 +176,17 @@ class Wiring(unittest.TestCase):
         self.assertIn('if (advancedOpen) closeAdvanced();', main)
         self.assertIn('if (!wide && hub) showHub(false);\n        else show(current, false);\n        atHub = hub;', page)
 
+    def test_controls_card_counts_controllers(self):
+        """The phone's Controls card: how many controllers are connected, in words that fit a card (the Controllers row names each one)"""
+        g = between((UI / 'SettingsPage.java').read_text(encoding='utf-8'), 'private static CharSequence glance(', '\n    }\n')
+        self.assertIn('} else if (s.key.equals("controls")) {', g)
+        self.assertIn('ControllersActivity.connectedShort(dev.peanuts.controllers.ControllersActivity.connected(a))', g)
+        act = (APP / 'main/java/dev/peanuts/controllers/ControllersActivity.java').read_text(encoding='utf-8')
+        self.assertIn('public static String connectedShort(int n) { return n <= 0 ? "None connected" : n + " connected"; }', act)
+        self.assertIn('List<InputDevice> all = gamepads(a);', between(act, 'public static String summary(Activity a) {', '\n    }\n'))   # the same count as the row
+        for words in ('None connected', '1 connected', '8 connected'):
+            self.assertLessEqual(len(words), 26, 'fits a card (SettingsSections.GLANCE_LONGEST)')
+
     def test_phone_upright_opens_on_the_sections(self):
         """Not wide and not a tablet (a phone upright): Settings opens on cards of its sections (About on top, Developer as a row at the end, the
         others two by two with what they are set to now), a section's page has Back to them, and Back from them goes on to Home; the drawer is gone"""

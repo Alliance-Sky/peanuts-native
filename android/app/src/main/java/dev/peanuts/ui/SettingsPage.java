@@ -411,7 +411,8 @@ public final class SettingsPage {
 
     /**
      * What a section's card says it is set to now, a line for each thing: its rows' values (SettingsSections.glance), Library the games Home shows (its All,
-     * as Rescan says) and then the play time or the folders, Console whether the keys and the firmware are in (what is missing in the accent colour), Users
+     * as Rescan says) and then the play time or the folders, Console whether the keys and the firmware are in (what is missing in the accent colour), Controls
+ * how many controllers are connected, Users
      * who plays and how many users there are; the section in a few words when there is nothing to show
      */
     private static CharSequence glance(Activity a, SettingsSections.Section s) {
@@ -430,6 +431,8 @@ public final class SettingsPage {
             dev.peanuts.users.UsersPort.User now = player(a, users);
             if (now != null) facts.add(new String[] {"Playing", now.name});
             if (users.size() > 1) facts.add(new String[] {"Users", String.valueOf(users.size())});
+        } else if (s.key.equals("controls")) {   // the Controllers row names each controller, longer than a card shows: here only how many
+            facts.add(new String[] {"Controllers", dev.peanuts.controllers.ControllersActivity.connectedShort(dev.peanuts.controllers.ControllersActivity.connected(a))});
         } else facts = SettingsSections.glance(s, SettingsPage::valueNow);
         if (facts.isEmpty()) return SettingsSections.brief(s);
         android.text.SpannableStringBuilder b = new android.text.SpannableStringBuilder();
