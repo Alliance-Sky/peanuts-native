@@ -8,12 +8,13 @@ Off by default; with both off, nothing changes for anyone.
 
 First games: **Mario Kart 8 Deluxe 4.0.1** (Local and Online) and **Animal Crossing: New Horizons 3.0.3** (Online).
 
-## One mode per start
+## What a start plays
 
-Each start of a game is **Off**, **Local (host or join)** or **Online**, never two at once. They replace the same socket calls.
+Each start of a game is **Off**, **Local** (host, join, or ready for the game's own local play), **Online**, or **Local and
+Online** together, with nothing to choose before Play: the game decides by what it does.
 
-- One launcher class (working name `PlayMode`) decides the mode for the next start and writes its environment lines.
-- The host keeps its own guard: online stays off when `DM_COOP` is set.
+- One launcher class (`dev.peanuts.play.PlayMode`) decides what the next start plays and writes its environment lines.
+- Local and Online can share one start: the co-op module keeps the sockets the game makes for its local wireless, online play gets the rest (the online host, `dm/peanuts/net`). The game decides by what it does.
 
 ## Who does what
 

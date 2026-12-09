@@ -30,12 +30,13 @@ class Wiring(unittest.TestCase):
         self.assertIn('ready = run == null && !linkPlaySet(a, titleId);', hold)
         self.assertIn('if (ready) run = ArmedStart.host(titleId, SystemClock.elapsedRealtime());', hold)
         thread = hold[hold.index('new Thread(() -> {'):]
-        self.assertLess(thread.index('offered(titleId, pack)'), thread.index('ModsFingerprint.lines('), 'Play together is decided off the UI thread, before the mods')
+        self.assertLess(thread.index('offered(titleId, pack)'), thread.index('modLines(a, titleId, game, pack)'), 'Play together is decided off the UI thread, before the mods')
         self.assertIn('if (read == null) { run = null; ready = false; }', hold, 'a game without local play starts plainly')
 
     def test_the_launcher_makes_the_player_id_before_every_start(self):
         launch = body(src(APP / 'main/java/dev/nxnative/android/MainActivity.java'), '    void launch(Game card) {')
-        self.assertLess(launch.index('dev.peanuts.local.LocalStart.launching(this);'), launch.index('if (needAccess('), 'first thing')
+        self.assertLess(launch.index('dev.peanuts.play.PlayMode.launching(this, card.titleId);'), launch.index('if (needAccess('), 'first thing')
+        self.assertIn('        LocalStart.launching(a);\n', body(src(APP / 'main/java/dev/peanuts/play/PlayMode.java'), '    public static void launching(Activity a, String titleId) {'))
         self.assertIn('public static void launching(Context c) { playerId(c, PlayerId.FIRST); }', src(LOCAL / 'LocalStart.java'))
 
     def test_complete_hands_a_ready_start_to_local_game(self):
