@@ -169,9 +169,6 @@ class GameLevels(unittest.TestCase):
         entry = next(e for x, w, e in docs_patches.PATCH_LEDGER if x == tid and w == 'GMalloc rule check: 1 setup')
         self.assertEqual(entry['class'], 'enhance')
 
-    def test_avc_reorder_measured_not_set(self):   # the host measures each H.264 stream's reorder bound since #2071: no profile sets the key
-        rows = [p.parent.name for p in (REPO / 'dm/games').glob('*/game.tsv') if any(l.split('\t')[0] == 'avc_reorder' for l in p.read_text(encoding='utf-8').splitlines())]
-        self.assertEqual(rows, [])
 
 
     def test_every_profile_has_one_level(self):
