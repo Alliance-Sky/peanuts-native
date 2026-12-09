@@ -113,17 +113,24 @@ class Sources(unittest.TestCase):
         self.assertIn('read(a, body, uid, again, "pn-online-friends", () -> {', f)
         self.assertIn('catch (RuntimeException e) { Log.w(TAG, "a change on Nextendo: " + e.getClass().getSimpleName()); res = BROKE; }', f, 'a change that broke: as not taken')
         a = src(ONLINE / 'OnlineArea.java')
-        self.assertIn('friends.put(key, new Friends(System.currentTimeMillis(), got));', a)
+        self.assertIn('if (kept) friends.put(key, new Friends(System.currentTimeMillis(), got));', a)
         self.assertIn('readingFriends.remove(key);', a, 'a read that broke still lets the next one run')
 
-    def test_a_sign_out_off_the_ui_thread(self):
+    def test_a_sign_out_forgets_everything(self):
         n = src(ONLINE / 'Nextendo.java')
         out = n[n.index('    public static void signOut(Context c, String uid, Runnable done) {'):]
         out = out[:out.index('\n    }\n')]
         work = out[out.index('new Thread(() -> {'):]
-        for step in ('a.signOut(uid)', 'a.revoke(refresh);', 'core(app)'):
+        for step in ('a.signOut(uid)', 'choices(app).edit().remove(SHOW_PLAYING + uid).commit();', 'NextendoStore.dropLock(app, uid);', 'a.revoke(refresh);', 'core(app)'):
             self.assertIn(step, work, 'off the UI thread: ' + step)
-        self.assertLess(work.index('UI.post(done);'), work.index('a.revoke(refresh);'), 'the page goes on before Nextendo answers the revoke')
+        self.assertLess(work.index('UI.post(done);'), work.index('NextendoStore.dropLock('), 'the page goes on before the lock waits for a refresh or Nextendo answers the revoke')
+        self.assertIn('OnlineArea.forget(uid);', out[:out.index('new Thread(')], "the game page's friends, on the UI thread whose map it is")
+        self.assertIn('static void forget(String uid) { friends.keySet().removeIf(k -> k.startsWith(uid + " ")); }', src(ONLINE / 'OnlineArea.java'))
+        s = src(ONLINE / 'NextendoStore.java')
+        drop = s[s.index('    static void dropLock(Context c, String uid) throws IOException {'):]
+        drop = drop[:drop.index('\n    }\n')]
+        self.assertLess(drop.index('lock(c, uid);'), drop.index('.delete()'), 'taken first: a refresh under way in another process ends before')
+        self.assertIn('finally { held.release(); }', drop)
         self.assertIn('Nextendo.signOut(c, uid, null);', src(ONLINE / 'OnlineAccount.java'), 'Remove user')
         self.assertIn('Nextendo.signOut(a, uid, () -> {', src(ONLINE / 'AccountPage.java'), 'Disconnect')
 

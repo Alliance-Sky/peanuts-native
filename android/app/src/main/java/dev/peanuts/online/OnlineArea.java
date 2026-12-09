@@ -211,21 +211,27 @@ public final class OnlineArea {
         Context app = a.getApplicationContext();
         new Thread(() -> {
             java.util.List<NextendoFriends.Person> all = null;
+            boolean keep = true;
             try {
                 NextendoAccount.Answer r = NextendoFriends.lists(Nextendo.core(app), uid);
                 if (r.ok()) all = NextendoFriends.lists(r.reply.json).friends;
                 else Log.i(TAG, "friends for the game page: " + r.outcome);
+                keep = key.equals(uid + " " + Nextendo.pid(app, uid));   // a sign-out meanwhile (forget): nothing kept for the account that went
             } catch (RuntimeException e) {
                 Log.w(TAG, "friends for the game page: " + e.getClass().getSimpleName());   // as a list that did not load: the section stays away
             }
             java.util.List<NextendoFriends.Person> got = all;
+            boolean kept = keep;
             UI.post(() -> {
                 readingFriends.remove(key);
-                friends.put(key, new Friends(System.currentTimeMillis(), got));
+                if (kept) friends.put(key, new Friends(System.currentTimeMillis(), got));
                 if (again != null && !a.isFinishing() && !a.isDestroyed()) again.run();
             });
         }, "pn-online-area-friends").start();
     }
+
+    /** A user signed out or removed (Nextendo.signOut): the friends read for them go; UI thread */
+    static void forget(String uid) { friends.keySet().removeIf(k -> k.startsWith(uid + " ")); }
 
     /** The way out of a state: what its button does */
     /** The button under the state: for the user the page was laid out for (a Who's playing switch since then lays it anew) */

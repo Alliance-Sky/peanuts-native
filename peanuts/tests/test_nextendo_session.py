@@ -43,11 +43,11 @@ class Sources(unittest.TestCase):
         self.assertIn('NextendoSession.beat(a, uid, arg, extras.getString(GIVEN), Nextendo.showPlaying(getContext(), uid));', src(ONLINE / 'NextendoProvider.java'), 'the launcher passes the switch and the token the run has')
         n = src(ONLINE / 'Nextendo.java')
         self.assertIn('choices(c).getBoolean(SHOW_PLAYING + uid, false)', n, 'off until the player turns it on')
-        # off, then Disconnect and Connect: the choice is kept apart from the account's record, which a sign-out empties and a sign-in fills anew
+        # kept apart from the account's record, which a Sign in again fills anew; Disconnect and Remove user forget it (below)
         self.assertIn('c.getSharedPreferences("peanuts_online_choices", Context.MODE_PRIVATE)', n)
         out = n[n.index('    public static void signOut(Context c, String uid, Runnable done) {'):]
         out = out[:out.index('\n    }\n')]
-        self.assertNotIn('choices(', out, 'a sign-out keeps the choice')
+        self.assertIn('choices(app).edit().remove(SHOW_PLAYING + uid).commit();', out, 'Disconnect and Remove user forget the choice: a new connection starts with it off')
         self.assertNotIn('SHOW_PLAYING', src(ONLINE / 'NextendoAccount.java') + src(ONLINE / 'NextendoStore.java'), 'not in the account record')
         p = src(ONLINE / 'AccountPage.java')
         self.assertIn('switchLine(social, a, NextendoText.SHOW_PLAYING, Nextendo.showPlaying(a, uid), on -> Nextendo.showPlaying(a, uid, on));', p)

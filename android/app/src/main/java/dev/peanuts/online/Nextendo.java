@@ -131,8 +131,8 @@ public final class Nextendo {
         catch (IOException e) { Log.w(TAG, "flag not kept: " + e.getClass().getSimpleName()); }
     }
     /**
-     * The user's switch Show friends what I play (presence while a game plays online, NextendoSession): off until the player turns it on. The user's own
-     * choice, kept apart from the account's record, so a sign-out and a new sign-in keep it (Disconnect empties the record)
+     * The user's switch Show friends what I play (presence while a game plays online, NextendoSession): off until the player turns it on. Kept apart from the
+     * account's record, so a Sign in again keeps it; Disconnect and Remove user forget it (signOut), so a new connection asks the player again
      */
     public static boolean showPlaying(Context c, String uid) { return user(uid) && choices(c).getBoolean(SHOW_PLAYING + uid, false); }
     /** false when it was not kept (the switch goes back) */
@@ -308,17 +308,21 @@ public final class Nextendo {
     public static void cancelSignIn() { NextendoSignIn s = signing; if (s != null) s.cancel(); }
 
     /**
-     * Forgets the user's account here and revokes its sign-in at Nextendo (Nextendo always answers 200), all off the UI thread (the record's file, the Keystore).
-     * done (null: none) runs on the UI thread once the account is forgotten here; the revoke goes on after it. Called on the UI thread (Disconnect, Remove user)
+     * Forgets the user's account here and revokes its sign-in at Nextendo (Nextendo always answers 200), all off the UI thread (the record's file, the Keystore):
+     * the record, its refresh lock file, Show friends what I play (a new connection starts with it off) and the game page's friends. done (null: none) runs on
+     * the UI thread once the account is forgotten here; the revoke goes on after it. Called on the UI thread (Disconnect, Remove user)
      */
     public static void signOut(Context c, String uid, Runnable done) {
         if (!user(uid)) { if (done != null) done.run(); return; }
+        OnlineArea.forget(uid);
         Context app = c.getApplicationContext();
         new Thread(() -> {
             NextendoAccount a = core(app);
             String refresh = null;
             try { refresh = a.signOut(uid); } catch (IOException e) { Log.w(TAG, "sign-out: " + e.getMessage()); }
+            choices(app).edit().remove(SHOW_PLAYING + uid).commit();
             if (done != null) UI.post(done);
+            try { NextendoStore.dropLock(app, uid); } catch (IOException e) { Log.w(TAG, "a refresh lock: " + e.getClass().getSimpleName()); }
             if (refresh != null) a.revoke(refresh);
         }, "nextendo-signout").start();
     }
