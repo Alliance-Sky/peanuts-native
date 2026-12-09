@@ -16,6 +16,8 @@ public final class EditorModel {
     private int selected = -1;
     private boolean changed;
     public boolean grid;
+    /** The bottom band of a landscape view the default takes (Defaults.band), 1 = the whole view */
+    public float defaultBand = 1f;
 
     public EditorModel(List<ControlsDoc.Control> start, boolean grid) {
         controls = ControlsDoc.copy(start);
@@ -90,14 +92,14 @@ public final class EditorModel {
 
     /** Control i as the default has it (its place, size, presses and mode, shown); an added button keeps its place at size 1 */
     public void reset(int i, boolean landscape) {
-        ControlsDoc.Control c = controls.get(i), d = Defaults.control(c.id, landscape);
+        ControlsDoc.Control c = controls.get(i), d = Defaults.control(c.id, landscape, defaultBand);
         if (d == null) { c.size = 1; c.shown = true; return; }
         controls.set(i, d);
     }
 
     /** Every control as the default has it */
     public void resetAll(boolean landscape) {
-        controls = Defaults.controls(landscape);
+        controls = Defaults.controls(landscape, defaultBand);
         selected = -1;
     }
 

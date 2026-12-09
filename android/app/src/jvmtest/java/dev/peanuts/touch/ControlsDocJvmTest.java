@@ -81,7 +81,7 @@ public final class ControlsDocJvmTest {
         for (int[] s : screens)
             for (float scale : new float[] {0.6f, 1f, 1.5f}) {
                 float u = 3f, px = u * scale * Math.min(1f, s[1] / u / 340f);
-                List<ControlsDoc.Control> def = Defaults.controls(s[0] >= s[1]);
+                List<ControlsDoc.Control> def = Defaults.controls(s[0] >= s[1], Defaults.band(s[1], px));
                 float[][] at = ControlsDoc.place(def, s[0], s[1], px, true);
                 int drawn = 0;
                 for (int i = 0; i < def.size(); i++) {
@@ -93,6 +93,19 @@ public final class ControlsDocJvmTest {
                 }
                 check(drawn == 15, "15 drawn, Home and Capture not");
             }
+        // a tall landscape screen (2352x2172, u = 3): the shoulders stay in the old bottom band of 380 units, as before; a phone keeps the whole view
+        float tallBand = Defaults.band(2172, 3f), phoneBand = Defaults.band(1080, 3f * Math.min(1f, 1080 / 3f / 340f));
+        check(Math.abs(tallBand - 1140f / 2172f) < 1e-5f && phoneBand == 1f, "the band: 380 units on a tall screen, the whole view on a phone");
+        float zlTall = Defaults.control("zl", true, tallBand).y * 2172;
+        check(zlTall > 1100 && zlTall < 1300, "ZL in the bottom band of a tall landscape screen, not at 17 % of the height");
+        check(Defaults.control("zl", true, 1f).y == 0.169f && Defaults.control("zl", false, tallBand).y == 0.838f, "a phone and a portrait view are as they were");
+        // a document nested far deeper than any layout is refused as an IllegalArgumentException, not a StackOverflowError
+        StringBuilder deep = new StringBuilder();
+        for (int i = 0; i < 100000; i++) deep.append('[');
+        check(refused(deep.toString()).startsWith("This file is not"), "deep nesting refused");
+        deep.setLength(0);
+        for (int i = 0; i < 100000; i++) deep.append("{\"a\":");
+        check(refused(deep.toString()).startsWith("This file is not"), "deep objects refused");
         // a placed control is never pushed: only the defaults are
         List<ControlsDoc.Control> two = List.of(ControlsDoc.control("a", 0.5f, 0.5f), ControlsDoc.control("b", 0.5f, 0.5f));
         check(ControlsDoc.place(two, 1000, 1000, 3, false)[0][1] == 500f, "placed: left where it is");

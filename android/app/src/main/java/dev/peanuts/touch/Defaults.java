@@ -32,21 +32,35 @@ public final class Defaults {
             {"capture", 0.110f, 0.818f, 0.401f, 0.870f},
     };
 
-    /** P1 for a landscape view (w >= h), P2 for a portrait one */
-    public static List<ControlsDoc.Control> controls(boolean landscape) {
+    /** P1 for a landscape view (w >= h), P2 for a portrait one, over the whole view */
+    public static List<ControlsDoc.Control> controls(boolean landscape) { return controls(landscape, 1f); }
+
+    /**
+     * The band of a landscape view the default P1 takes, as a fraction of the view's height, anchored to the bottom: the whole view where it is at most
+     * 380 units high (a phone), else 380 units (the old default's band), so on a tall landscape screen (a tablet, a foldable's inner screen) the shoulders
+     * and sticks stay in thumb reach instead of spreading over the picture. d = pixels per unit x overall size x fit, as in LegacyLayout
+     */
+    public static float band(int h, float d) { return h <= 0 ? 1f : Math.max(0.1f, Math.min(1f, 380 * d / h)); }
+
+    /** As {@link #controls(boolean)}, a landscape view's P1 squeezed into the bottom {@code band} (0..1) of its height */
+    public static List<ControlsDoc.Control> controls(boolean landscape, float band) {
         List<ControlsDoc.Control> out = new ArrayList<>();
-        for (Object[] p : PLACES) out.add(make(p, landscape));
+        for (Object[] p : PLACES) out.add(make(p, landscape, band));
         return out;
     }
 
     /** One control as the default has it, null for an id it does not have (an added button) */
-    public static ControlsDoc.Control control(String id, boolean landscape) {
-        for (Object[] p : PLACES) if (p[0].equals(id)) return make(p, landscape);
+    public static ControlsDoc.Control control(String id, boolean landscape) { return control(id, landscape, 1f); }
+
+    public static ControlsDoc.Control control(String id, boolean landscape, float band) {
+        for (Object[] p : PLACES) if (p[0].equals(id)) return make(p, landscape, band);
         return null;
     }
 
-    private static ControlsDoc.Control make(Object[] p, boolean landscape) {
-        ControlsDoc.Control c = ControlsDoc.control((String) p[0], (Float) p[landscape ? 1 : 3], (Float) p[landscape ? 2 : 4]);
+    private static ControlsDoc.Control make(Object[] p, boolean landscape, float band) {
+        float y = (Float) p[landscape ? 2 : 4];
+        if (landscape && band < 1f) y = 1f - band + y * band;
+        ControlsDoc.Control c = ControlsDoc.control((String) p[0], (Float) p[landscape ? 1 : 3], y);
         c.shown = !ControlsDoc.HOME.equals(c.kind) && !ControlsDoc.CAPTURE.equals(c.kind);   // Home and Capture: off until the player turns them on
         return c;
     }

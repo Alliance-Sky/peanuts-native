@@ -288,7 +288,7 @@ final class TouchControls extends View {
         if (legacy != null) {
             placed = true; source = "moved in groups";
             cs = LegacyLayout.controls(w, h, u, scale, picX, legacy, detach);
-            if (pictureKnown) {
+            if (pictureKnown && !unreadable) {   // a layout that cannot be read is never written over by itself
                 saveScreen(cs);
                 legacy = null;
                 source = "moved over from its groups";
@@ -297,14 +297,23 @@ final class TouchControls extends View {
             return cs;
         }
         placed = false; source = "the default";
-        return Defaults.controls(w >= h);
+        return Defaults.controls(w >= h, Defaults.band(h, u * scale * Math.min(1f, h / u / 340f)));
     }
+
+    /** The saved layout could not be read the last time it was read: its text is kept in the pref "layout.bak" and nothing writes over it but the player's own edit */
+    private boolean unreadable;
 
     private ControlsDoc readDoc() {
         String s = prefs().getString("layout", null);
+        unreadable = false;
         if (s == null) return new ControlsDoc();
         try { return ControlsDoc.read(s); }
-        catch (IllegalArgumentException e) { Native.note("on-screen controls: the saved layout cannot be read (" + e.getMessage() + "): the default is used"); return new ControlsDoc(); }
+        catch (IllegalArgumentException e) {
+            unreadable = true;
+            if (!prefs().contains("layout.bak")) prefs().edit().putString("layout.bak", s).commit();   // the player's choices survive a downgrade or a bad control
+            Native.note("on-screen controls: the saved layout cannot be read (" + e.getMessage() + "): the default is used, the saved text is kept as layout.bak");
+            return new ControlsDoc();
+        }
     }
 
     /** This screen's controls into the layout, read again first so what another process kept for other screens stays */
@@ -364,6 +373,7 @@ final class TouchControls extends View {
         int w = getWidth(), h = getHeight();
         for (int j = 0; j < n; j++) { start.get(src[j]).x = cx[j] / w; start.get(src[j]).y = cy[j] / h; }
         editor = new EditorModel(start, prefs().getBoolean("grid", true));
+        editor.defaultBand = Defaults.band(getHeight(), unitSize());
         editing = true; shown = true; gamepad = false;
         Native.note("on-screen controls: the layout editor is open (screen " + prof + ", " + source + ")");
         relayout();

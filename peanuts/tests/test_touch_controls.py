@@ -31,6 +31,9 @@ class Wiring(unittest.TestCase):
         self.assertEqual(re.findall(r'put\w+\("group', t), [])
         self.assertNotIn('.remove(', t)
         self.assertIn('putString("picture@" + prof', t)
+        # a layout that cannot be read is kept as layout.bak and the move-over does not write over it
+        self.assertIn('putString("layout.bak", s)', t)
+        self.assertIn('pictureKnown && !unreadable', t)
 
     def test_view_marshals_six_floats_as_before(self):
         t = VIEW.read_text(encoding='utf-8')
