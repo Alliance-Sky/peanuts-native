@@ -121,7 +121,7 @@ public final class SettingsSections {
 
     /** The rows whose values a phone's card of a section shows (SettingsPage's overview), each as its row's title then the word it is shown under */
     private static final String[][] GLANCE = {
-            {"library", "Played", "Played"}, {"graphics", "GPU driver", "Driver", "Frame rate cap", "Frame rate"}, {"controls", "Button mapping", "Buttons"},
+            {"library", "Played", "Played"}, {"graphics", "GPU driver", "Driver", "Frame rate cap", "Frame rate"},
             {"screens", "Bottom screen", "Bottom screen"}, {"app", "Theme", "Theme", "Home view", "Home"}};
 
     /** A longer value is a sentence about its row (what it does, what to pick), not what it is set to */
