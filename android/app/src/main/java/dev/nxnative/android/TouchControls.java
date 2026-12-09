@@ -31,12 +31,13 @@ import dev.peanuts.touch.ControllerSettings;
 import dev.peanuts.touch.ControlsDoc;
 import dev.peanuts.touch.Defaults;
 import dev.peanuts.touch.EditorModel;
+import dev.peanuts.touch.GameLayouts;
 import dev.peanuts.touch.LegacyLayout;
 
 /**
  * The on-screen controls over the game's SurfaceView: a virtual Pro Controller drawn by the launcher and driven by the host. The view places each control from the
  * player's layout (ControlsDoc, pref "layout": one list of controls per screen shape, each with its centre, size and whether it is shown; a shape without one takes the
- * default, Defaults), hands the layout to the host (nxhost_touch_controls_set) and passes every touch on (nxhost_input_touch); the host decides what each touch
+ * default, Defaults; in a game, the game's own for a shape it has one for, pref "layout@<title ID>", GameLayouts), hands the layout to the host (nxhost_touch_controls_set) and passes every touch on (nxhost_input_touch); the host decides what each touch
  * drives, a control (its buttons and sticks go to the game as the handheld controller, dm_input_set) or the game's touchscreen, so a touch on a control never reaches the
  * touchscreen. The view reads back what each control holds to draw it and to give a haptic tick on each press.
  * The small button at the top centre (faint, its touch area larger than its drawing) shows or hides the controls; holding it opens the in-game panel. Settings ›
@@ -79,6 +80,10 @@ final class TouchControls extends View {
     private String prof;
     private String layoutRead;   // the "layout" pref as last read or written (refreshPrefs: another process changed it)
     private ControlsDoc doc = new ControlsDoc();
+    // In a game (setGame): its own layout (null while it has none) in its pref; forGame: the editor edits it (This game) rather than all games' (All games)
+    private String gameKey;
+    private ControlsDoc game;
+    private boolean forGame;
     private List<ControlsDoc.Control> list = new ArrayList<>();   // this screen's controls as drawn now
     private boolean placed;   // placed by the player (or moved over from the groups): kept where they are; the default is pushed apart where it overlaps
     private String source = "";   // for the log
@@ -108,9 +113,9 @@ final class TouchControls extends View {
     private int dragI = -1, dragId = -1, pinchId = -1;   // dragI: a control (its index in the editor's list), PICTURE for the picture
     private boolean moved, sliding;
     private float downX, downY, startX, startY, lastX, lastY, pinchD0, pinchS0;
-    private final RectF[] tool = new RectF[8];   // the editor's buttons along the top
-    private static final String[] TOOL = {"Undo", "Grid", "Buttons", "Top", "Centre", "Bottom", "Reset", "Done"};
-    private static final int T_UNDO = 0, T_GRID = 1, T_BUTTONS = 2, T_TOP = 3, T_RESET = 6, T_DONE = 7;
+    private final RectF[] tool = new RectF[9];   // the editor's buttons along the top (This game / All games only in a game)
+    private static final String[] TOOL = {"This game", "Undo", "Grid", "Buttons", "Top", "Centre", "Bottom", "Reset", "Done"};
+    private static final int T_SCOPE = 0, T_UNDO = 1, T_GRID = 2, T_BUTTONS = 3, T_TOP = 4, T_RESET = 7, T_DONE = 8;
     private final RectF bar = new RectF(), slider = new RectF();   // the control bar of the control tapped (editor.selected)
     private final RectF[] barBtn = new RectF[6];
     private static final String[] BAR = {"−", "+", "Hide", "Reset", "Cancel", "OK"};
@@ -165,7 +170,8 @@ final class TouchControls extends View {
         float scaleBefore = scale;
         boolean fitBefore = fit;
         readPrefs();
-        boolean layoutChanged = prof != null && !java.util.Objects.equals(prefs().getString("layout", null), layoutRead);
+        boolean layoutChanged = prof != null && (!java.util.Objects.equals(prefs().getString("layout", null), layoutRead)
+                || gameKey != null && !java.util.Objects.equals(prefs().getString(gameKey, null), gameRead));   // the page may have reset this game's own
         if (layoutChanged) prof = null;   // as reload(): the layout read again
         if (layoutChanged || scale != scaleBefore || fit != fitBefore || !java.util.Arrays.equals(before, shiftValues(w2l()))) layout(getWidth(), getHeight());
         invalidate();
@@ -178,6 +184,9 @@ final class TouchControls extends View {
         for (int k = 0; k < 4; k++) v[k] = prefs().getFloat(ControllerSettings.shiftKey(ControllerSettings.SHIFTS[k], landscape), 0);
         return v;
     }
+
+    /** The game this view runs over (GameActivity, before its first layout): a screen it has its own layout for draws that one, and the editor edits it */
+    void setGame(String titleId) { gameKey = GameLayouts.key(titleId); prof = null; }
 
     private void note(String line) { if (host) Native.note(line); }
 
@@ -339,11 +348,14 @@ final class TouchControls extends View {
     }
 
     // ---- The player's layout, kept per screen shape ----
-    /** This screen's controls: the editor's while it is open, the player's, a layout moved in groups before (moved over once the picture is known), or the default */
+    /**
+     * This screen's controls: the editor's while it is open, the game's own, all games', a layout moved in groups before (moved over once the picture is known),
+     * or the default
+     */
     private List<ControlsDoc.Control> controls(int w, int h, float u) {
         if (editor != null) { placed = true; return editor.controls(); }
-        List<ControlsDoc.Control> cs = doc.screens.get(prof);
-        if (cs != null) { placed = true; source = "placed by the player"; return cs; }
+        List<ControlsDoc.Control> cs = GameLayouts.screen(game, doc, prof, gameKey != null && !(editing && !forGame));
+        if (cs != null) { placed = true; source = game != null && cs == game.screens.get(prof) ? "placed for this game" : "placed by the player"; return cs; }
         if (legacy != null) {
             placed = true; source = "moved in groups";
             cs = LegacyLayout.controls(w, h, u, scale, picX, legacy, detach);
@@ -359,16 +371,25 @@ final class TouchControls extends View {
         return Defaults.controls(w >= h, Defaults.band(h, unitSize(w, h)));
     }
 
-    /** The saved layout could not be read the last time it was read: its text is kept in the pref "layout.bak" and nothing writes over it but the player's own edit */
+    /** The saved layout for all games could not be read the last time it was read: its text is kept in the pref "layout.bak" and nothing writes over it but the
+     *  player's own edit */
     private boolean unreadable;
+    private String gameRead;   // the game's own layout pref as read (refreshPrefs)
 
-    private ControlsDoc readDoc() {
-        String s = prefs().getString("layout", null);
-        layoutRead = s;   // the "layout" pref as read; layout.bak below is another key
-        unreadable = false;
-        if (s == null) return new ControlsDoc();
+    /** A layout from its pref: all games' ("layout"; an empty one when never kept or unreadable) or a game's own ("layout@<title ID>"; null when it has none or
+     *  it cannot be read: the layout for all games is used) */
+    private ControlsDoc readDoc(String key) {
+        boolean all = key.equals(GameLayouts.ALL);
+        String s = prefs().getString(key, null);
+        if (all) { layoutRead = s; unreadable = false; }   // the "layout" pref as read; layout.bak below is another key
+        else gameRead = s;
+        if (s == null) return all ? new ControlsDoc() : null;
         try { return ControlsDoc.read(s); }
         catch (IllegalArgumentException e) {
+            if (!all) {
+                note("on-screen controls: the saved layout " + key + " cannot be read (" + e.getMessage() + "): the layout for all games is used");
+                return null;
+            }
             unreadable = true;
             String bak = prefs().getString("layout.bak", null);
             if (!s.equals(bak)) {   // a different unreadable text than the one kept: it is kept too, the one before moves to layout.bak2
@@ -381,18 +402,26 @@ final class TouchControls extends View {
         }
     }
 
-    /** This screen's controls into the layout, read again first so what another process kept for other screens stays */
+    /** This screen's controls into the layout for all games, read again first so what another process kept for other screens stays */
     private void saveScreen(List<ControlsDoc.Control> cs) {
-        ControlsDoc d = readDoc();
+        ControlsDoc d = readDoc(GameLayouts.ALL);
         d.screens.put(prof, ControlsDoc.copy(cs));
-        prefs().edit().putString("layout", d.write()).commit();   // commit: the game process may end right after (Stop)
+        prefs().edit().putString(GameLayouts.ALL, d.write()).commit();   // commit: the game process may end right after (Stop)
         doc = d;
         layoutRead = prefs().getString("layout", null);
     }
 
+    /** This screen's controls into the game's own layout (made on its first change, which starts from all games' layout), read again first as saveScreen */
+    private void saveGame(List<ControlsDoc.Control> cs) {
+        game = GameLayouts.with(readDoc(gameKey), prof, cs);
+        prefs().edit().putString(gameKey, game.write()).commit();
+        gameRead = prefs().getString(gameKey, null);
+    }
+
     private void load() {
         button = toggleButton(getContext());
-        doc = readDoc();
+        doc = readDoc(GameLayouts.ALL);
+        game = gameKey == null ? null : readDoc(gameKey);
         legacy = null;
         if (!doc.screens.containsKey(prof)) {   // the groups of the layout before: only a screen where one was moved or scaled is moved over
             float[][] g = new float[LegacyLayout.GROUPS][];
@@ -434,11 +463,30 @@ final class TouchControls extends View {
     void startEditLayout() {
         if (editing || prof == null) return;
         if (onEditStart != null) onEditStart.run();
+        forGame = gameKey != null;   // in a game: This game first
         editor = new EditorModel(start(), prefs().getBoolean("grid", ControllerSettings.GRID));
         editor.defaultBand = Defaults.band(getHeight(), unitSize());   // the default's band for this view (Fit to screen included)
         gridDp = prefs().getInt("grid_size", ControllerSettings.GRID_DP);
         editing = true; shown = true; gamepad = false;
-        note("on-screen controls: the layout editor is open (screen " + prof + ", " + source + ")");
+        note("on-screen controls: the layout editor is open (screen " + prof + ", " + source + ", editing " + scope() + ")");
+        relayout();
+    }
+
+    private String scope() { return forGame ? "this game's layout" : "the layout for all games"; }
+
+    /** This game / All games (the editor in a game): what was changed is kept, then the editor starts again from the other layout of this screen */
+    private void switchScope() {
+        editor.okBar(); saveEdits();
+        forGame = !forGame;
+        restartEditor();
+        note("on-screen controls: the editor edits " + scope() + " (screen " + prof + ")");
+    }
+
+    /** The editor starts again from what this screen draws now (its Undo with it): after This game / All games, or Reset › This game */
+    private void restartEditor() {
+        boolean grid = editor.grid;
+        editor = null; relayout();
+        editor = new EditorModel(start(), grid);
         relayout();
     }
 
@@ -458,14 +506,17 @@ final class TouchControls extends View {
     void endEditLayout() {
         editor.okBar();
         saveEdits();
-        note("on-screen controls: layout kept for screen " + prof + (editor.changed() ? "" : " (unchanged)"));
+        note("on-screen controls: " + scope() + " kept for screen " + prof + (editor.changed() ? "" : " (unchanged)"));
         editing = false; editor = null; dragI = -1; dragId = -1; pinchId = -1; sliding = false;
         relayout();
         if (onEditEnd != null) onEditEnd.run();
     }
 
-    /** The editor's controls into the layout, once anything was changed */
-    private void saveEdits() { if (editor != null && editor.changed()) saveScreen(editor.controls()); }
+    /** The editor's controls into the layout it edits (This game: the game's own; All games, or no game: all games'), once anything was changed */
+    private void saveEdits() {
+        if (editor == null || !editor.changed()) return;
+        if (forGame && gameKey != null) saveGame(editor.controls()); else saveScreen(editor.controls());
+    }
 
     /** Pixels per layout unit at size 1: the overall size, and with Fit to screen on a short screen (under 340 units high) everything shrinks with it */
     private float unitSize() { return unitSize(getWidth(), getHeight()); }
@@ -480,7 +531,19 @@ final class TouchControls extends View {
         for (int i = 0; i < at[2].length; i++) if (at[2][i] > 0) { editor.get(i).x = at[0][i] / w; editor.get(i).y = at[1][i] / h; }
         placeX = 0.5f; placeY = defY();
         relayout(); savePicture(); saveEdits();
-        note("on-screen controls: screen " + prof + " reset to the default");
+        note("on-screen controls: screen " + prof + " reset to the default (" + scope() + ")");
+    }
+
+    /** Reset › This game: the game's own controls for this screen go, so it draws the layout for all games again; the editor stays on This game */
+    private void resetGame() {
+        editor.okBar();
+        game = GameLayouts.without(readDoc(gameKey), prof);
+        SharedPreferences.Editor e = prefs().edit();
+        (game == null ? e.remove(gameKey) : e.putString(gameKey, game.write())).commit();   // only the game's own layout: nothing of all games' or the old keys
+        gameRead = prefs().getString(gameKey, null);
+        forGame = true;
+        restartEditor();
+        note("on-screen controls: screen " + prof + " draws the layout for all games again in this game");
     }
 
     /** The picture's position on this screen (the in-game panel's Picture rows): Top / Centre / Bottom of the free space */
@@ -636,13 +699,20 @@ final class TouchControls extends View {
 
     private void toolTap(int k) {
         if (haptics) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-        if (k == T_UNDO) { if (editor.undo()) { relayout(); saveEdits(); } }
+        if (k == T_SCOPE) switchScope();
+        else if (k == T_UNDO) { if (editor.undo()) { relayout(); saveEdits(); } }
         else if (k == T_GRID) { editor.grid = !editor.grid; prefs().edit().putBoolean("grid", editor.grid).commit(); }
         else if (k == T_BUTTONS) buttonsDialog(null);
         else if (k < T_RESET) { placeY = (k - T_TOP) * 0.5f; relayout(); savePicture(); }
         else if (k == T_RESET) {
-            if (getContext() instanceof Activity)
+            if (!(getContext() instanceof Activity)) return;
+            if (gameKey == null)
                 Ui.confirmDanger((Activity) getContext(), "Reset the layout?", "Every control on this screen goes back to its default place and size. The picture goes back to its default place.", "Reset", this::resetLayout);
+            else new PadFocus.Builder(getContext()).setTitle("Reset the layout?")   // in a game: which layout
+                    .setMessage("This game: this screen goes back to the layout for all games.\n\nAll games: the layout for all games goes back to the default on this screen, and the picture to its default place. Games with their own layout keep it.")
+                    .setNeutralButton("This game", (d, b) -> resetGame())
+                    .setPositiveButton("All games", (d, b) -> { if (forGame) switchScope(); resetLayout(); })
+                    .setNegativeButton("Cancel", null).show();
         } else endEditLayout();
         invalidate();
     }
@@ -819,15 +889,17 @@ final class TouchControls extends View {
         if (editor.barOpen()) hintY = drawBar(c, u);
         else {
             float m = 14 * u, gap = 8 * u, bh = 34 * u;
-            int per = TOOL.length;
+            int first = gameKey != null ? T_SCOPE : T_UNDO, count = TOOL.length - first, per = count;   // This game / All games only in a game
+            if (first > T_SCOPE) tool[T_SCOPE] = null;
             while (per > 1 && per * 64 * u + (per - 1) * gap > w - 2 * m) per = (per + 1) / 2;   // in rows on a narrow screen
             float bw = Math.min(74 * u, (w - 2 * m - (per - 1) * gap) / per), x0 = (w - (per * bw + (per - 1) * gap)) / 2;
-            for (int k = 0; k < TOOL.length; k++) {
+            for (int k = first; k < TOOL.length; k++) {
                 if (tool[k] == null) tool[k] = new RectF();
-                float x = x0 + (k % per) * (bw + gap), y = m + (k / per) * (bh + gap);
+                int at = k - first;
+                float x = x0 + (at % per) * (bw + gap), y = m + (at / per) * (bh + gap);
                 tool[k].set(x, y, x + bw, y + bh);
-                boolean cur = k >= T_TOP && k < T_RESET && Math.abs(placeY - (k - T_TOP) * 0.5f) < 0.01f || k == T_GRID && editor.grid;
-                drawButton(c, tool[k], TOOL[k], k == T_DONE ? 2 : cur ? 1 : k == T_UNDO && !editor.canUndo() ? 3 : 0, u);
+                boolean cur = k >= T_TOP && k < T_RESET && Math.abs(placeY - (k - T_TOP) * 0.5f) < 0.01f || k == T_GRID && editor.grid || k == T_SCOPE && forGame;
+                drawButton(c, tool[k], k == T_SCOPE && !forGame ? "All games" : TOOL[k], k == T_DONE ? 2 : cur ? 1 : k == T_UNDO && !editor.canUndo() ? 3 : 0, u);
             }
             hintY = tool[TOOL.length - 1].bottom + 22 * u;
         }

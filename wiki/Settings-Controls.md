@@ -10,7 +10,8 @@ How you play: the on-screen controls, a controller, rumble, button mapping and m
 
 - **Preview** at the top: the layout a game gets on this screen, in landscape. Touch it to try: the control under your finger lights up, a stick's knob follows it.
 - **Layout**
-  - **Edit layout**: opens the layout editor without a game, full screen over a dark sample picture (below). The layout is for all games.
+  - **Edit layout**: opens the layout editor without a game, full screen over a dark sample picture (below). The layout is for all games. A game's own layout is edited in the game.
+  - **Games with their own layout**: how many games have a layout of their own, or **None**. A tap lists them by name. Pick one to reset it (asks first): that game uses the layout for all games again.
   - **Buttons shown**: how many controls show, for example **15 of 17**. A tap lists every control with a switch, and **Show all**. Home and Capture are off.
 - **Show**
   - **Show**: **Auto** (default) hides the controls while a controller is connected and brings them back when it disconnects, **On** shows them with a controller too, **Off** never shows them.
@@ -36,9 +37,11 @@ In a game, the quick menu (Controls tab) keeps **Show** (Auto, On, Off), **Opaci
 - Drag a control to move it. Put a second finger down to resize it.
 - Tap a control for its bar: **Size** (0.5× to 4.0×), **Hide**, **Reset** (its default place and size), **Cancel** (puts back what you changed in the bar) and **OK**.
 - The control you hold or tapped has a yellow ring. The dashed circle around it is the area a touch reaches it in.
-- Along the top: **Undo**, **Grid** (a dragged control snaps to the grid of **Grid size**), **Buttons** (a switch for each control, and **Show all**), **Top**, **Centre** and **Bottom** for the picture, **Reset** (asks first: every control back to its default) and **Done**. Back is the same as **Done**.
+- Along the top: in a game **This game** / **All games** (below), **Undo**, **Grid** (a dragged control snaps to the grid of **Grid size**), **Buttons** (a switch for each control, and **Show all**), **Top**, **Centre** and **Bottom** for the picture, **Reset** (asks first: every control back to its default) and **Done**. Back is the same as **Done**.
 - Each change is kept at once. The layout is kept per screen shape, so a foldable keeps one layout per screen, and landscape and portrait have their own. Without a game the editor takes the shape a game's window gets (landscape on a phone).
 - Spacing and offset still apply while you edit, so you see the controls where you play with them.
+
+**A layout for each game.** In a game the editor starts on **This game**: what you change is kept for that game only. Its first change on a screen starts from the layout for all games there, and the layout for all games stays as it was. A tap on **This game** switches to **All games**, which changes the layout every game without its own uses; a tap on **All games** switches back. A screen the game has no layout of its own for uses the layout for all games. In a game, **Reset** asks which: **This game** (this screen goes back to the layout for all games) or **All games** (the layout for all games goes back to the default on this screen, and the picture to its default place; games with their own layout keep it). The picture's place is the same for every game.
 
 **What to expect after an update:** a screen where you moved the controls before keeps every control where it was, at the size it had. A screen where you never moved them gets the new default places: the left stick on the left with the D-pad below and inward, A B X Y on the right with the right stick below and inward, ZL, L and L3 up the left edge, ZR, R and R3 up the right edge, - and + in the bottom corners. Portrait has its own default under the picture.
 

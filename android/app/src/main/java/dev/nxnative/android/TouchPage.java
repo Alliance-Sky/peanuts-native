@@ -13,13 +13,14 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 
 import dev.peanuts.touch.ControllerSettings;
+import dev.peanuts.touch.GameLayouts;
 import dev.peanuts.ui.Icons;
 import dev.peanuts.ui.PUi;
 
 /**
  * Settings › Controls › On-screen controller: a preview of the layout a game gets on this screen (TouchControls.withoutHost, laid out for the game's
- * landscape window and drawn smaller; a touch lights the control), then the rows. Layout: Edit layout (TouchEditor, the editor without a game) and Buttons
- * shown. Show: Auto / On / Off and the show / hide button. Look: Size, Opacity, Fit to screen, Spacing and offset (for landscape and portrait). Feel: Vibrate
+ * landscape window and drawn smaller; a touch lights the control), then the rows. Layout: Edit layout (TouchEditor, the editor without a game: the layout for
+ * all games), Games with their own layout (each one's pref "layout@<title ID>", GameLayouts; opening one resets it) and Buttons shown. Show: Auto / On / Off and the show / hide button. Look: Size, Opacity, Fit to screen, Spacing and offset (for landscape and portrait). Feel: Vibrate
  * on press. Editor: Snap to grid and Grid size. Every row is kept at once in the touch_controls prefs, for every game (commit: a game's process reads them);
  * the defaults are ControllerSettings'. The in-game quick menu keeps Show, Opacity, Size and Edit layout (TouchControls.controlRows).
  */
@@ -29,7 +30,7 @@ public final class TouchPage extends Activity {
             {"Offset across", "Left", "Right"}, {"Offset up and down", "Up", "Down"}};
 
     private TouchControls preview;
-    private PUi.Setting shownRow;
+    private PUi.Setting shownRow, gamesRow;
     private int gameW, gameH;   // the game's window in landscape: the preview lays the controls out for it, then draws them smaller
 
     static void open(Activity a) { a.startActivity(new Intent(a, TouchPage.class)); }
@@ -48,7 +49,9 @@ public final class TouchPage extends Activity {
         PUi.add(content, PUi.small(this, "Preview. Touch it to try."), 6);
 
         LinearLayout layout = card(content, "Layout");
-        layout.addView(row("touch-controls", "Edit layout", "For all games", v -> { if (!oldLayoutWaits()) TouchEditor.open(this); }).chevron(this).view);
+        layout.addView(row("touch-controls", "Edit layout", "For all games. A game's own layout is edited in the game.", v -> { if (!oldLayoutWaits()) TouchEditor.open(this); }).chevron(this).view);
+        gamesRow = row("game", "Games with their own layout", null, v -> games()).chevron(this);
+        layout.addView(gamesRow.view);
         shownRow = row("buttons", "Buttons shown", null, v -> { if (!oldLayoutWaits()) preview.buttons(() -> {}); }).chevron(this);
         layout.addView(shownRow.view);
 
@@ -97,6 +100,28 @@ public final class TouchPage extends Activity {
     @Override protected void onResume() {
         super.onResume();
         preview.reload();   // back from the editor: its changes
+        gamesRow.value(gamesLabel(GameLayouts.games(prefs().getAll()).size()));   // a game may have made its own since
+    }
+
+    /** Games with their own layout's value: how many */
+    private static String gamesLabel(int n) { return n == 0 ? "None" : n == 1 ? "1 game" : n + " games"; }
+
+    /** Games with their own layout: each by name; open one to reset it, so it uses the layout for all games again */
+    private void games() {
+        java.util.List<String> ids = new java.util.ArrayList<>(GameLayouts.games(prefs().getAll()));
+        if (ids.isEmpty()) {
+            new PadFocus.Builder(this).setTitle("Games with their own layout")
+                    .setMessage("None yet. In a game, Edit layout changes that game's own layout first.").setPositiveButton("OK", null).show();
+            return;
+        }
+        String[] names = new String[ids.size()];
+        for (int k = 0; k < names.length; k++) names[k] = dev.peanuts.build.BuildLogShare.gameName(this, ids.get(k));
+        new PadFocus.Builder(this).setTitle("Games with their own layout")
+                .setItems(names, (d, k) -> Ui.confirmDanger(this, "Reset " + names[k] + "'s layout?", "It uses the layout for all games again.", "Reset", () -> {
+                    prefs().edit().remove(GameLayouts.key(ids.get(k))).commit();   // only that game's own layout
+                    gamesRow.value(gamesLabel(GameLayouts.games(prefs().getAll()).size()));
+                }))
+                .setNegativeButton("Close", null).show();
     }
 
     /** Reset the controls: the Look and Feel rows back to ControllerSettings' defaults (their prefs removed), the layout untouched; the page is built again to show them */
