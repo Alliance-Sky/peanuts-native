@@ -24,7 +24,6 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
@@ -521,7 +520,7 @@ public final class ControllersActivity extends Activity implements InputManager.
         for (InputDevice s : slots) if (s != null) ds.add(s);
         String[] names = new String[ds.size()];
         for (int i = 0; i < names.length; i++) names[i] = name(ds.get(i));
-        ControllersBridge.dialog(this).setTitle("Player 1").setItems(names, (x, w) -> {
+        new dev.peanuts.ui.Sheet(this).setTitle("Player 1").setItems(names, (x, w) -> {
             ControllersBridge.padFirst(this, ds.get(w).getDescriptor());   // as the in-game panel's Player 1
             scan(); player = 0; render();
         }).setNegativeButton("Cancel", null).show();
@@ -533,20 +532,12 @@ public final class ControllersActivity extends Activity implements InputManager.
         box.setOrientation(LinearLayout.VERTICAL);
         box.addView(PUi.small(this, "How strongly this controller rumbles in games. Pick one to feel it."));
         PUi.add(box, new PUi.Segmented(this, PadSetup.RUMBLE_NAMES, s.rumble, i -> { PadSetup t = PadPrefs.get(this, d); t.rumble = i; PadPrefs.put(this, d, t); test(d, i); }), 10);
-        sheet("Rumble", box).setPositiveButton("Done", (x, w) -> render()).setOnCancelListener(x -> render()).show();
+        PUi.sheet(this, "Rumble", box).setPositiveButton("Done", (x, w) -> render()).setOnCancelListener(x -> render()).show();
     }
 
     private void test(InputDevice d, int level) {
         Vibrator v = vibrator(d);
         if (v != null && level > 0) v.vibrate(VibrationEffect.createOneShot(250, Math.min(255, Math.round(170 * PadSetup.RUMBLE[level]))));
-    }
-
-    private android.app.AlertDialog.Builder sheet(String title, View box) {
-        ScrollView sv = new ScrollView(this);
-        int p = PUi.dp(this, 20);
-        box.setPadding(p, PUi.dp(this, 4), p, PUi.dp(this, 8));
-        sv.addView(box);
-        return ControllersBridge.dialog(this).setTitle(title).setView(sv);
     }
 
     // ---- Buttons: which button of the controller presses which Switch button ----

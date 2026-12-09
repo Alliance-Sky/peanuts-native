@@ -1,6 +1,5 @@
 package dev.nxnative.android;
 
-import android.app.AlertDialog;
 import android.content.Context;
 import android.view.Window;
 
@@ -10,9 +9,6 @@ public final class ControllersBridge {
 
     /** Settings' focus frame for a controller on every focused view of the window */
     public static void watch(Window w) { PadFocus.watch(w); }
-
-    /** A dialog that works with a controller: B cancels, the focus frame shows */
-    public static AlertDialog.Builder dialog(Context c) { return new PadFocus.Builder(c); }
 
     /** Rumble in every game (a game can still turn it off for itself) */
     public static boolean rumble(Context c) { return Prefs.rumble(c); }
