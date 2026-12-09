@@ -279,7 +279,7 @@ public final class TouchColors extends Activity {
                 + "The colors, other screens and games with their own layout stay." + left, "Use it", () -> {
             prefs().edit().putString(GameLayouts.ALL, file.write()).commit();
             fill();
-            android.widget.Toast.makeText(this, "RetroArch layout taken over", android.widget.Toast.LENGTH_SHORT).show();
+            dev.peanuts.ui.Toasts.makeText(this, "RetroArch layout taken over", android.widget.Toast.LENGTH_SHORT).show();
         });
     }
 
