@@ -108,6 +108,12 @@ class Wiring(unittest.TestCase):
         # the look stays in the layout for all games, its size and opacity in their own prefs; an import is read and checked before anything is kept
         self.assertIn('prefs().edit().putString(GameLayouts.ALL, d.write()).commit();', page)
         self.assertLess(page.index('d = ControlsDoc.read('), page.index('e.putString(GameLayouts.ALL, file.write()).commit();'))
+        # Export always writes our format as .pnc; Import takes a .pnc (or an earlier .json) or a RetroArch overlay, turned into our controls before anything is kept
+        self.assertIn('.putExtra(Intent.EXTRA_TITLE, layout(this).name + ".pnc"), EXPORT)', page)
+        self.assertNotIn('".json"', page)
+        self.assertIn('if (dev.peanuts.touch.OverlayImport.looksLike(text)) { overlay(text); return; }', page)
+        self.assertIn('ControlsDoc file = ControlsDoc.read(d.write());   // checked as a file of ours is', page)
+        self.assertLess(page.index('ControlsDoc file = ControlsDoc.read(d.write());'), page.index('prefs().edit().putString(GameLayouts.ALL, file.write()).commit();'))
         self.assertIn('android:name=".TouchColors"', (ROOT / 'android/app/src/main/AndroidManifest.xml').read_text(encoding='utf-8'))
 
     def test_hide_like_the_settings_say(self):
@@ -155,7 +161,7 @@ class TouchJvm(unittest.TestCase):
             src = [str(p) for p in sorted(TOUCH.glob('*.java'))] + [str(JSON)] + [str(p) for p in sorted(TESTS.glob('*.java'))]
             c = subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', d, *src], capture_output=True, text=True)
             self.assertEqual(c.returncode, 0, c.stderr)
-            for name, args in (('ControlsDocJvmTest', []), ('LegacyLayoutJvmTest', [str(SNAPSHOTS)]), ('EditorModelJvmTest', []), ('ControllerSettingsJvmTest', []), ('GameLayoutsJvmTest', []), ('ColorsJvmTest', []), ('AutoHideJvmTest', [])):
+            for name, args in (('ControlsDocJvmTest', []), ('LegacyLayoutJvmTest', [str(SNAPSHOTS)]), ('EditorModelJvmTest', []), ('ControllerSettingsJvmTest', []), ('GameLayoutsJvmTest', []), ('ColorsJvmTest', []), ('AutoHideJvmTest', []), ('OverlayImportJvmTest', [])):
                 with self.subTest(name):
                     r = subprocess.run(['java', '-cp', d, 'dev.peanuts.touch.' + name, *args], capture_output=True, text=True)
                     self.assertEqual(r.returncode, 0, r.stderr)
