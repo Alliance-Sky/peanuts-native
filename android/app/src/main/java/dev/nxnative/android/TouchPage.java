@@ -46,7 +46,8 @@ public final class TouchPage extends Activity {
         LinearLayout content = PUi.page(this, frame, 900);
         content.addView(PUi.header(this, PUi.back(this, v -> finish()), "On-screen controller", null));
         PUi.add(content, previewBox(), 8);
-        PUi.add(content, PUi.small(this, "Preview. Touch it to try."), 6);
+        preview.onTap = () -> { if (!oldLayoutWaits()) TouchEditor.open(this); };   // full screen: edit, or Try the controls there
+        PUi.add(content, PUi.small(this, "Tap the preview to edit and try the controls full screen."), 6);
 
         LinearLayout layout = card(content, "Layout");
         layout.addView(row("touch-controls", "Edit layout", "For all games. A game's own layout is edited in the game.", v -> { if (!oldLayoutWaits()) TouchEditor.open(this); }).chevron(this).view);

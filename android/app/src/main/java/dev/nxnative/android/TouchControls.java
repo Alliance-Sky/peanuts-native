@@ -116,6 +116,10 @@ final class TouchControls extends View {
     private final RectF[] tool = new RectF[9];   // the editor's buttons along the top (This game / All games only in a game)
     private static final String[] TOOL = {"This game", "Undo", "Grid", "Buttons", "Top", "Centre", "Bottom", "Reset", "Done"};
     private static final int T_SCOPE = 0, T_UNDO = 1, T_GRID = 2, T_BUTTONS = 3, T_TOP = 4, T_RESET = 7, T_DONE = 8;
+    // Settings' full-screen editor (no game): Try, the top bar's first button there, lets the controls be pressed and lit instead of moved
+    private boolean trying;
+    /** Run when the preview (no game, no editor) is tapped: Settings' page opens the full-screen editor */
+    Runnable onTap;
     private final RectF bar = new RectF(), slider = new RectF();   // the control bar of the control tapped (editor.selected)
     private final RectF[] barBtn = new RectF[6];
     private static final String[] BAR = {"−", "+", "Hide", "Reset", "Cancel", "OK"};
@@ -567,6 +571,16 @@ final class TouchControls extends View {
 
     // ---- The editor's touches ----
     private boolean editTouch(MotionEvent e) {
+        if (trying) {   // Try: the controls light as fingers press them; only the top bar's buttons work
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN)
+                for (int k = 0; k < tool.length; k++) if (tool[k] != null && tool[k].contains(e.getX(), e.getY())) { toolTap(k); return true; }
+            long before = 0; for (int k = 0; k < n; k++) before |= pressed[k];
+            light(e);
+            long now = 0; for (int k = 0; k < n; k++) now |= pressed[k];
+            if ((now & ~before) != 0 && haptics) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            invalidate();
+            return true;
+        }
         int act = e.getActionMasked(), i = e.getActionIndex(), id = e.getPointerId(i);
         float x = e.getX(i), y = e.getY(i);
         int w = getWidth(), h = getHeight();
@@ -699,7 +713,9 @@ final class TouchControls extends View {
 
     private void toolTap(int k) {
         if (haptics) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-        if (k == T_SCOPE) switchScope();
+        if (k == T_SCOPE && gameKey == null) {   // Settings' editor: Try, and back to moving
+            trying = !trying; editor.okBar(); Arrays.fill(pressed, 0); Arrays.fill(sticks, 0);
+        } else if (k == T_SCOPE) switchScope();
         else if (k == T_UNDO) { if (editor.undo()) { relayout(); saveEdits(); } }
         else if (k == T_GRID) { editor.grid = !editor.grid; prefs().edit().putBoolean("grid", editor.grid).commit(); }
         else if (k == T_BUTTONS) buttonsDialog(null);
@@ -724,9 +740,10 @@ final class TouchControls extends View {
 
     @Override public boolean onTouchEvent(MotionEvent e) {
         if (editing) return editTouch(e);
-        if (!host) {   // Settings' preview: its page does not scroll while a finger is on it
+        if (!host) {   // Settings' preview: its page does not scroll while a finger is on it; a tap opens the editor full screen (onTap)
             if (e.getActionMasked() == MotionEvent.ACTION_DOWN && getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
             poll(e);
+            if (e.getActionMasked() == MotionEvent.ACTION_UP && onTap != null) onTap.run();
             return true;
         }
         int act = e.getActionMasked();
@@ -811,7 +828,14 @@ final class TouchControls extends View {
     private LinearGradient sample;   // without a host: the dark sample picture where the game's picture goes
 
     @Override protected void onDraw(Canvas c) {
-        if (sample != null) {
+        if (sample != null && editing) {   // Settings' full-screen editor: a dark grid of Grid size, and the picture's place outlined (drawEditor)
+            c.drawColor(Color.rgb(16, 17, 20));
+            float g = gridDp * getResources().getDisplayMetrics().density, sw0 = line.getStrokeWidth();
+            line.setColor(Color.argb(40, 255, 255, 255)); line.setStrokeWidth(1);
+            for (float gx = g; gx < getWidth(); gx += g) c.drawLine(gx, 0, gx, getHeight(), line);
+            for (float gy = g; gy < getHeight(); gy += g) c.drawLine(0, gy, getWidth(), gy, line);
+            line.setStrokeWidth(sw0);
+        } else if (sample != null) {
             c.drawColor(Color.BLACK);
             fill.setShader(sample); fill.setColor(Color.BLACK);
             c.drawRect(picX * getWidth(), picY * getHeight(), (picX + picW) * getWidth(), (picY + picH) * getHeight(), fill);
@@ -868,7 +892,7 @@ final class TouchControls extends View {
         rect.set(picX * w, picY * h, (picX + picW) * w, (picY + picH) * h);
         if (dragI == PICTURE && moved) { fill.setColor(Color.argb(50, 255, 210, 60)); c.drawRect(rect, fill); }
         c.drawRect(rect, line);
-        if (editor.grid) {   // the lines a dragged centre snaps to
+        if (editor.grid && host) {   // the lines a dragged centre snaps to (Settings' editor has them as its background)
             float g = gridDp * dp;
             line.setColor(Color.argb(36, 255, 255, 255)); line.setStrokeWidth(1);
             for (float gx = g; gx < w; gx += g) c.drawLine(gx, 0, gx, h, line);
@@ -876,7 +900,7 @@ final class TouchControls extends View {
             line.setStrokeWidth(sw);
         }
         // The control held or tapped: a yellow ring, and dashed the area a touch reaches it in (the host's: a stick 1.4 times its radius, the D-pad 1.3)
-        int s = dragI >= 0 ? dragI : editor.selected();
+        int s = trying ? -1 : dragI >= 0 ? dragI : editor.selected();
         for (int j = 0; j < n; j++) {
             if (src[j] != s) continue;
             float grab = kind[j] == STICK ? 1.4f : kind[j] == DPAD ? 1.3f : 1f;
@@ -889,7 +913,7 @@ final class TouchControls extends View {
         if (editor.barOpen()) hintY = drawBar(c, u);
         else {
             float m = 14 * u, gap = 8 * u, bh = 34 * u;
-            int first = gameKey != null ? T_SCOPE : T_UNDO, count = TOOL.length - first, per = count;   // This game / All games only in a game
+            int first = gameKey != null || !host ? T_SCOPE : T_UNDO, count = TOOL.length - first, per = count;   // This game / All games in a game, Try in Settings' editor
             if (first > T_SCOPE) tool[T_SCOPE] = null;
             while (per > 1 && per * 64 * u + (per - 1) * gap > w - 2 * m) per = (per + 1) / 2;   // in rows on a narrow screen
             float bw = Math.min(74 * u, (w - 2 * m - (per - 1) * gap) / per), x0 = (w - (per * bw + (per - 1) * gap)) / 2;
@@ -898,15 +922,17 @@ final class TouchControls extends View {
                 int at = k - first;
                 float x = x0 + (at % per) * (bw + gap), y = m + (at / per) * (bh + gap);
                 tool[k].set(x, y, x + bw, y + bh);
-                boolean cur = k >= T_TOP && k < T_RESET && Math.abs(placeY - (k - T_TOP) * 0.5f) < 0.01f || k == T_GRID && editor.grid || k == T_SCOPE && forGame;
-                drawButton(c, tool[k], k == T_SCOPE && !forGame ? "All games" : TOOL[k], k == T_DONE ? 2 : cur ? 1 : k == T_UNDO && !editor.canUndo() ? 3 : 0, u);
+                boolean cur = k >= T_TOP && k < T_RESET && Math.abs(placeY - (k - T_TOP) * 0.5f) < 0.01f || k == T_GRID && editor.grid || k == T_SCOPE && (gameKey != null ? forGame : trying);
+                String label = k != T_SCOPE ? TOOL[k] : gameKey == null ? "Try" : forGame ? "This game" : "All games";
+                drawButton(c, tool[k], label, k == T_DONE ? 2 : cur ? 1 : k == T_UNDO && !editor.canUndo() ? 3 : 0, u);
             }
             hintY = tool[TOOL.length - 1].bottom + 22 * u;
         }
         text.setTextSize(13 * u);
         text.setColor(Color.argb(230, 255, 255, 255));
         String hint = dragI >= 0 ? name(editor.get(dragI).id) + String.format(java.util.Locale.ROOT, ": %.1f×", editor.get(dragI).size)
-                : dragI == PICTURE ? "Picture: drag it into the black bars" : editor.barOpen() ? "" : "Drag a control to move it. Tap it for its size. Two fingers resize it.";
+                : dragI == PICTURE ? "Picture: drag it into the black bars" : editor.barOpen() ? "" : trying ? "Press the controls to try them. Tap Try again to move them."
+                : "Drag a control to move it. Tap it for its size. Two fingers resize it.";
         if (!hint.isEmpty() && hintY < h) c.drawText(hint, w / 2f, hintY, text);
     }
 

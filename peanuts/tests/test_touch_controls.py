@@ -68,6 +68,16 @@ class Wiring(unittest.TestCase):
         self.assertIn('f[6 * i] = kind[i]; f[6 * i + 1] = buttons[i]; f[6 * i + 2] = stick[i];', t)
         self.assertIn('f[6 * i + 3] = cx[i] / w; f[6 * i + 4] = cy[i] / h; f[6 * i + 5] = r[i] / h;', t)
 
+    def test_preview_opens_the_editor_full_screen_with_try(self):
+        t = VIEW.read_text(encoding='utf-8')
+        page = (VIEW.parent / 'TouchPage.java').read_text(encoding='utf-8')
+        # a tap on the preview opens Settings' editor full screen (after the move-over of an earlier layout, as Edit layout)
+        self.assertIn('preview.onTap = () -> { if (!oldLayoutWaits()) TouchEditor.open(this); };', page)
+        self.assertIn('if (e.getActionMasked() == MotionEvent.ACTION_UP && onTap != null) onTap.run();', t)
+        # there, Try (the first button without a game) lights the controls instead of moving them; a game keeps This game / All games there
+        self.assertIn('String label = k != T_SCOPE ? TOOL[k] : gameKey == null ? "Try" : forGame ? "This game" : "All games";', t)
+        self.assertIn('if (trying) {   // Try:', t)
+
     def test_snapshots_from_the_code_before(self):
         head = SNAPSHOTS.read_text(encoding='utf-8').splitlines()[0]
         self.assertIn('8f11b3190', head)

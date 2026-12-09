@@ -8,7 +8,7 @@ How you play: the on-screen controls, a controller, rumble, button mapping and m
 
 **Settings > Controls > On-screen controller** is a page of its own for the touch controls over the game. Everything on it is for every game and is kept at once.
 
-- **Preview** at the top: the layout a game gets on this screen, in landscape. Touch it to try: the control under your finger lights up, a stick's knob follows it.
+- **Preview** at the top: the layout a game gets on this screen, in landscape. Tap it to open the layout editor full screen over a dark grid (as **Edit layout** does). There **Try** (the first button along the top) lets you press the controls: each one lights up under your finger and a stick's knob follows it. Tap **Try** again to move them.
 - **Layout**
   - **Edit layout**: opens the layout editor without a game, full screen over a dark sample picture (below). The layout is for all games. A game's own layout is edited in the game.
   - **Games with their own layout**: how many games have a layout of their own, or **None**. A tap lists them by name. Pick one to reset it (asks first): that game uses the layout for all games again.
