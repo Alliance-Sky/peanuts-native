@@ -268,8 +268,23 @@ void nxhost_input_device_setup(int device, const char *map, float dz_left, float
     if (*bad) LOG("[RED] input: device %d's button map: \"%s\" is not <Android button>=<Switch button>: left out", device, bad);
 }
 
-// DM_TOUCH_LOG=1 (acceptance diagnostics, as hle_touch.c): each layout's controls and each change of what the on-screen controls hold, up to 500 lines
-static int touch_log(void) { static int on = -1; if (on < 0) on = getenv("DM_TOUCH_LOG") != NULL; return on; }
+// The launcher lays the controls out and sends the feel before the host's environment and log exist (Native.start): both are logged with the next touch.
+// DM_TOUCH_LOG=1 (acceptance diagnostics, as hle_touch.c), read at each use for that reason: the layout's controls and each change of what they hold, up to 500 lines
+static int touch_log(void) { return getenv("DM_TOUCH_LOG") != NULL; }
+static int g_feel_said, g_layout_said;   // under g_mu: logged since the last change
+static void log_said(void) {   // under g_mu
+    static const char *const how[3] = {"finger point", "contact area", "both"};
+    const nxin_touch *t = &g_touch;
+    if (!g_feel_said) LOG("input: on-screen controls feel: two buttons at once %d %%, D-pad diagonals %d %%, D-pad slide %s, %s, contact size %d %%",
+                          t->pair, t->diagonal, t->dpad_slide ? "on" : "off", how[t->method], t->contact);
+    g_feel_said = 1;
+    if (g_layout_said || !touch_log()) return;
+    g_layout_said = 1;
+    for (int i = 0; i < t->n; i++) {   // centres in the view (0..1), radius in view heights
+        const nxhost_touch_control *k = &t->c[i];
+        LOG("input: on-screen control %d: %s %#llx at %.4f %.4f radius %.4f", i, k->kind == NXT_STICK ? "stick" : k->kind == NXT_DPAD ? "D-pad" : "button", (unsigned long long)k->buttons, k->x, k->y, k->r);
+    }
+}
 static void log_hold(void) {   // under g_mu
     static uint64_t last; static int lines;
     uint64_t b; int32_t lx, ly, rx, ry; nxin_touch_pad(&g_touch, &b, &lx, &ly, &rx, &ry);
@@ -281,6 +296,7 @@ static void log_hold(void) {   // under g_mu
 void nxhost_input_touch2(int action, int id, float x, float y, float size) {
     pthread_mutex_lock(&g_mu); touch_once();
     if (g_held) { pthread_mutex_unlock(&g_mu); return; }
+    log_said();
     int r = nxin_touch_event2(&g_touch, action, id, x, y, size);
     if (r & 1) publish_touch_pad();
     if (r & 2) publish_fingers();
@@ -289,17 +305,13 @@ void nxhost_input_touch2(int action, int id, float x, float y, float size) {
 }
 void nxhost_input_touch(int action, int id, float x, float y) { nxhost_input_touch2(action, id, x, y, 0); }
 void nxhost_touch_tune(int pair, int diagonal, bool dpad_slide, int method, int contact) {
-    static const char *const how[3] = {"finger point", "contact area", "both"};
     pthread_mutex_lock(&g_mu); touch_once();
     const nxin_touch *t = &g_touch;
     int was[5] = {t->pair, t->diagonal, t->dpad_slide, t->method, t->contact};
     nxin_touch_tune(&g_touch, pair, diagonal, dpad_slide, method, contact);
     int now[5] = {t->pair, t->diagonal, t->dpad_slide, t->method, t->contact};
-    static int said;   // under g_mu: the first call and each change, not every layout
-    int say = !said || memcmp(was, now, sizeof was); said = 1;
+    if (memcmp(was, now, sizeof was)) g_feel_said = 0;
     pthread_mutex_unlock(&g_mu);
-    if (say)
-        LOG("input: on-screen controls feel: two buttons at once %d %%, D-pad diagonals %d %%, D-pad slide %s, %s, contact size %d %%", now[0], now[1], now[2] ? "on" : "off", how[now[3]], now[4]);
 }
 void nxhost_touch_layout(float vw, float vh, float px, float py, float pw, float ph) {
     pthread_mutex_lock(&g_mu); touch_once();
@@ -321,10 +333,7 @@ int nxhost_touch_controls_set(const nxhost_touch_control *c, int n) {
     int kept = 0, r = nxin_touch_set_layout(&g_touch, c, n, &kept);
     if (r & 1) publish_touch_pad();
     if (r & 2) publish_fingers();
-    for (int i = 0; touch_log() && i < kept; i++) {   // centres in the view (0..1), radius in view heights
-        const nxhost_touch_control *k = &g_touch.c[i];
-        LOG("input: on-screen control %d: %s %#llx at %.4f %.4f radius %.4f", i, k->kind == NXT_STICK ? "stick" : k->kind == NXT_DPAD ? "D-pad" : "button", (unsigned long long)k->buttons, k->x, k->y, k->r);
-    }
+    g_layout_said = 0;
     pthread_mutex_unlock(&g_mu);
     LOG("input: on-screen controls: %d, %s layout", kept, c && n > 0 ? "the launcher's" : "the default");
     return kept;
