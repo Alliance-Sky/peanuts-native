@@ -173,7 +173,7 @@ public final class ControllersActivity extends Activity implements InputManager.
     private void change() {
         String[] names = new String[pads.size()];
         for (int i = 0; i < names.length; i++) names[i] = PadPrefs.kind(pads.get(i)) == PadKind.HANDHELD ? deviceName() : pads.get(i).getName();
-        new android.app.AlertDialog.Builder(this).setTitle("Player 1").setItems(names, (x, w) -> {
+        new dev.peanuts.ui.Sheet(this).setTitle("Player 1").setItems(names, (x, w) -> {
             @SuppressWarnings("deprecation") int mode = Context.MODE_MULTI_PROCESS;
             getSharedPreferences("launcher", mode).edit().putString("pad_first", pads.get(w).getDescriptor()).commit();   // as the in-game panel's Player 1
             scan(); render();
