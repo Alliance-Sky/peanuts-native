@@ -64,6 +64,13 @@ public final class PadPrefs {
     public static String parts(Context c, InputDevice d) { String s = read(c, "parts:", d); return s == null ? "" : s; }
     public static void parts(Context c, InputDevice d, String s) { write(c, "parts:", d, s); }
 
+    /**
+     * When the Controllers page last went to the background without being closed (SystemClock.elapsedRealtime): the game, in its own process, then pauses on
+     * its return as after any trip to the background (GameActivity.controllersOpened)
+     */
+    public static void pageLeft(Context c) { of(c).edit().putLong("page_left", android.os.SystemClock.elapsedRealtime()).commit(); }
+    public static long pageLeftAt(Context c) { return of(c).getLong("page_left", 0); }
+
     /** Whether a device is a controller: gamepad buttons, or a joystick with a stick */
     public static boolean gamepad(InputDevice d) {
         if (d == null || d.isVirtual()) return false;

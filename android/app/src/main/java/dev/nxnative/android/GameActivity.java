@@ -1824,7 +1824,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         super.onStart();
         if (!started) return;
         // back from the background: stays suspended (4 before 2, so the host never lets it run in between) until the tap
-        boolean fromControllers = controllersOpen; controllersOpen = false;   // PEANUTS: back from the Controllers page the game menu opened: no pause
+        long ctlAt = controllersOpenAt; controllersOpenAt = 0;   // PEANUTS: back from the Controllers page the game menu opened: no pause, unless the page went to the background or it is long ago
+        boolean fromControllers = ctlAt > 0 && android.os.SystemClock.elapsedRealtime() - ctlAt < CONTROLLERS_NO_PAUSE_MS && dev.peanuts.controllers.PadPrefs.pageLeftAt(this) < ctlAt;
         if (stopped && !paused && !fromControllers && Prefs.pauseOnReturn(this, titleId()) && !getIntent().getBooleanExtra("no_pause", false) && !dev.peanuts.local.LocalStart.active()) {   // PEANUTS: not in a local room (LocalStart)
             paused = true; Native.lifecycle(4);
             if (!controls.editing()) pausedView.setVisibility(View.VISIBLE);   // the layout editor stays usable; its Done shows Paused (onEditEnd)
@@ -1854,8 +1855,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     }
     private boolean resumedNow;
     /** The game menu opened the Controllers page (InGamePanel): the return from it is no trip to the background that pause-on-return is for, once */
-    private boolean controllersOpen;
-    void controllersOpened() { controllersOpen = true; }
+    private long controllersOpenAt;   // SystemClock.elapsedRealtime, 0 for none
+    private static final long CONTROLLERS_NO_PAUSE_MS = 10 * 60 * 1000L;
+    void controllersOpened() { controllersOpenAt = android.os.SystemClock.elapsedRealtime(); }
     /** Each player's controller (device id, -1 for none or the on-screen controls), for the Controllers page opened over the game */
     int[] playerDevices() {
         int[] by = new int[8];

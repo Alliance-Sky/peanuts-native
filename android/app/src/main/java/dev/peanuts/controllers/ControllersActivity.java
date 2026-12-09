@@ -143,6 +143,7 @@ public final class ControllersActivity extends Activity implements InputManager.
     }
 
     @Override protected void onStop() {
+        if (!isFinishing() && !isChangingConfigurations()) PadPrefs.pageLeft(this);   // to the background (Home, another app): the game it was opened over pauses on its return as usual
         im.unregisterInputDeviceListener(this);
         dm.unregisterDisplayListener(this);
         bottom.stop();

@@ -36,6 +36,10 @@ class Source(unittest.TestCase):
         self.assertIn('((GameActivity) a).controllersOpened();', panel, 'the menu closes first, and the return from the page does not pause the game')
         game = (NX / 'GameActivity.java').read_text(encoding='utf-8')
         self.assertIn('if (stopped && !paused && !fromControllers && Prefs.pauseOnReturn(', game)
+        self.assertIn('android.os.SystemClock.elapsedRealtime() - ctlAt < CONTROLLERS_NO_PAUSE_MS && dev.peanuts.controllers.PadPrefs.pageLeftAt(this) < ctlAt', game,
+                      'not after the page went to the background, nor long after it opened')
+        self.assertIn('if (!isFinishing() && !isChangingConfigurations()) PadPrefs.pageLeft(this);', PAGE.read_text(encoding='utf-8'),
+                      'the page says when it went to the background (the game runs in another process)')
 
     def test_menus_take_each_controllers_own_a_and_b(self):
         panel = (NX / 'InGamePanel.java').read_text(encoding='utf-8')
