@@ -223,7 +223,7 @@ public final class TouchColors extends Activity {
         try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
             if (out == null) throw new java.io.IOException("no stream");
             out.write(text.getBytes(StandardCharsets.UTF_8));
-            android.widget.Toast.makeText(this, "Layout and colors exported", android.widget.Toast.LENGTH_SHORT).show();
+            dev.peanuts.ui.Toasts.makeText(this, "Layout and colors exported", android.widget.Toast.LENGTH_SHORT).show();   // the theme's note, as every screen
         } catch (java.io.IOException | SecurityException e) {
             android.util.Log.w("nxnative", "on-screen controls: export failed: " + e);
             failed("The file was not written", "Your layout and colors are as they were. Pick another place and try again.");
@@ -257,7 +257,7 @@ public final class TouchColors extends Activity {
             file.look.opacity = Float.NaN; file.look.size = Float.NaN;   // kept in their own prefs
             e.putString(GameLayouts.ALL, file.write()).commit();
             fill();
-            android.widget.Toast.makeText(this, "Layout and colors imported", android.widget.Toast.LENGTH_SHORT).show();
+            dev.peanuts.ui.Toasts.makeText(this, "Layout and colors imported", android.widget.Toast.LENGTH_SHORT).show();
         });
     }
 
