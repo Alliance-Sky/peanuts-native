@@ -66,6 +66,7 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 | `build` → `game` | frame step floor 2 → 1 vsync, and its frame step | frame rate | blocked: frame-step stubs have no function-matched form yet | judgement | 1 | [Paper Mario: The Thousand-Year Door](../../dm/games/0100ECD018EBE000/README.md) | the game's own clock floor and step |
 | `build` → `game` | Grezzo's frame controller least and most extra vsyncs behind a fixed global (Link's Awakening) | frame rate | blocked: one build on hand | checked: main 909e904af78ac1b8 (1.1.0), where the row was found; another project describes the same bytes for 1.0.1 | 1 | [The Legend of Zelda: Link's Awakening](../../dm/games/01006BB00C6F0000/README.md) | the game's own frame controller: its clamp to the two bytes and the game manager's pointer are plain code a function fingerprint could find |
 | `build` → `game` | Grezzo's frame governor enable and last-frame-slow bytes at a fixed address (Echoes of Wisdom) | frame rate | blocked: one build on hand | checked: main 9f221e1afa65ba54 (1.1.0), where the row was found | 1 | [The Legend of Zelda: Echoes of Wisdom](../../dm/games/01008CF01BAAC000/README.md) | the game's own frame governor, rewritten since Link's Awakening (no least and most bytes): the game manager is a static object the frame task's code names, which a function fingerprint could find |
+| `build` → `game` | party-follower 30 Hz history/Blueprint throttle fix (2 cuts + 4 stubs) | frame rate | blocked: helper stubs have no function-matched form yet | judgement | 1 | [OCTOPATH TRAVELER](../../dm/games/010057D006492000/README.md) | AKSPartyManager::Tick, history lookup offsets, and KSPartyCharacter::UpdateFollow Blueprint throttle are hardcoded to 30 Hz |
 | `build` → `game` | step four opening stadium crowd texture tracks | rendering | blocked: one build checked. Other stadium scenes use other tracks | checked: Sword 1.3.2 main on AYN Thor, Turnip 27.0.0-R2 at 60 fps and Game owned 30 | 1 | [Pokémon Sword](../../dm/games/0100ABF008968000/README.md) | the opening uses discrete atlas rows, and its float sampler blends between them at 60 fps |
 | `build` → `game` | the base clock uses the host frame step | frame rate | blocked: frame-step stubs have no function-matched form yet | judgement | 1 | [Paper Mario: The Origami King](../../dm/games/0100A3900C3E2000/README.md) | the native clock clamps the step to at least two vsyncs |
 | `build` → unreviewed | 60 fps: bypass UEngine::bUseFixedFrameRate (bit 6 of [GEngine+0x9c4]) in engine tick and battle step | frame rate | unreviewed | checked: v0 main (764daf48e0d3500e369c1baffa5159d6): all 11 bit-6 checks on [GEngine+0x9c4] verified on Android (60 fps at 1.00x battle clock speed) | 1 | [DRAGON BALL: Sparking! ZERO](../../dm/games/010035F022078000/README.md) | DefaultEngine.ini enables bUseFixedFrameRate=True with FixedFrameRate=30.0; bypassing all 11 bit-6 checks routes both UpdateTimeAndHandleMaxTickRate and the 60 Hz battle step onto the native 60 fps path |
@@ -100,6 +101,7 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 | [Need For Speed™ Hot Pursuit Remastered](#need-for-speed-hot-pursuit-remastered) | 1 | 0 | 0 | 0 | 5 | `build` → `game`, `build` → `engine` |
 | [NieR:Automata The End of YoRHa Edition (010056B015FE8000)](#nierautomata-the-end-of-yorha-edition-010056b015fe8000) | 8 | 0 | 0 | 0 | 3 | `build` → `game` ×2 |
 | [NieR:Automata The End of YoRHa Edition (0100B8E016F76000)](#nierautomata-the-end-of-yorha-edition-0100b8e016f76000) | 8 | 0 | 0 | 0 | 3 | `build` → `game` ×2 |
+| [OCTOPATH TRAVELER](#octopath-traveler) | 2 | 0 | 4 | 0 | 0 | `build` → `game` |
 | [Ori and the Will of the Wisps](#ori-and-the-will-of-the-wisps) | 0 | 4 | 0 | 0 | 0 | `build` → unreviewed |
 | [Outer Wilds](#outer-wilds) | 0 | 0 | 0 | 0 | 4 | `build` → `engine` |
 | [Paper Mario: The Origami King](#paper-mario-the-origami-king) | 0 | 0 | 1 | 0 | 0 | `build` → `game` |
@@ -1064,6 +1066,20 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
   - profile [game.tsv:54](../../dm/games/0100B8E016F76000/game.tsv#L54): engine frame limit set to fps_target (profile fps_lock row): NieR frame interval
   - profile [game.tsv:56](../../dm/games/0100B8E016F76000/game.tsv#L56): dynamic-resolution floor kept by the host (profile drs_floor row): NieR dynamic resolution
 
+### OCTOPATH TRAVELER
+
+[OCTOPATH TRAVELER](../../dm/games/010057D006492000/README.md), `010057D006492000`, [patches.tsv](../../dm/games/010057D006492000/patches.tsv).
+
+- **`build` → `game`**, frame rate, blocked: helper stubs have no function-matched form yet, judgement: party-follower 30 Hz history/Blueprint throttle fix (2 cuts + 4 stubs). AKSPartyManager::Tick, history lookup offsets, and KSPartyCharacter::UpdateFollow Blueprint throttle are hardcoded to 30 Hz
+
+- **1.0.5 `main`** `67dacc04…` ([patches.tsv:2](../../dm/games/010057D006492000/patches.tsv#L2))
+  - cut `+0x1bb64`: AKSPartyManager::Tick: remove 1/30 s LocationTimeMax gate (b.pl -> nop)
+  - cut `+0x1bbf8`: AKSPartyManager::Tick: FollowDistance threshold -> 0.0f so every moving frame records (fmul -> fmov wzr)
+  - stub `+0x1c184`: AKSPartyManager::GetLocationHistory: scale offset by t.MaxFPS/30 (clamped <=127)
+  - stub `+0x1c1ec`: AKSPartyManager::GetLocationHistoryIndex: scale offset by t.MaxFPS/30 (clamped <=127)
+  - stub `+0x1c214`: AKSPartyManager::GetLocationHistoryOffset: scale offset by t.MaxFPS/30 (clamped <=127)
+  - stub `+0x44d160`: UObject::CallFunction: remove KSPartyCharacter::UpdateFollow 1/30 s Blueprint gate
+
 ### Ori and the Will of the Wisps
 
 [Ori and the Will of the Wisps](../../dm/games/01008DD013200000/README.md), `01008DD013200000`, [patches.tsv](../../dm/games/01008DD013200000/patches.tsv).
@@ -1368,7 +1384,7 @@ Each profile row that sets a host switch for its game, and each patch of a profi
 | [Luigi's Mansion 3](../../dm/games/0100DCA0064A6000/README.md) | `DM_LM3_FIXED_RES` | repair | option_patch words that pin the game's render scale and its docked cap to 1.0 (theboy181's Disable Dynamic Resolution, and the live scale pinned, #398) | the option itself is a real trade-off (more GPU time, a steady size), but the profile turns it on for every player (recommend any): without it the Vulkan replay keeps a GPU-written image for each live render size. A player choice from 2026-12-08 (#2177) to 0.2.0, when players' images grew from 436 to 4,710 MiB in about two minutes and Android closed the game (#2573, Adreno 660, no image family made) | the old sizes' images freed: image families (DM_VK_IMG_FAMILY) for every image of a render size, depth targets too, on every phone, or the superseded-image sweep (DM_VK_IMG_DEAD, #1992) taken by this game's baseline; the recommend row goes once a phone run at the game's own changing resolution keeps its images under 1,000 MiB for 20 minutes |
 | [Xenoblade Chronicles: Definitive Edition](../../dm/games/0100FF500E34A000/README.md) | `DM_VK_TU_FLUSHALL` | repair | TU_DEBUG=flushall for Turnip: its caches flushed after every draw (GameActivity.settingsEnv; vka_dev.c logs it) | recommended on the Adreno 840 with Turnip Gen8 V39-patched (driverVersion 0x06863063) only: there the GPU stops in a late part of a normal field frame and the device is lost after 2 to 36 min, at 30 and at 60 fps (a player's phone and a Galaxy Z Fold 8); with the option the Fold played the same save for 44 min without it. The cause in the driver is not found | the recommend row goes once a run of 45 min in the Colony 9 field on that GPU and driver build (or the driver build that replaces it) has no GPU hang with the option off |
 
-### Profile code: 27 enhance, 0 repair
+### Profile code: 28 enhance, 0 repair
 
 | Game | Patch | Class | Why | Retired by |
 |---|---|---|---|---|
@@ -1381,6 +1397,7 @@ Each profile row that sets a host switch for its game, and each patch of a profi
 | [DARK SOULS: REMASTERED](../../dm/games/01004AB00A260000/README.md) | frame limiter 30 → 60 fps and the 1/60 update step | enhance | 60 fps: the console runs it at 30 | — |
 | [Fire Emblem: Three Houses](../../dm/games/010055D009F78000/README.md) | render intervals, the forced-interval flag and the render-wait timeout | enhance | every update shown: 60 fps where the console presents 30 | — |
 | [NieR:Automata The End of YoRHa Edition (010056B015FE8000)](../../dm/games/010056B015FE8000/README.md) | 60 fps intervals and dynamic-resolution constants | enhance | 60 fps and its dynamic-resolution floor: the console runs it at 30 | — |
+| [OCTOPATH TRAVELER](../../dm/games/010057D006492000/README.md) | party-follower 30 Hz history/Blueprint throttle fix (2 cuts + 4 stubs) | enhance | smooth party-follower motion above 30 fps: the console runs it at 30 | — |
 | [Animal Crossing: New Horizons](../../dm/games/01006F8002326000/README.md) | Animal Crossing: New Horizons' 60 fps variant (VARIANT_CUTS['60']: tmouh's ACNH 60 FPS + SpeedFix v1.4.5, speedfix60/main.tsv) | enhance | a 60 fps mod the player picks (a variant) | — |
 | [ASTRAL CHAIN](../../dm/games/01007300020FA000/README.md) | 60 fps frame step (112 sites) | enhance | 60 fps: the console runs it at 30 | — |
 | [Stray](../../dm/games/010075101EF84000/README.md) | rename bUseFixedFrameRate INI lookup key to xUseFixedFrameRate | enhance | 60 fps: the game's fixed 30 | — |
