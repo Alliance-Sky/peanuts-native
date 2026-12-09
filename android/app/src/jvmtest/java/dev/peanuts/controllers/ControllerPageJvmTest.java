@@ -31,7 +31,11 @@ public final class ControllerPageJvmTest {
         eq(PadSetup.layoutOf(PadKind.of(0x2020, 0x0111, "Xbox Wireless Controller", true), true), PadSetup.XBOX, "its own layout on the Thor");
         eq(PadSetup.parts("pro", 0x2020, 0x0111, "").get("BUTTON_A"), "east", "a re-sent Pro sends by letter (its A as BTN_SOUTH, BUTTON_A): A on the right");
         eq(PadSetup.parts("xbox", 0x2020, 0x0111, "").get("BUTTON_A"), "south", "a re-sent Xbox pad: by letter is Android's positions");
-        eq(PadSetup.key(0x2020, 0x0111, "Xbox Wireless Controller"), PadSetup.key(0x045e, 0x0b13, "Xbox Wireless Controller"), "re-sent and direct share one setup");
+        eq(PadSetup.key(0x2020, 0x0111, "Xbox Wireless Controller"), PadSetup.sentKey("Xbox Wireless Controller"), "re-sent: by its name, where the direct one keeps a copy (PadPrefs)");
+        eq(PadSetup.key(0x057e, 0x2009, "Pro Controller").equals(PadSetup.key(0x0f0d, 0x00c1, "Pro Controller")), false, "a genuine Switch Pro and a clone of the same name: two setups");
+        eq(PadSetup.key(0x057e, 0x2009, " Pro Controller "), "057e:2009:Pro Controller", "vendor, product and name");
+        eq(PadSetup.oldKey(0x057e, 0x2009, "Pro Controller"), "Pro Controller", "the old key, still read");
+        eq(PadSetup.key(0x2020, 0x0111, "Odin Controller"), "2020:0111:Odin Controller", "the Thor's own controls are no re-sent pad");
         eq(PadSetup.key(0x0079, 0x0006, "  "), "0079:0006", "a pad without a name: its IDs");
 
         // The Buttons list: the host's default by position, the app's map over it, the controller's own over both

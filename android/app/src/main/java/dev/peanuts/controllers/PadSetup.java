@@ -22,10 +22,24 @@ public final class PadSetup {
     public boolean setUp;                    // the set-up ran to its end
 
     /**
-     * The model's key: its name, which a pad keeps when AYN's mapping service re-sends it on the Thor under AYN's IDs (and its keys arrive the same on both
-     * paths, checked on the Thor with a Switch Pro), so one setup serves both; vendor and product ID only for a pad without a name
+     * The model's key: vendor and product ID with its name, so a genuine Switch Pro (057e:2009, by letter) and a clone that is also called "Pro Controller"
+     * (by position) are two models. A pad AYN's mapping service re-sends on the Thor under AYN's IDs keeps only its name: "sent:" and the name (sentKey),
+     * where PadPrefs also keeps a copy of the setup the pad has when it comes direct (its keys arrive the same on both paths, checked on the Thor with a
+     * Switch Pro), so one setup serves both. Vendor and product ID alone for a pad without a name
      */
     public static String key(int vendor, int product, String name) {
+        String n = name == null ? "" : name.trim(), ids = String.format(Locale.ROOT, "%04x:%04x", vendor & 0xffff, product & 0xffff);
+        return n.isEmpty() ? ids : sentOn(vendor, n) ? sentKey(n) : ids + ":" + n;
+    }
+
+    /** Sent on by AYN's mapping service: AYN's vendor ID with another controller's name (not AYN's own controls) */
+    public static boolean sentOn(int vendor, String name) { return vendor == PadKind.AYN && !PadKind.aynOwn(name); }
+
+    /** Where the setup a pad AYN's service re-sends shares with the pad as it comes direct is kept: "sent:" and its name, null without a name */
+    public static String sentKey(String name) { String n = name == null ? "" : name.trim(); return n.isEmpty() ? null : "sent:" + n; }
+
+    /** The key a setup had before it was kept per vendor, product and name: the name alone (the IDs without one), read when the new key has none */
+    public static String oldKey(int vendor, int product, String name) {
         String n = name == null ? "" : name.trim();
         return n.isEmpty() ? String.format(Locale.ROOT, "%04x:%04x", vendor & 0xffff, product & 0xffff) : n;
     }
