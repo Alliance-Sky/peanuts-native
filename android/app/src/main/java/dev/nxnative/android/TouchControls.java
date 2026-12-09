@@ -149,8 +149,15 @@ final class TouchControls extends View {
         fit = prefs().getBoolean("fit", ControllerSettings.FIT);
     }
 
+    /** The old group layout of this screen is still waiting for a game to move it over (the picture's place is known only there): without a game the editor would save
+     *  it for an assumed 16:9 picture, so Settings' page leaves it to the first game */
+    boolean legacyPending() { return !host && legacy != null && !pictureKnown; }
+
     /** Settings' page, after a row changed or the editor closed: every setting and the layout read again, laid out anew */
     void reload() { readPrefs(); prof = null; relayout(); }
+
+    /** A running game: the page (another process, or the other screen) may have changed opacity, size, fit or the tick since the last read; read them again, laid out anew */
+    void refreshPrefs() { if (editing) return; readPrefs(); layout(getWidth(), getHeight()); invalidate(); }
 
     private void note(String line) { if (host) Native.note(line); }
 
@@ -902,6 +909,7 @@ final class TouchControls extends View {
      * every game). The rest is on Settings' On-screen controller page (TouchPage)
      */
     void controlRows(Context ctx, LinearLayout box) {
+        refreshPrefs();   // the rows show what the page may have changed since the game started
         RadioGroup mg = new RadioGroup(ctx);
         mg.setOrientation(RadioGroup.HORIZONTAL);
         for (int i = 0; i < MODE_NAMES.length; i++) { RadioButton b = new RadioButton(ctx); b.setId(4000 + i); b.setText(MODE_NAMES[i]); mg.addView(b); }
@@ -920,11 +928,12 @@ final class TouchControls extends View {
         SeekBar.OnSeekBarChangeListener live = new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar b, int v, boolean user) {
                 labels.run();
-                opacity = (os.getProgress() + 10) / 100f;
-                float ns = (ss.getProgress() + 60) / 100f;
-                if (ns != scale) { scale = ns; layout(getWidth(), getHeight()); }
+                float no = (os.getProgress() + 10) / 100f, ns = (ss.getProgress() + 60) / 100f;
+                boolean sizeMoved = ns != scale, opacityMoved = no != opacity;
+                opacity = no;
+                if (sizeMoved) { scale = ns; layout(getWidth(), getHeight()); }
                 invalidate();
-                save();
+                save(opacityMoved, sizeMoved);   // only what moved: the other value may have been changed on the page meanwhile
             }
             @Override public void onStartTrackingTouch(SeekBar b) {}
             @Override public void onStopTrackingTouch(SeekBar b) {}
@@ -943,5 +952,10 @@ final class TouchControls extends View {
     /** Whether GameActivity keeps the newest log lines over the picture once the game draws (off by default; the settings dialog's last box) */
     static boolean showLog(Context c) { return Prefs.open(c, "touch_controls").getBoolean("log", false); }
 
-    private void save() { prefs().edit().putFloat("opacity", opacity).putFloat("scale", scale).commit(); }
+    private void save(boolean opacityMoved, boolean sizeMoved) {
+        SharedPreferences.Editor e = prefs().edit();
+        if (opacityMoved) e.putFloat("opacity", opacity);
+        if (sizeMoved) e.putFloat("scale", scale);
+        e.commit();
+    }
 }

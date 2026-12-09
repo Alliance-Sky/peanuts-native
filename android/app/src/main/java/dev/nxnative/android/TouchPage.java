@@ -48,8 +48,8 @@ public final class TouchPage extends Activity {
         PUi.add(content, PUi.small(this, "Preview. Touch it to try."), 6);
 
         LinearLayout layout = card(content, "Layout");
-        layout.addView(row("touch-controls", "Edit layout", "For all games", v -> TouchEditor.open(this)).chevron(this).view);
-        shownRow = row("buttons", "Buttons shown", null, v -> preview.buttons(() -> {})).chevron(this);
+        layout.addView(row("touch-controls", "Edit layout", "For all games", v -> { if (!oldLayoutWaits()) TouchEditor.open(this); }).chevron(this).view);
+        shownRow = row("buttons", "Buttons shown", null, v -> { if (!oldLayoutWaits()) preview.buttons(() -> {}); }).chevron(this);
         layout.addView(shownRow.view);
 
         LinearLayout show = card(content, "Show");
@@ -87,12 +87,33 @@ public final class TouchPage extends Activity {
             }).setNegativeButton("Cancel", null).show();
         });
         editor.addView(grid.view);
+
+        LinearLayout reset = card(content, "Reset");
+        reset.addView(row("undo", "Reset the controls", "Size, Opacity, Fit, Vibrate and Spacing back to the defaults; the layout stays", v -> PUi.confirmDanger(this, "Reset the controls?",
+                "Size, Opacity, Fit to screen, Vibrate on press and Spacing and offset go back to their defaults, for every game. The layout, Show and the grid stay.", "Reset", this::resetSettings)).chevron(this).view);
         PadFocus.watch(getWindow());
     }
 
     @Override protected void onResume() {
         super.onResume();
         preview.reload();   // back from the editor: its changes
+    }
+
+    /** Reset the controls: the Look and Feel rows back to ControllerSettings' defaults (their prefs removed), the layout untouched; the page is built again to show them */
+    private void resetSettings() {
+        SharedPreferences.Editor e = prefs().edit().remove("scale").remove("opacity").remove("fit").remove("haptics");
+        for (String shift : ControllerSettings.SHIFTS) e.remove(ControllerSettings.shiftKey(shift, true)).remove(ControllerSettings.shiftKey(shift, false));
+        e.commit();
+        recreate();
+    }
+
+    /** A layout moved in groups by an earlier version moves over in the first game, where the picture's place is known: editing here would keep it for a guessed picture */
+    private boolean oldLayoutWaits() {
+        if (!preview.legacyPending()) return false;
+        new PadFocus.Builder(this).setTitle("Start a game first")
+                .setMessage("The controls you moved in an earlier version move over to the new layout the first time a game runs, because the picture's place is known only there. Edit the layout after that.")
+                .setPositiveButton("OK", null).show();
+        return true;
     }
 
     /** Show's value: what each choice does */

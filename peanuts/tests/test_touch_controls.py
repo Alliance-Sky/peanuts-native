@@ -37,6 +37,16 @@ class Wiring(unittest.TestCase):
         self.assertIn('putString("layout.bak2", bak)', t)   # and the one before it rotates to bak2
         self.assertIn('pictureKnown && !unreadable', t)
 
+    def test_quick_menu_writes_only_what_moved_and_the_page_has_a_reset(self):
+        t = VIEW.read_text(encoding='utf-8')
+        self.assertIn('save(opacityMoved, sizeMoved)', t)
+        self.assertIn('if (opacityMoved) e.putFloat("opacity", opacity);', t)
+        self.assertIn('if (sizeMoved) e.putFloat("scale", scale);', t)
+        self.assertIn('refreshPrefs();', t.split('void controlRows')[1])   # the rows read the page's changes first
+        page = (VIEW.parent / 'TouchPage.java').read_text(encoding='utf-8')
+        self.assertIn('"Reset the controls"', page)
+        self.assertIn('this::resetSettings', page)
+
     def test_view_marshals_six_floats_as_before(self):
         t = VIEW.read_text(encoding='utf-8')
         self.assertIn('f[6 * i] = kind[i]; f[6 * i + 1] = buttons[i]; f[6 * i + 2] = stick[i];', t)
