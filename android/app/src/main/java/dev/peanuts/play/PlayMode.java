@@ -84,6 +84,14 @@ public final class PlayMode {
             Log.i(TAG, "online for this start: " + online);
             return false;   // a game Peanuts does not play online, or a build that cannot sign in: nothing to read
         }
+        if (online.status.reason == dev.peanuts.online.OnlineStatus.Reason.SIGNED_OUT) {   // nobody to go online as: the start does not wait and no mods are read
+            Log.i(TAG, "online for this start: " + online);
+            new Thread(() -> {   // the installed version still noted, for the game page once this user connects
+                try { Nextendo.installed(a, titleId, dev.peanuts.local.RoomBrowser.local(a, titleId, false).display); }
+                catch (RuntimeException e) { Log.w(TAG, "the installed version could not be read: " + e); }
+            }, "peanuts-play-version").start();
+            return false;
+        }
         File game = new File(a.getIntent().getStringExtra("game")), pack = new File(a.getIntent().getStringExtra("pack"));
         boolean mods = !LocalStart.on();   // with a Local start, Local reads the same mods
         Handler ui = new Handler(Looper.getMainLooper());
