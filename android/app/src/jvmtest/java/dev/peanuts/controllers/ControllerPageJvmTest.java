@@ -79,6 +79,19 @@ public final class ControllerPageJvmTest {
         eq(t.buttons(), 14, "14 buttons looked for");
         eq(t.buttonsFound(), 12, "two stick presses skipped");
         eq(t.foundIn(9, 13), 4, "both sticks");
+        // What the set-up keeps: only what differs from Settings' mapping, so a game's own mapping (Game settings, a profile's face map) still applies
+        String found = t.map(true);
+        eq(PadSetup.afterSetup(PEANUTS, "", null, found), "", "the Thor's own controls press what Settings' mapping says: nothing of their own");
+        eq(PadSetup.setupMap(t.parts(), PadSetup.NINTENDO, true), "BUTTON_X=X,BUTTON_A=A,BUTTON_B=B,BUTTON_Y=Y,BUTTON_L1=L,BUTTON_R1=R,BUTTON_L2=ZL,BUTTON_R2=ZR,DPAD_UP=UP,DPAD_RIGHT=RIGHT,BUTTON_START=PLUS,BUTTON_SELECT=MINUS", "the set-up's map again from the parts it kept");
+        eq(PadSetup.effective(PEANUTS, PadSetup.setupMap(t.parts(), PadSetup.NINTENDO, true)), PadSetup.effective(PEANUTS, found), "the same map");
+        String moved = PadSetup.change(PEANUTS, "", "ZL", "BUTTON_L1");   // then ZL moved to L1 in the Buttons list
+        eq(PadSetup.afterSetup(PEANUTS, moved, PadSetup.setupMap(t.parts(), PadSetup.NINTENDO, true), found), moved, "the set-up run again keeps the move");
+        eq(PadSetup.afterSetup(PEANUTS, "BUTTON_C=PLUS", null, found), "BUTTON_C=PLUS", "a key the set-up did not find keeps its button");
+        eq(PadSetup.afterSetup(PEANUTS, "BUTTON_A=B,BUTTON_B=A", null, found), "", "before any set-up the face buttons are the set-up's to find");
+        String xbox = "BUTTON_Y=Y,BUTTON_B=B,BUTTON_A=A,BUTTON_X=X,BUTTON_L1=L";
+        eq(PadSetup.afterSetup("", "", null, xbox), "BUTTON_A=A,BUTTON_B=B,BUTTON_X=X,BUTTON_Y=Y", "over the positions' default: the face buttons by label are its own");
+        String swapped = PadSetup.swapFaces(PEANUTS, PadSetup.afterSetup(PEANUTS, "", null, xbox));   // A on the right, like a Switch, then the set-up again
+        eq(PadSetup.afterSetup(PEANUTS, swapped, xbox, xbox), swapped, "a face swap made in the list stays");
 
         // An Xbox-layout pad: A at the bottom, the controller's words for the shoulders
         SetupSteps x = new SetupSteps();

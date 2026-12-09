@@ -102,6 +102,50 @@ public final class PadSetup {
         return over(base, eff);
     }
 
+    /**
+     * The controller's own map after the set-up, over base (Settings' Button mapping): only what differs from base, as the Buttons list keeps it, so where
+     * the controller presses what base says a game's own mapping (Game settings, a game profile's) still applies. found: what the set-up found (SetupSteps.map).
+     * What the player moved in the Buttons list stays moved: after an earlier set-up (before: its map, setupMap) each Switch button moved there stays moved;
+     * without one (before null), a key this set-up did not find keeps what own gave it.
+     */
+    public static String afterSetup(String base, String own, String before, String found) {
+        java.util.Map<String, String> eff = effective(base, found), had = effective(base, own);
+        java.util.Set<String> named = names(found);
+        if (before == null) {
+            for (String k : names(own)) if (!named.contains(k) && eff.containsKey(k)) eff.put(k, had.get(k));
+            return over(base, eff);
+        }
+        java.util.Map<String, String> was = effective(base, before), moved = new java.util.HashMap<>();
+        for (String k : SOURCES) if (!was.get(k).equals(had.get(k)) && !"NONE".equals(was.get(k))) moved.putIfAbsent(was.get(k), had.get(k));
+        for (java.util.Map.Entry<String, String> e : eff.entrySet()) { String to = moved.get(e.getValue()); if (to != null) e.setValue(to); }
+        for (String k : SOURCES) if ("NONE".equals(was.get(k)) && !"NONE".equals(had.get(k)) && !named.contains(k)) eff.put(k, had.get(k));   // a key with nothing by default that was given a button
+        return over(base, eff);
+    }
+
+    /** The map an earlier set-up gave (as SetupSteps.map) from what it found (SetupSteps.parts: keycode name to part), its layout and the A choice */
+    public static String setupMap(String found, int layout, boolean aByLabel) {
+        String[] face = new String[4];
+        String[][] rest = {{"l", "L"}, {"r", "R"}, {"zl", "ZL"}, {"zr", "ZR"}, {"ls", "LS"}, {"rs", "RS"}, {"dup", "UP"}, {"dright", "RIGHT"}, {"plus", "PLUS"}, {"minus", "MINUS"}};
+        StringBuilder b = new StringBuilder();
+        if (found != null) for (String e : found.split(",")) {
+            int eq = e.indexOf('=');
+            if (eq <= 0) continue;
+            String k = e.substring(0, eq).trim(), part = e.substring(eq + 1).trim();
+            int pos = part.equals("north") ? TOP : part.equals("east") ? RIGHT : part.equals("south") ? BOTTOM : part.equals("west") ? LEFT : -1;
+            if (pos >= 0) { face[pos] = k; continue; }
+            for (String[] r : rest) if (r[0].equals(part)) b.append(b.length() > 0 ? "," : "").append(k).append('=').append(r[1]);
+        }
+        String f = faceMap(face, layout, aByLabel);
+        return f.isEmpty() || b.length() == 0 ? f + b : f + "," + b;
+    }
+
+    /** The keys a map names */
+    private static java.util.Set<String> names(String spec) {
+        java.util.Set<String> s = new java.util.HashSet<>();
+        if (spec != null) for (String e : spec.split(",")) { int eq = e.indexOf('='); if (eq > 0) s.add(e.substring(0, eq).trim()); }
+        return s;
+    }
+
     /** The entries of eff that differ from base alone: what the controller's own map has to say */
     private static String over(String base, java.util.Map<String, String> eff) {
         java.util.Map<String, String> b = effective(base, "");

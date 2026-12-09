@@ -102,8 +102,14 @@ public final class ControllersActivity extends Activity implements InputManager.
         c.startActivity(i);
     }
 
-    /** The Button mapping a controller's own goes over: the game's (over a game), else Settings' */
-    private String base() { return ControllersBridge.padMap(this, getIntent().getStringExtra("title")); }
+    /**
+     * The Button mapping a controller's own goes over here: Settings' (for every game), also over a game. A controller's own map is kept for every game, so it
+     * is kept as what differs from Settings', not from the one game's; in a game with its own mapping it goes over that one (gameOwnMap)
+     */
+    private String base() { return ControllersBridge.padMap(this, null); }
+
+    /** Over a game with a Button mapping of its own (Game settings): the controller's own buttons go over that one in it */
+    private boolean gameOwnMap() { String t = getIntent().getStringExtra("title"); return t != null && !ControllersBridge.padMap(this, t).equals(base()); }
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -577,6 +583,7 @@ public final class ControllersActivity extends Activity implements InputManager.
         }
         list.addView(item("D-pad", "D-pad", null));
         list.addView(item("Home", "Opens the game menu", null));
+        if (gameOwnMap()) PUi.add(col, PUi.small(this, "This game has a Button mapping of its own. Here you change the controller's buttons for every game; in this game they go over the game's."), 8);
         PUi.add(col, PUi.small(this, capture != null ? "Press the button you want for " + PadSetup.switchName(capture) + ". The one it had moves to the button that is free. "
                 + "To keep it, press the button it has now or touch the row again."
                 : "A to change it, then press the button you want. The button it replaces takes the old one."), 8);
@@ -937,8 +944,9 @@ public final class ControllersActivity extends Activity implements InputManager.
         InputDevice d = wizardDevice();
         if (d != null) {   // kept at once, whatever comes after
             PadSetup s = PadPrefs.get(this, d);
+            String before = s.setUp ? PadSetup.setupMap(PadPrefs.parts(this, d), s.layout, s.aByLabel) : null;   // what the last set-up gave: the Buttons list's moves on top of it stay
             if (wizard.layout() != PadSetup.UNKNOWN) s.layout = wizard.layout();
-            s.map = wizard.map(s.aByLabel);
+            s.map = PadSetup.afterSetup(base(), s.map, before, wizard.map(s.aByLabel));   // only what differs from Settings' mapping: a game's own still applies elsewhere
             s.setUp = true;
             PadPrefs.put(this, d, s);
             PadPrefs.parts(this, d, wizard.parts());
