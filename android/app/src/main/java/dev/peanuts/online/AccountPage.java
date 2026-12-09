@@ -128,10 +128,9 @@ final class AccountPage {
         PUi.Action disconnect = PUi.action(a, 0, NextendoText.DISCONNECT, PUi.Kind.DANGER, Feel.button(v ->
                 PUi.confirmDanger(a, NextendoText.disconnectTitle(account, u.name), NextendoText.disconnectText(u.name, Nextendo.sharedAccount(a, uid)),
                         NextendoText.DISCONNECT, () -> {
-                            Nextendo.signOut(a, uid);
+                            Nextendo.signOut(a, uid, () -> { if (!a.isFinishing() && !a.isDestroyed()) changed.run(); });   // the Users page once the account is gone here
                             Log.i(TAG, "a user disconnected their Nextendo account");
                             p.close();
-                            changed.run();
                         })));
         Drawable unlink = Icons.get(a, "unlink", Icons.Ink.NORMAL);   // a Peanuts icon takes its ink from the theme, then the label's colour
         if (unlink != null) {

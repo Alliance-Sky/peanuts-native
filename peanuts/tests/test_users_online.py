@@ -59,7 +59,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('p.press("Y", phone);', page, "the second screen's Y is pressed from the top screen's page too")
         self.assertIn('SignInPage.picture(c, u, index, 100, true, false)', page, 'the second screen: the ring, no badge (as the canvas)')
         confirm = page[page.index('PUi.confirmDanger('):]
-        self.assertLess(confirm.index('NextendoText.disconnectTitle('), confirm.index('Nextendo.signOut(a, uid);'), 'asked first, then signed out')
+        self.assertLess(confirm.index('NextendoText.disconnectTitle('), confirm.index('Nextendo.signOut(a, uid, '), 'asked first, then signed out')
         self.assertIn('Nextendo.sharedAccount(a, uid)', page, 'the question says when Nextendo keeps the sign-in for another user here')
         self.assertIn('SignInPage.pickFlag(a, uid, picked[0])', page, 'the flag row')
         self.assertIn('Nextendo.country(a, u.uid, null); picked.run();', page, "the second screen's Use the phone's own")

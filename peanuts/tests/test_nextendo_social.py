@@ -116,6 +116,17 @@ class Sources(unittest.TestCase):
         self.assertIn('friends.put(key, new Friends(System.currentTimeMillis(), got));', a)
         self.assertIn('readingFriends.remove(key);', a, 'a read that broke still lets the next one run')
 
+    def test_a_sign_out_off_the_ui_thread(self):
+        n = src(ONLINE / 'Nextendo.java')
+        out = n[n.index('    public static void signOut(Context c, String uid, Runnable done) {'):]
+        out = out[:out.index('\n    }\n')]
+        work = out[out.index('new Thread(() -> {'):]
+        for step in ('a.signOut(uid)', 'a.revoke(refresh);', 'core(app)'):
+            self.assertIn(step, work, 'off the UI thread: ' + step)
+        self.assertLess(work.index('UI.post(done);'), work.index('a.revoke(refresh);'), 'the page goes on before Nextendo answers the revoke')
+        self.assertIn('Nextendo.signOut(c, uid, null);', src(ONLINE / 'OnlineAccount.java'), 'Remove user')
+        self.assertIn('Nextendo.signOut(a, uid, () -> {', src(ONLINE / 'AccountPage.java'), 'Disconnect')
+
     def test_a_friend_code_as_typed(self):
         f = src(ONLINE / 'FriendsPage.java')
         self.assertIn(r'String s = typed == null ? "" : typed.replaceAll("[\\s-]", "").toUpperCase(Locale.ROOT);', f)

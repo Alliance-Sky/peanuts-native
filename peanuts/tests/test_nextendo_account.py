@@ -38,7 +38,7 @@ class Sources(unittest.TestCase):
         n = src(ONLINE / 'Nextendo.java')
         self.assertIn('public static boolean user(String uid) { return uid != null && uid.matches("[0-9a-f]{32}"); }', n)
         for sig in ['public static OnlineStatus status(Context c, String uid, String titleId)', 'public static List<String> envLines(Context c, String uid, String titleId)',
-                    'public static void signIn(Activity a, String uid, Consumer<String> done)', 'public static void signOut(Context c, String uid)',
+                    'public static void signIn(Activity a, String uid, Consumer<String> done)', 'public static void signOut(Context c, String uid, Runnable done)',
                     'public static void prepare(Context c, String uid, String titleId, Consumer<OnlineStatus> done)', 'public static final String CONSENT']:
             self.assertIn(sig, n)
 

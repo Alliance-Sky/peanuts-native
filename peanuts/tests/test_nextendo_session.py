@@ -45,7 +45,7 @@ class Sources(unittest.TestCase):
         self.assertIn('choices(c).getBoolean(SHOW_PLAYING + uid, false)', n, 'off until the player turns it on')
         # off, then Disconnect and Connect: the choice is kept apart from the account's record, which a sign-out empties and a sign-in fills anew
         self.assertIn('c.getSharedPreferences("peanuts_online_choices", Context.MODE_PRIVATE)', n)
-        out = n[n.index('    public static void signOut(Context c, String uid) {'):]
+        out = n[n.index('    public static void signOut(Context c, String uid, Runnable done) {'):]
         out = out[:out.index('\n    }\n')]
         self.assertNotIn('choices(', out, 'a sign-out keeps the choice')
         self.assertNotIn('SHOW_PLAYING', src(ONLINE / 'NextendoAccount.java') + src(ONLINE / 'NextendoStore.java'), 'not in the account record')

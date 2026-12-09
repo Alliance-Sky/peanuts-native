@@ -307,13 +307,20 @@ public final class Nextendo {
     /** Ends a sign-in that still waits for the browser at once (the player's own Cancel): its done gets CANCELLED. Nothing once the answer came. Nothing else ends it but the answer or its 5 minutes */
     public static void cancelSignIn() { NextendoSignIn s = signing; if (s != null) s.cancel(); }
 
-    /** Forgets the user's account here at once and revokes its sign-in at Nextendo in the background (Nextendo always answers 200) */
-    public static void signOut(Context c, String uid) {
-        if (!user(uid)) return;
-        NextendoAccount a = core(c);
-        String refresh;
-        try { refresh = a.signOut(uid); } catch (IOException e) { Log.w(TAG, "sign-out: " + e.getMessage()); return; }
-        if (refresh != null) new Thread(() -> a.revoke(refresh), "nextendo-revoke").start();
+    /**
+     * Forgets the user's account here and revokes its sign-in at Nextendo (Nextendo always answers 200), all off the UI thread (the record's file, the Keystore).
+     * done (null: none) runs on the UI thread once the account is forgotten here; the revoke goes on after it. Called on the UI thread (Disconnect, Remove user)
+     */
+    public static void signOut(Context c, String uid, Runnable done) {
+        if (!user(uid)) { if (done != null) done.run(); return; }
+        Context app = c.getApplicationContext();
+        new Thread(() -> {
+            NextendoAccount a = core(app);
+            String refresh = null;
+            try { refresh = a.signOut(uid); } catch (IOException e) { Log.w(TAG, "sign-out: " + e.getMessage()); }
+            if (done != null) UI.post(done);
+            if (refresh != null) a.revoke(refresh);
+        }, "nextendo-signout").start();
     }
 
     private static String runSignIn(Activity a, Context app, String uid) throws IOException {
