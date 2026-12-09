@@ -56,7 +56,7 @@ class Sources(unittest.TestCase):
         self.assertIn('star.setImageDrawable(dev.peanuts.ui.Icons.get(c, "star", dev.peanuts.ui.Icons.Ink.NORMAL));', f, "a favorite's star left of the name")
         self.assertIn('NextendoFriends.ordered(l.friends, seen)', f, 'favorites first on the Friends page')
         self.assertIn('NextendoFriends.ordered(f.all, java.util.Collections.emptyMap())', src(ONLINE / 'OnlineArea.java'), 'and on the game page')
-        self.assertIn('Log.i(TAG, "a change on Nextendo: " + r);', f, "each write's outcome with Nextendo's status in the log")
+        self.assertIn('Log.i(TAG, "a change on Nextendo: " + r.outcome + " (HTTP " + r.code() + ")");', f, "each write's outcome with Nextendo's status in the log")
 
     def test_the_history_page(self):
         h = src(ONLINE / 'HistoryPage.java')
@@ -115,6 +115,14 @@ class Sources(unittest.TestCase):
         a = src(ONLINE / 'OnlineArea.java')
         self.assertIn('if (kept) friends.put(key, new Friends(System.currentTimeMillis(), got));', a)
         self.assertIn('readingFriends.remove(key);', a, 'a read that broke still lets the next one run')
+
+    def test_no_nextendo_word_in_the_log(self):
+        # Nextendo's word (reason(), or a whole Answer, whose text has it) may repeat what the player typed, a friend code
+        for name in ('FriendsPage.java', 'HistoryPage.java', 'OnlineArea.java', 'AccountPage.java'):
+            for line in src(ONLINE / name).splitlines():
+                if 'Log.' in line:
+                    self.assertNotIn('reason()', line, f'{name}: {line.strip()}')
+                    self.assertNotRegex(line, r'\+ (r|l|res)\)', f'{name}: a whole Answer in the log: {line.strip()}')
 
     def test_a_sign_out_forgets_everything(self):
         n = src(ONLINE / 'Nextendo.java')

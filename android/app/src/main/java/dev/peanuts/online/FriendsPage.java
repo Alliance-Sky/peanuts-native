@@ -318,7 +318,7 @@ final class FriendsPage {
             try { res = change.apply(Nextendo.core(app)); }
             catch (RuntimeException e) { Log.w(TAG, "a change on Nextendo: " + e.getClass().getSimpleName()); res = BROKE; }   // as not taken: the lists are read again
             NextendoAccount.Answer r = res;
-            Log.i(TAG, "a change on Nextendo: " + r);   // the outcome and Nextendo's status and word, nothing of the player
+            Log.i(TAG, "a change on Nextendo: " + r.outcome + " (HTTP " + r.code() + ")");   // never Nextendo's word: it may repeat what the player typed
             a.runOnUiThread(() -> {
                 if (a.isFinishing() || a.isDestroyed()) return;
                 if (!r.ok()) Toasts.makeText(a, NextendoText.trouble(r.outcome.name(), r.code(), kind), Toast.LENGTH_LONG).show();
