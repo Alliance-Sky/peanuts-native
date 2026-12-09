@@ -83,19 +83,31 @@ public final class ControllerPageJvmTest {
         eq(t.buttons(), 14, "14 buttons looked for");
         eq(t.buttonsFound(), 12, "two stick presses skipped");
         eq(t.foundIn(9, 13), 4, "both sticks");
-        // What the set-up keeps: only what differs from Settings' mapping, so a game's own mapping (Game settings, a profile's face map) still applies
+        // What the set-up keeps: only what differs from the app's default mapping, so Settings' mapping, a game's own and a profile's face map still apply
         String found = t.map(true);
-        eq(PadSetup.afterSetup(PEANUTS, "", null, found), "", "the Thor's own controls press what Settings' mapping says: nothing of their own");
+        eq(PadSetup.afterSetup(PEANUTS, PEANUTS, "", null, found), "", "the Thor's own controls press what the app's mapping says: nothing of their own");
+        String swappedAB = "BUTTON_A=B,BUTTON_B=A,BUTTON_X=X,BUTTON_Y=Y";   // Settings: A and B swapped by the player
+        eq(PadSetup.afterSetup(swappedAB, PEANUTS, "", null, found), "", "the Thor under a Settings swap: nothing of its own, the swap applies");
         eq(PadSetup.setupMap(t.parts(), PadSetup.NINTENDO, true), "BUTTON_X=X,BUTTON_A=A,BUTTON_B=B,BUTTON_Y=Y,BUTTON_L1=L,BUTTON_R1=R,BUTTON_L2=ZL,BUTTON_R2=ZR,DPAD_UP=UP,DPAD_RIGHT=RIGHT,BUTTON_START=PLUS,BUTTON_SELECT=MINUS", "the set-up's map again from the parts it kept");
         eq(PadSetup.effective(PEANUTS, PadSetup.setupMap(t.parts(), PadSetup.NINTENDO, true)), PadSetup.effective(PEANUTS, found), "the same map");
         String moved = PadSetup.change(PEANUTS, "", "ZL", "BUTTON_L1");   // then ZL moved to L1 in the Buttons list
-        eq(PadSetup.afterSetup(PEANUTS, moved, PadSetup.setupMap(t.parts(), PadSetup.NINTENDO, true), found), moved, "the set-up run again keeps the move");
-        eq(PadSetup.afterSetup(PEANUTS, "BUTTON_C=PLUS", null, found), "BUTTON_C=PLUS", "a key the set-up did not find keeps its button");
-        eq(PadSetup.afterSetup(PEANUTS, "BUTTON_A=B,BUTTON_B=A", null, found), "", "before any set-up the face buttons are the set-up's to find");
+        eq(PadSetup.afterSetup(PEANUTS, PEANUTS, moved, PadSetup.setupMap(t.parts(), PadSetup.NINTENDO, true), found), moved, "the set-up run again keeps the move");
+        eq(PadSetup.afterSetup(PEANUTS, PEANUTS, "BUTTON_C=PLUS", null, found), "BUTTON_C=PLUS", "a key the set-up did not find keeps its button");
+        eq(PadSetup.afterSetup(PEANUTS, PEANUTS, "BUTTON_A=B,BUTTON_B=A", null, found), "", "before any set-up the face buttons are the set-up's to find");
         String xbox = "BUTTON_Y=Y,BUTTON_B=B,BUTTON_A=A,BUTTON_X=X,BUTTON_L1=L";
-        eq(PadSetup.afterSetup("", "", null, xbox), "BUTTON_A=A,BUTTON_B=B,BUTTON_X=X,BUTTON_Y=Y", "over the positions' default: the face buttons by label are its own");
-        String swapped = PadSetup.swapFaces(PEANUTS, PadSetup.afterSetup(PEANUTS, "", null, xbox));   // A on the right, like a Switch, then the set-up again
-        eq(PadSetup.afterSetup(PEANUTS, swapped, xbox, xbox), swapped, "a face swap made in the list stays");
+        eq(PadSetup.afterSetup("", PEANUTS, "", null, xbox), "", "an Xbox pad by label under Settings by position: the app's default, nothing of its own");
+        String right = "BUTTON_Y=X,BUTTON_B=A,BUTTON_A=B,BUTTON_X=Y,BUTTON_L1=L";   // the player chose "A is the right one, like a Switch"
+        eq(PadSetup.afterSetup(PEANUTS, PEANUTS, "", null, right), "BUTTON_A=B,BUTTON_B=A,BUTTON_X=Y,BUTTON_Y=X", "that choice is its own");
+        eq(PadSetup.afterSetup("", PEANUTS, "", null, right), "BUTTON_A=B,BUTTON_B=A,BUTTON_X=Y,BUTTON_Y=X", "also under Settings by position");
+        String swapped = PadSetup.swapFaces(PEANUTS, PadSetup.afterSetup(PEANUTS, PEANUTS, "", null, xbox));   // a face swap in the list, then the set-up again
+        eq(PadSetup.afterSetup(PEANUTS, PEANUTS, swapped, xbox, xbox), swapped, "a face swap made in the list stays");
+        // "Press A" skipped: the layout the controller had builds the face buttons, as setupMap does later, so the same set-up again gives the same map
+        SetupSteps sk = new SetupSteps();
+        for (String key : new String[] {"BUTTON_A", "BUTTON_B", "BUTTON_X", "BUTTON_Y"}) sk.take(key);
+        sk.skip();
+        eq(sk.layout(), PadSetup.UNKNOWN, "no layout found");
+        eq(PadSetup.effective(PEANUTS, sk.map(true, PadSetup.XBOX)), PadSetup.effective(PEANUTS, PadSetup.setupMap(sk.parts(), PadSetup.XBOX, true)), "the kept layout, by label");
+        eq(PadSetup.afterSetup(PEANUTS, PEANUTS, "", PadSetup.setupMap(sk.parts(), PadSetup.XBOX, true), sk.map(true, PadSetup.XBOX)), "", "run again: nothing flips");
 
         // An Xbox-layout pad: A at the bottom, the controller's words for the shoulders
         SetupSteps x = new SetupSteps();

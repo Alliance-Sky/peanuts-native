@@ -946,7 +946,7 @@ public final class ControllersActivity extends Activity implements InputManager.
             PadSetup s = PadPrefs.get(this, d);
             String before = s.setUp ? PadSetup.setupMap(PadPrefs.parts(this, d), s.layout, s.aByLabel) : null;   // what the last set-up gave: the Buttons list's moves on top of it stay
             if (wizard.layout() != PadSetup.UNKNOWN) s.layout = wizard.layout();
-            s.map = PadSetup.afterSetup(base(), s.map, before, wizard.map(s.aByLabel));   // only what differs from Settings' mapping: a game's own still applies elsewhere
+            s.map = PadSetup.afterSetup(base(), ControllersBridge.appPadMap(), s.map, before, wizard.map(s.aByLabel, s.layout));   // only what differs from the app's default: Settings', a game's own and a profile's still apply elsewhere
             s.setUp = true;
             PadPrefs.put(this, d, s);
             PadPrefs.parts(this, d, wizard.parts());

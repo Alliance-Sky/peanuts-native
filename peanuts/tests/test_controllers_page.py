@@ -65,7 +65,7 @@ class Source(unittest.TestCase):
         self.assertIn('static void padMapReset(Context c)', (NX / 'Prefs.java').read_text(encoding='utf-8'))
         self.assertIn('.tilt(shoulders ? SHOULDER_STEPS_TILT : PadView.PAGE_TILT)', src, 'the shoulder steps tip the drawing until the shoulders show')
         self.assertIn('wizardKey = d.getDescriptor();', src, 'the set-up follows its controller, and waits while it is away')
-        self.assertIn('s.map = PadSetup.afterSetup(base(), s.map, before, wizard.map(s.aByLabel));', src,
+        self.assertIn('s.map = PadSetup.afterSetup(base(), ControllersBridge.appPadMap(), s.map, before, wizard.map(s.aByLabel, s.layout));', src,
                       "the set-up keeps only what differs from Settings' mapping, and the Buttons list's moves")
         self.assertIn('private String base() { return ControllersBridge.padMap(this, null); }', src,
                       "a controller's own map is kept for every game: against Settings' mapping, also over a game")

@@ -116,10 +116,13 @@ public final class SetupSteps {
     static boolean mappable(String src) { for (String m : MAPPABLE) if (m.equals(src)) return true; return false; }
 
     /** The button map, the face buttons as aByLabel says; entries only for what the set-up found */
-    public String map(boolean aByLabel) {
+    public String map(boolean aByLabel) { return map(aByLabel, PadSetup.UNKNOWN); }
+
+    /** The same; known: the layout the controller has so far, for a set-up whose "press A" was skipped (as PadSetup.setupMap rebuilds it later) */
+    public String map(boolean aByLabel, int known) {
         String[] face = new String[4];
         for (int p = 0; p < 4; p++) face[p] = got[faceStep(p)];
-        StringBuilder b = new StringBuilder(PadSetup.faceMap(face, layout(), aByLabel));
+        StringBuilder b = new StringBuilder(PadSetup.faceMap(face, layout() != PadSetup.UNKNOWN ? layout() : known, aByLabel));
         for (int i = 5; i < got.length; i++) {
             Step st = steps.get(i);
             if (st.sw.isEmpty() || got[i] == null || got[i].isEmpty()) continue;
