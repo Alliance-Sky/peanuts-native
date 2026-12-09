@@ -180,14 +180,14 @@ static void t_feel(void) {
     const nxhost_touch_control *D = &t.c[0], *A = &t.c[1], *B = &t.c[2], *L = &t.c[5], *R = &t.c[6], *S = &t.c[7], *M = &t.c[8];
     CHECK(t.pair == 50 && t.diagonal == 80 && t.dpad_slide == 1 && t.method == NXT_FINGER_POINT && t.contact == 100, "the default feel");
 
-    // hold: a finger on A keeps it past its reach (1.5 radii) inside its hold (1.5 × 1.5 radii); a new finger there gets the tight box; past the hold A lets go and the
+    // hold: a finger on A keeps it past its reach (1 radius) inside its hold (1.5 × 1.5 radii); a new finger there gets the tight box; past the hold A lets go and the
     // finger holds nothing (it never turns into a touchscreen finger), and back in reach it presses A again
     nxin_touch_event(&t, AM_DOWN, 1, A->x, A->y); CHECK(held(&t) == DM_BTN_A, "A down");
     around(&t, A, 0, 2.0f, &x, &y); nxin_touch_event(&t, AM_MOVE, 1, x, y); CHECK(held(&t) == DM_BTN_A, "A held 2 radii out: %#llx", (unsigned long long)held(&t));
     CHECK(nxin_touch_event(&t, AM_POINTER_DOWN, 2, x, y) == 2, "a new finger there is a touchscreen finger"); nxin_touch_event(&t, AM_POINTER_UP, 2, x, y);
     around(&t, A, 0, 2.4f, &x, &y); nxin_touch_event(&t, AM_MOVE, 1, x, y);
     CHECK(held(&t) == 0 && nxin_touch_fingers(&t, f, 16) == 0, "let go past the hold: %#llx", (unsigned long long)held(&t));
-    around(&t, A, 0, 1.2f, &x, &y); nxin_touch_event(&t, AM_MOVE, 1, x, y); CHECK(held(&t) == DM_BTN_A, "back in reach: A again");
+    around(&t, A, 0, 0.9f, &x, &y); nxin_touch_event(&t, AM_MOVE, 1, x, y); CHECK(held(&t) == DM_BTN_A, "back in reach: A again");
     nxin_touch_event(&t, AM_UP, 1, x, y); CHECK(held(&t) == 0, "A up");
     // the D-pad's hold is its reach (1.3 radii) × 1.4
     CHECK(tap_at(&t, D, 180, 1.6f) == 0, "a new finger 1.6 radii left of the D-pad: nothing");
@@ -225,15 +225,24 @@ static void t_feel(void) {
     CHECK(tap_between(&t, A, B, 0.5f) == (DM_BTN_A | DM_BTN_B), "50 %%: midway between A and B presses both");
     CHECK(tap_between(&t, A, B, 0.25f) == DM_BTN_A, "50 %%: a quarter of the way from A presses A");
     CHECK(tap_between(&t, A, B, 0.6f) == (DM_BTN_A | DM_BTN_B) && tap_between(&t, A, B, 0.7f) == DM_BTN_B, "50 %%: the middle third presses both");
-    CHECK(tap_between(&t, L, R, 0.5f) == (DM_BTN_L | DM_BTN_R) && tap_between(&t, L, R, 0.32f) == DM_BTN_L, "50 %%: L and R alike");
+    b = tap_between(&t, L, R, 0.5f); CHECK(b == DM_BTN_L || b == DM_BTN_R, "50 %%: L and R are never pressed together: %#llx", (unsigned long long)b);
+    CHECK(tap_between(&t, &t.c[1], &t.c[5], 0.5f) == 0, "A and L are never pressed together; the middle between them is the game's");
     CHECK(tap_between(&t, A, &t.c[4], 0.5f) == 0, "the diamond's centre is in reach of none");
     nxin_touch_tune(&t, 0, 80, 1, NXT_FINGER_POINT, 100);
     b = tap_between(&t, A, B, 0.5f); CHECK(b == DM_BTN_A || b == DM_BTN_B, "0 %%: one at a time: %#llx", (unsigned long long)b);
-    b = tap_between(&t, L, R, 0.5f); CHECK(b == DM_BTN_L || b == DM_BTN_R, "0 %%: L and R alike: %#llx", (unsigned long long)b);
     nxin_touch_tune(&t, 100, 80, 1, NXT_FINGER_POINT, 100);
-    CHECK(tap_between(&t, L, R, 0.32f) == (DM_BTN_L | DM_BTN_R) && tap_between(&t, L, R, 0.27f) == DM_BTN_L, "100 %%: both from 29 %% of the way");
+    CHECK(tap_between(&t, A, B, 0.36f) == (DM_BTN_A | DM_BTN_B) && tap_between(&t, A, B, 0.2f) == DM_BTN_A, "100 %%: both from 36 %% of the way");
+    CHECK(tap_between(&t, L, R, 0.32f) == DM_BTN_L, "100 %%: L and R still one at a time");
     CHECK(tap_between(&t, A, B, 0.5f) == (DM_BTN_A | DM_BTN_B), "100 %%: midway");
 
+    // reach: a button takes a touch out to 1 radius; the ring out to 1.5 radii is only the middle between two buttons that can be pressed together, anywhere else it is
+    // the game's touchscreen (a finger there is a touchscreen finger)
+    nxin_touch_tune(&t, 50, 80, 1, NXT_FINGER_POINT, 100); t.gx = 0; t.gy = 0; t.gw = 1; t.gh = 1;
+    CHECK(tap_at(&t, A, 0, 0.95f) == DM_BTN_A && tap_at(&t, A, 0, 1.3f) == 0, "alone: A reaches 1 radius, not 1.3");
+    around(&t, A, 0, 1.3f, &x, &y); CHECK(nxin_touch_event(&t, AM_DOWN, 1, x, y) == 2, "1.3 radii out: a touchscreen finger"); nxin_touch_event(&t, AM_UP, 1, x, y);
+    CHECK(tap_between(&t, A, B, 0.5f) == (DM_BTN_A | DM_BTN_B), "between A and B (1.17 radii from each): both");
+    around(&t, L, 90, 1.3f, &x, &y); CHECK(tap(&t, x, y, 0) == 0, "L alone: 1.3 radii out is the game's");
+    CHECK(tap_between(&t, &t.c[1], &t.c[5], 0.5f) == 0, "a button and an unrelated one: no ring");
     // D-pad diagonals at 0.7 radii: 80 % straight to 25°, diagonal from there to 65°; 100 % diagonal from 22.5°; 0 % four ways. The dead centre stays 0.2 radii
     static const struct { int pct; float deg; uint64_t want; } diag[] = {
         {80, 24, RT}, {80, 26, RT | UP}, {80, 45, RT | UP}, {80, 64, RT | UP}, {80, 66, UP},

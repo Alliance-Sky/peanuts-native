@@ -135,7 +135,7 @@ void nxin_pad_out(nxin_pad *p, float dz, uint64_t *buttons, int32_t *lx, int32_t
 #define STICK_DEAD 0.1f
 #define DPAD_GRAB 1.3f
 #define DPAD_HOLD 1.4f
-#define BUTTON_GRAB 1.5f   // the middle between two neighbouring face buttons is in reach of both
+#define BUTTON_GRAB 1.5f   // out to here only between two buttons that can be pressed together; alone a button reaches 1.0 radius
 #define BUTTON_HOLD 1.5f
 static void add(nxin_touch *t, int kind, uint64_t b, int stick, float x, float y, float r, const char *label) {
     if (t->n >= NXT_MAX) return;
@@ -190,11 +190,39 @@ static float dist(const nxin_touch *t, const nxhost_touch_control *c, float x, f
     return sqrtf(*dx * *dx + *dy * *dy);
 }
 static float grab(const nxhost_touch_control *c) { return c->kind == NXT_STICK ? STICK_GRAB : c->kind == NXT_DPAD ? DPAD_GRAB : BUTTON_GRAB; }
-static int hit(const nxin_touch *t, float x, float y) {
-    int best = -1; float bd = 0;
+// Each button and D-pad's distance from a point in its own radii (held ones count their hold larger), or 1e9 when it is out of reach. A button reaches 1.0 radius; the
+// ring out to BUTTON_GRAB is only for the middle between two buttons that can be pressed together, so a touch just outside one button still goes to the game
+static int chordable(const nxhost_touch_control *a, const nxhost_touch_control *b) {
+    const uint64_t face = DM_BTN_A | DM_BTN_B | DM_BTN_X | DM_BTN_Y, pad = DM_BTN_UP | DM_BTN_DOWN | DM_BTN_LEFT | DM_BTN_RIGHT;
+    uint64_t u = a->buttons | b->buttons;
+    if (a->kind != NXT_BUTTON || b->kind != NXT_BUTTON || !a->buttons || !b->buttons) return 0;
+    if (!(u & ~face)) return 1;   // face buttons
+    return !(u & ~pad) && !((u & DM_BTN_UP) && (u & DM_BTN_DOWN)) && !((u & DM_BTN_LEFT) && (u & DM_BTN_RIGHT));   // D-pad neighbours, not opposites
+}
+static void reach(const nxin_touch *t, const nxin_pointer *p, float x, float y, float *s) {
     for (int i = 0; i < t->n; i++) {
-        const nxhost_touch_control *c = &t->c[i]; float dx, dy, d = dist(t, c, x, y, &dx, &dy);
-        if (d <= c->r * grab(c) && (best < 0 || d / c->r < bd)) { best = i; bd = d / c->r; }
+        const nxhost_touch_control *c = &t->c[i]; float dx, dy; s[i] = 1e9f;
+        if (c->kind == NXT_STICK) continue;
+        float v = dist(t, c, x, y, &dx, &dy) / c->r / (p && p->on >> i & 1 ? c->kind == NXT_DPAD ? DPAD_HOLD : BUTTON_HOLD : 1);
+        if (v <= grab(c)) s[i] = v;
+    }
+    float keep[NXT_MAX];
+    for (int i = 0; i < t->n; i++) {
+        keep[i] = s[i];
+        if (t->c[i].kind != NXT_BUTTON || !(s[i] > 1 && s[i] < 1e9f) || (p && p->on >> i & 1)) continue;
+        int pair = 0; for (int j = 0; j < t->n && !pair; j++) pair = j != i && s[j] < 1e9f && chordable(&t->c[i], &t->c[j]);
+        if (!pair) keep[i] = 1e9f;
+    }
+    memcpy(s, keep, sizeof(float) * (size_t)t->n);
+}
+static int hit(const nxin_touch *t, float x, float y) {
+    int best = -1; float bd = 0, s[NXT_MAX];
+    reach(t, 0, x, y, s);
+    for (int i = 0; i < t->n; i++) {
+        const nxhost_touch_control *c = &t->c[i]; float dx, dy, v = s[i];
+        if (c->kind == NXT_STICK) { v = dist(t, c, x, y, &dx, &dy) / c->r; if (!(v <= STICK_GRAB)) continue; }
+        else if (v >= 1e9f) continue;
+        if (best < 0 || v < bd) { best = i; bd = v; }
     }
     return best;
 }
@@ -211,17 +239,13 @@ static uint64_t dpad_dir(float dx, float dy, float r, float k) {   // straight o
 // its hold larger), and the next nearest button too when the point lies between the two by the slope k (0: never two); the D-pad's directions go to dir by kd.
 // Sticks are left out: a finger slides onto buttons and the D-pad only
 static uint32_t at_point(const nxin_touch *t, const nxin_pointer *p, float x, float y, float k, float kd, uint64_t *dir) {
-    int best = -1, next = -1; float bs = 0, ns = 0;
-    for (int i = 0; i < t->n; i++) {
-        const nxhost_touch_control *c = &t->c[i]; if (c->kind == NXT_STICK) continue;
-        float dx, dy, s = dist(t, c, x, y, &dx, &dy) / c->r / (p->on >> i & 1 ? c->kind == NXT_DPAD ? DPAD_HOLD : BUTTON_HOLD : 1);
-        if (!(s <= grab(c))) continue;
-        if (best < 0 || s < bs) { if (best >= 0 && t->c[best].kind == NXT_BUTTON) { next = best; ns = bs; } best = i; bs = s; }
-        else if (c->kind == NXT_BUTTON && (next < 0 || s < ns)) { next = i; ns = s; }
-    }
+    int best = -1, next = -1; float bs = 0, ns = 0, s[NXT_MAX];
+    reach(t, p, x, y, s);
+    for (int i = 0; i < t->n; i++) if (s[i] < 1e9f && (best < 0 || s[i] < bs)) { best = i; bs = s[i]; }
     if (best < 0) return 0;
     const nxhost_touch_control *c = &t->c[best];
     if (c->kind == NXT_DPAD) { float dx, dy; dist(t, c, x, y, &dx, &dy); *dir |= dpad_dir(dx, dy, c->r, kd); return 1u << best; }
+    for (int i = 0; i < t->n; i++) if (i != best && s[i] < 1e9f && chordable(c, &t->c[i]) && (next < 0 || s[i] < ns)) { next = i; ns = s[i]; }
     return 1u << best | (next >= 0 && k > 0 && bs >= ns * k ? 1u << next : 0);   // bs / ns: as near to one as to the other
 }
 static void feel(const nxin_touch *t, nxin_pointer *p) {   // a finger on the buttons and the D-pad: what it presses now
