@@ -318,5 +318,11 @@ public final class PictureActivity extends Activity {
         super.onActivityResult(request, result, data);
         String id = MiiEditor.result(result, data);
         if (request == EDIT && id != null) { pick = UserPictures.mii(id, pick.background); tab = 0; }   // the editor comes back with its Mii picked (build() runs in onStart)
+        else if (request == EDIT && pick.mii() != null && !miiExists(pick.mii())) pick = new UserPictures.Picture("", pick.background);   // the picked Mii was deleted in the editor: nothing picked, Use waits for another picture
+    }
+
+    private boolean miiExists(String id) {
+        for (MiiStore.Mii m : MiiStore.load(getFilesDir())) if (MiiStore.hex(m.createId).equals(id)) return true;
+        return false;
     }
 }
