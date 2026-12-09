@@ -310,7 +310,12 @@ final class TouchControls extends View {
         try { return ControlsDoc.read(s); }
         catch (IllegalArgumentException e) {
             unreadable = true;
-            if (!prefs().contains("layout.bak")) prefs().edit().putString("layout.bak", s).commit();   // the player's choices survive a downgrade or a bad control
+            String bak = prefs().getString("layout.bak", null);
+            if (!s.equals(bak)) {   // a different unreadable text than the one kept: it is kept too, the one before moves to layout.bak2
+                android.content.SharedPreferences.Editor ed = prefs().edit();
+                if (bak != null) ed.putString("layout.bak2", bak);
+                ed.putString("layout.bak", s).commit();   // the player's choices survive a downgrade or a bad control
+            }
             Native.note("on-screen controls: the saved layout cannot be read (" + e.getMessage() + "): the default is used, the saved text is kept as layout.bak");
             return new ControlsDoc();
         }

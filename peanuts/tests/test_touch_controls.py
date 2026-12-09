@@ -33,6 +33,8 @@ class Wiring(unittest.TestCase):
         self.assertIn('putString("picture@" + prof', t)
         # a layout that cannot be read is kept as layout.bak and the move-over does not write over it
         self.assertIn('putString("layout.bak", s)', t)
+        self.assertIn('if (!s.equals(bak))', t)   # a later, different unreadable text is kept too
+        self.assertIn('putString("layout.bak2", bak)', t)   # and the one before it rotates to bak2
         self.assertIn('pictureKnown && !unreadable', t)
 
     def test_view_marshals_six_floats_as_before(self):
