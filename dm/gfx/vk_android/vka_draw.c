@@ -2297,6 +2297,14 @@ static int make_images(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], in
             } else if (vka_tex_id_pending_rec(r[i].tid, r[i].dim) || (r[i].what == VKA_R_IMG && vka_tex_id_storage_pending(r[i].tid))) {
                 any = 1; if (dry) return 1;
                 vka_tex_id_view(r[i].tid, g_cb, r[i].dim, wbf_view_of_binding(r[i].what == VKA_R_IMG, r[i].flags, DMSH_VK_BF_RW), NULL);
+            } else if (r[i].desc == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE && sh[st]->idecl_views) {   // a storage image whose list lacks the format the shader declares: remade with it here, outside the pass (vka_tex_id_decl_pending)
+                VkFormat dcl = (VkFormat)vkid_find(&sh[st]->idecl, r[i].binding), got;
+                if (dcl && !idecl_floatized(&r[i], dcl) && vka_tex_id_decl_pending(r[i].tid, dcl, !dry)) {
+                    any = 1; if (dry) return 1;
+                    VkImageView dv = vka_tex_id_view_decl_remake(r[i].tid, g_cb, r[i].dim, wbf_view_of_binding(1, r[i].flags, DMSH_VK_BF_RW), dcl, &got);
+                    static _Atomic int said; if (atomic_fetch_add(&said, 1) < 8)
+                        VLOG("shader %016llx binding %u: texture ID %d remade outside the pass for its declared VkFormat %d: %s", (unsigned long long)sh[st]->key, r[i].binding, r[i].tid, (int)dcl, dv && got == dcl ? "viewed in it" : "still not in its list");
+                }
             }
         }
         // PEANUTS end
