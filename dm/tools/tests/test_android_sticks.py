@@ -16,7 +16,7 @@ class Wiring(unittest.TestCase):
     def test_each_stick_its_mode_from_the_layout(self):
         t = (JAVA / 'TouchControls.java').read_text(encoding='utf-8')
         # the mode is the layout's (a screen without one: Settings' Left stick / Right stick); only a stick that is not Fixed is parked for the host
-        self.assertIn('smode[right ? 1 : 0] = StickFloat.mode(c.mode);', t)
+        self.assertIn('smode[right ? 1 : 0] = StickFloat.mode(gm != null ? gm : c.mode);', t)   # a game's own Left / Right stick (its page) over its layout's
         self.assertIn('if (!placed) c.mode = stickMode(getContext(), right);', t)
         self.assertIn('(kind[i] == STICK && smode[stick[i]] != StickFloat.FIXED ? PARK : 0)', t)
         # Swipe: the movement since the last event, back to the centre once the finger rests

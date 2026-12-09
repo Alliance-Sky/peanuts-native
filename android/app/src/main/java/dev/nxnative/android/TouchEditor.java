@@ -18,7 +18,9 @@ import android.view.WindowManager;
 public final class TouchEditor extends Activity {
     private TouchControls controls;
 
-    static void open(Activity a) { a.startActivity(new Intent(a, TouchEditor.class)); }
+    static void open(Activity a) { open(a, null); }
+    /** titleId: a game's page (its own layout, This game / All games along the top), or null for every game */
+    static void open(Activity a, String titleId) { a.startActivity(new Intent(a, TouchEditor.class).putExtra("title_id", titleId)); }
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -28,6 +30,8 @@ public final class TouchEditor extends Activity {
         getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
         getWindow().setDecorFitsSystemWindows(false);
         controls = TouchControls.withoutHost(this);
+        String titleId = getIntent().getStringExtra("title_id");
+        if (titleId != null) controls.setGame(titleId);   // a game's page: its own layout first
         controls.onEditEnd = this::finish;
         setContentView(controls);
         controls.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {   // the editor opens once the controls are laid out for this window

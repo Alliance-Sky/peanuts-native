@@ -172,14 +172,18 @@ final class TouchControls extends View {
     }
 
     private void readPrefs() {
-        opacity = prefs().getFloat("opacity", ControllerSettings.OPACITY);
-        scale = prefs().getFloat("scale", ControllerSettings.SIZE);
-        haptics = prefs().getBoolean("haptics", ControllerSettings.HAPTICS);
-        fit = prefs().getBoolean("fit", ControllerSettings.FIT);
-        hideAfter = prefs().getInt("hide_after", ControllerSettings.HIDE_AFTER);
-        beside = prefs().getBoolean("beside", ControllerSettings.BESIDE);
-        swipeSens = prefs().getFloat("swipe", ControllerSettings.SWIPE);
+        SharedPreferences p = prefs();
+        opacity = p.getFloat(own(p, "opacity"), ControllerSettings.OPACITY);
+        scale = p.getFloat(own(p, "scale"), ControllerSettings.SIZE);
+        haptics = p.getBoolean(own(p, "haptics"), ControllerSettings.HAPTICS);
+        fit = p.getBoolean(own(p, "fit"), ControllerSettings.FIT);
+        hideAfter = p.getInt(own(p, "hide_after"), ControllerSettings.HIDE_AFTER);
+        beside = p.getBoolean(own(p, "beside"), ControllerSettings.BESIDE);
+        swipeSens = p.getFloat(own(p, "swipe"), ControllerSettings.SWIPE);
     }
+
+    /** The pref this view reads a setting from: in a game its own (the game page's On-screen controller, the quick menu) when it has one, else every game's */
+    private String own(SharedPreferences p, String key) { return ControllerSettings.own(p.getAll().keySet(), key, titleId); }
 
     /** The old group layout of this screen is still waiting for a game to move it over (the picture's place is known only there): without a game the editor would save
      *  it for an assumed 16:9 picture, so Settings' page leaves it to the first game */
@@ -190,8 +194,16 @@ final class TouchControls extends View {
 
     /** A running game: the page (another process, or the other screen) may have changed the prefs since the last read. Opacity and the tick only redraw; Size, Fit,
      *  Spacing and offset or the layout lay the controls out anew, which the host answers by letting go of every held finger, so that happens only when one changed */
+    /** Left / Right stick as the page has them now: every game's and this game's own */
+    private String sticksNow() {
+        SharedPreferences p = prefs();
+        String g = titleId == null ? "" : p.getString(ControllerSettings.gameKey("stick_l", titleId), "") + "," + p.getString(ControllerSettings.gameKey("stick_r", titleId), "");
+        return stickMode(getContext(), false) + " " + stickMode(getContext(), true) + " " + g;
+    }
+
     void refreshPrefs() {
         if (editing) return;
+        if (host) { int m = mode(getContext(), titleId); if (m != mode) setMode(m); }   // Show changed on a page
         float[] before = shiftValues(w2l());
         float scaleBefore = scale;
         boolean fitBefore = fit;
@@ -199,7 +211,7 @@ final class TouchControls extends View {
         boolean layoutChanged = prof != null && (!java.util.Objects.equals(prefs().getString("layout", null), layoutRead)
                 || gameKey != null && !java.util.Objects.equals(prefs().getString(gameKey, null), gameRead));   // the page may have reset this game's own
         if (layoutChanged) prof = null;   // as reload(): the layout read again
-        boolean sticksChanged = !placed && !(stickMode(getContext(), false) + " " + stickMode(getContext(), true)).equals(sticksRead);   // Left / Right stick on a default screen
+        boolean sticksChanged = !sticksNow().equals(sticksRead);   // Left / Right stick on the page (every game's on a default screen, or the game's own)
         if (layoutChanged || sticksChanged || scale != scaleBefore || fit != fitBefore || !java.util.Arrays.equals(before, shiftValues(w2l()))) layout(getWidth(), getHeight());
         scheduleHide();   // Hide after no touch may have changed on the page
         invalidate();
@@ -214,7 +226,8 @@ final class TouchControls extends View {
     }
 
     /** The game this view runs over (GameActivity, before its first layout): a screen it has its own layout for draws that one, and the editor edits it */
-    void setGame(String titleId) { gameKey = GameLayouts.key(titleId); prof = null; }
+    void setGame(String titleId) { gameKey = GameLayouts.key(titleId); this.titleId = gameKey == null ? null : titleId; prof = null; readPrefs(); }
+    private String titleId;   // in a game (setGame): its settings of its own override every game's
 
     private void note(String line) { if (host) Native.note(line); }
 
@@ -249,9 +262,12 @@ final class TouchControls extends View {
 
     static final int MODE_AUTO = 0, MODE_ON = 1, MODE_OFF = 2;
     static final String[] MODE_NAMES = {"Auto", "On", "Off"};
-    /** The "On-screen controls" setting, kept for every game: Auto (hidden once a controller is used, until it disconnects), On or Off */
-    static int mode(Context c) { int m = Prefs.open(c, "touch_controls").getInt("mode", MODE_AUTO); return m >= 0 && m < MODE_NAMES.length ? m : MODE_AUTO; }
-    static void mode(Context c, int m) { Prefs.open(c, "touch_controls").edit().putInt("mode", m).commit(); }
+    /** Show: Auto (hidden once a controller is used, until it disconnects), On or Off; a game's own when it has one (titleId null: every game's) */
+    static int mode(Context c, String titleId) {
+        SharedPreferences p = Prefs.open(c, "touch_controls");
+        int m = p.getInt(ControllerSettings.own(p.getAll().keySet(), "mode", titleId), MODE_AUTO);
+        return m >= 0 && m < MODE_NAMES.length ? m : MODE_AUTO;
+    }
     /** Each stick's mode as the player reads it, at StickFloat's index (Swipe: the right stick only) */
     static final String[] STICK_NAMES = {"Fixed", "Floating", "Hidden", "Swipe"};
     /** Settings' Left stick / Right stick: a stick's mode on a screen without a layout (pref stick_l / stick_r, the layout's names; fixed by default) */
@@ -290,10 +306,6 @@ final class TouchControls extends View {
     // a floated pointer waits for its first move (StickFloat.settle), the host told nothing yet: when it came down (event time; -1, not waiting) and where
     private final long[] waitT = {-1, -1};
     private final float[] waitX = new float[2], waitY = new float[2];
-    /** Settings › On-screen controller › Show / hide button: the small button at the top centre that shows or hides the controls (on by default), for every game */
-    static boolean toggleButton(Context c) { return Prefs.open(c, "touch_controls").getBoolean("button", true); }
-    static void toggleButton(Context c, boolean on) { Prefs.open(c, "touch_controls").edit().putBoolean("button", on).commit(); }
-
     /** Whether anything is drawn, the show / hide button included; onSwitch gets each change (GameActivity: the panel's handle) */
     private boolean visible() { return available && rule.shown(mode); }
     java.util.function.Consumer<Boolean> onSwitch;
@@ -414,9 +426,10 @@ final class TouchControls extends View {
             if (!ControlsDoc.STICK.equals(c.kind)) continue;
             boolean right = c.id.equals("stick_r");
             if (!placed) c.mode = stickMode(getContext(), right);   // a screen without a layout: Settings' Left stick / Right stick
-            smode[right ? 1 : 0] = StickFloat.mode(c.mode);
+            String gm = titleId == null ? null : prefs().getString(ControllerSettings.gameKey(right ? "stick_r" : "stick_l", titleId), null);   // the game's own: over any layout's
+            smode[right ? 1 : 0] = StickFloat.mode(gm != null ? gm : c.mode);
         }
-        sticksRead = stickMode(getContext(), false) + " " + stickMode(getContext(), true);
+        sticksRead = sticksNow();
         float[][] at = ControlsDoc.place(shifted(list, w >= h), w, h, d, !placed);
         n = 0;
         for (int pass = 0; pass < 2; pass++) {   // the host's controls first, then Home and Capture
@@ -565,7 +578,7 @@ final class TouchControls extends View {
     }
 
     private void load() {
-        button = toggleButton(getContext());
+        button = prefs().getBoolean(own(prefs(), "button"), true);
         doc = readDoc(GameLayouts.ALL);
         game = gameKey == null ? null : readDoc(gameKey);
         legacy = null;
@@ -853,6 +866,7 @@ final class TouchControls extends View {
     /** Settings' Buttons shown: the Buttons list over this screen's controls, each switch kept at once; closed runs when it closes */
     void buttons(Runnable closed) {
         if (prof == null || editor != null) return;
+        forGame = gameKey != null;   // a game's page: the switches go into its own layout
         editor = new EditorModel(start(), false);
         buttonsDialog(() -> { editor = null; relayout(); closed.run(); });
     }
@@ -892,7 +906,7 @@ final class TouchControls extends View {
 
     private void toolTap(int k) {
         if (haptics) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-        if (k == T_SCOPE && gameKey == null) {   // Settings' editor: Try, and back to moving
+        if (k == T_SCOPE && !host) {   // Settings' editor (a game's page too, which edits that game's layout): Try, and back to moving
             trying = !trying; editor.okBar(); Arrays.fill(pressed, 0); Arrays.fill(sticks, 0);
         } else if (k == T_SCOPE) switchScope();
         else if (k == T_UNDO) { if (editor.undo()) { relayout(); saveEdits(); } }
@@ -1194,8 +1208,8 @@ final class TouchControls extends View {
                 int at = k - first;
                 float x = x0 + (at % per) * (bw + gap), y = m + (at / per) * (bh + gap);
                 tool[k].set(x, y, x + bw, y + bh);
-                boolean cur = k >= T_TOP && k < T_RESET && Math.abs(placeY - (k - T_TOP) * 0.5f) < 0.01f || k == T_GRID && editor.grid || k == T_SCOPE && (gameKey != null ? forGame : trying);
-                String label = k != T_SCOPE ? TOOL[k] : gameKey == null ? "Try" : forGame ? "This game" : "All games";
+                boolean cur = k >= T_TOP && k < T_RESET && Math.abs(placeY - (k - T_TOP) * 0.5f) < 0.01f || k == T_GRID && editor.grid || k == T_SCOPE && (host ? forGame : trying);
+                String label = k != T_SCOPE ? TOOL[k] : !host ? "Try" : forGame ? "This game" : "All games";
                 drawButton(c, tool[k], label, k == T_DONE ? 2 : cur ? 1 : k == T_UNDO && !editor.canUndo() ? 3 : 0, u);
             }
             hintY = tool[TOOL.length - 1].bottom + 22 * u;
@@ -1276,7 +1290,12 @@ final class TouchControls extends View {
         mg.setOrientation(RadioGroup.HORIZONTAL);
         for (int i = 0; i < MODE_NAMES.length; i++) { RadioButton b = new RadioButton(ctx); b.setId(4000 + i); b.setText(MODE_NAMES[i]); mg.addView(b); }
         mg.check(4000 + mode);
-        mg.setOnCheckedChangeListener((g, id) -> { mode(ctx, id - 4000); setMode(id - 4000); });
+        mg.setOnCheckedChangeListener((g, id) -> { prefs().edit().putInt(ControllerSettings.gameKey("mode", titleId), id - 4000).commit(); setMode(id - 4000); });
+        if (titleId != null) {   // in a game the rows are this game's own; the page in Settings has them for every game
+            TextView hint = new TextView(ctx);
+            hint.setText("For this game. Settings › Controls › On-screen controller sets them for every game.");
+            box.addView(hint);
+        }
         box.addView(mg);
         TextView ol = new TextView(ctx), sl = new TextView(ctx);
         SeekBar os = new SeekBar(ctx), ss = new SeekBar(ctx);
@@ -1315,8 +1334,8 @@ final class TouchControls extends View {
 
     private void save(boolean opacityMoved, boolean sizeMoved) {
         SharedPreferences.Editor e = prefs().edit();
-        if (opacityMoved) e.putFloat("opacity", opacity);
-        if (sizeMoved) e.putFloat("scale", scale);
+        if (opacityMoved) e.putFloat(ControllerSettings.gameKey("opacity", titleId), opacity);   // in a game: its own
+        if (sizeMoved) e.putFloat(ControllerSettings.gameKey("scale", titleId), scale);
         e.commit();
     }
 }

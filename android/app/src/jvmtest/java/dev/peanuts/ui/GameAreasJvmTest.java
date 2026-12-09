@@ -48,6 +48,7 @@ public final class GameAreasJvmTest {
         eq("graphics/Picture/display", GameAreas.place("Display", "Picture", "📺"));
         eq("graphics/Speed/lock", GameAreas.place("Hold 60 fps", "Speed", "🎯"));
         eq("controls/Controls/aim", GameAreas.place("Motion sensitivity", "Controls", "🎯"));
+        eq("controls/Controls/touch-controls", GameAreas.place("On-screen controller", "Controls", "🎮"));
         eq("options/Game options/cartridge", GameAreas.place("Switch 2 Edition", null, "🎮"));
         eq("options/Game options/language", GameAreas.place("Game language", "Game options", "🌐"));
         eq("saves/Saves/save-up", GameAreas.place("Back up saves", null, "💾"));

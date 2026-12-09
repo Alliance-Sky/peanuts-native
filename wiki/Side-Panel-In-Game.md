@@ -80,7 +80,7 @@ Only while the game runs in a [Peanuts Local](Multiplayer#peanuts-local-play-tog
 
 ### Controls
 - **Controllers > Player 1** (while a gamepad is connected).
-- **On-screen controls**: Auto / On / Off, opacity, size, **Edit layout**, and the log over the game. The rest (vibration, the show / hide button, Fit to screen, spacing and offset, the grid) is on **Settings > Controls > On-screen controller**.
+- **On-screen controls**: Auto / On / Off, opacity, size, **Edit layout**, and the log over the game. Auto / On / Off, opacity and size are kept for this game only; the game's page, **Game > Controls > On-screen controller**, has its other settings. The settings for every game (vibration, the show / hide button, Fit to screen, spacing and offset, the grid) are on **Settings > Controls > On-screen controller**.
 - **Rumble (the game's vibration)**.
 - **Motion sensitivity**: a slider, Slower to Faster.
 - **Next start**: the game's own switches that need a restart. Button mapping is in the game menu.

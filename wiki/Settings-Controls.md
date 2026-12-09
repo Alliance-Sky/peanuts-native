@@ -8,6 +8,8 @@ How you play: the on-screen controls, a controller, rumble, button mapping and m
 
 **Settings > Controls > On-screen controller** is a page of its own for the touch controls over the game. Everything on it is for every game and is kept at once.
 
+**A game's own settings.** A game's page, **Game > Controls > On-screen controller**, opens the same page for that game only. What you set there is kept for that game: **Show**, **Hide after no touch**, the **Show / hide button**, **Size**, **Opacity**, **Fit to screen**, **Vibrate on press**, **Touch beside the buttons**, **Left stick**, **Right stick** and **Swipe sensitivity**. Anything you leave alone follows the settings for all games, also when they change later. A stick's mode set there also overrides the stick's mode in the game's layout. **Edit layout** and the preview edit the game's own layout, with **Try** as on the page for all games. **Use the settings for all games** at the bottom removes what was set for the game; its own layout stays. Spacing and offset, the colours and the grid are for every game and are not on the game's page. In a game, the quick menu's **On-screen controls** rows (Auto / On / Off, opacity and size) are that game's own too.
+
 - **Preview** at the top: the layout a game gets on this screen, in landscape. Tap it to open the layout editor full screen over a dark grid (as **Edit layout** does). There **Try** (the first button along the top) lets you press the controls: each one lights up under your finger and a stick's knob follows it. Tap **Try** again to move them.
 - **Layout**
   - **Edit layout**: opens the layout editor without a game, full screen over a dark sample picture (below). The layout is for all games. A game's own layout is edited in the game.
