@@ -30,6 +30,12 @@ class Source(unittest.TestCase):
         self.assertIn('new Group("Controllers", r("Controllers", "controller"))', controls)
         self.assertIn('ControllersActivity.open(a, a instanceof GameActivity ? ((GameActivity) a).playerDevices() : null, game(a) == null ? null : game(a).titleId)', (NX / 'InGamePanel.java').read_text(encoding='utf-8'),
                       "over a game the tabs are the game's players")
+        panel = (NX / 'InGamePanel.java').read_text(encoding='utf-8')
+        self.assertIn('if (dev.peanuts.local.LocalStart.active()) { controllersRow.value("Not in a local room", false); return; }', panel,
+                      'in a local room the page would stop this device while the others play on')
+        self.assertIn('((GameActivity) a).controllersOpened();', panel, 'the menu closes first, and the return from the page does not pause the game')
+        game = (NX / 'GameActivity.java').read_text(encoding='utf-8')
+        self.assertIn('if (stopped && !paused && !fromControllers && Prefs.pauseOnReturn(', game)
 
     def test_page(self):
         src = PAGE.read_text(encoding='utf-8')

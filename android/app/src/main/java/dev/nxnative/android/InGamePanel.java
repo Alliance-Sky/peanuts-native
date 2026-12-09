@@ -53,7 +53,7 @@ public final class InGamePanel {
     private static final Handler UI = new Handler(Looper.getMainLooper());
     private static GameMenu menu;
     private static SidePanel panelOf;
-    private static GameMenu.Item backupRow, companionRow, arrangeRow;   // PEANUTS: companionRow and arrangeRow, the game's companion on one screen
+    private static GameMenu.Item backupRow, companionRow, arrangeRow, controllersRow;   // PEANUTS: companionRow and arrangeRow, the game's companion on one screen
     private static boolean fromGame;     // the quick menu was opened from the game menu: B goes back there
     private static boolean padOpened;    // ... with a controller
     private static final java.util.Map<SidePanel, Rail> rails = new java.util.WeakHashMap<>();
@@ -105,7 +105,17 @@ public final class InGamePanel {
         if (qk != 0) quickRow.value(dev.peanuts.ui.QuickButton.name(qk), false);   // the player's own button for it
         backupRow = new GameMenu.Item("save-up", "Back up the save", false, () -> backup(a));
         rows.add(backupRow);
-        rows.add(new GameMenu.Item("controller", "Controllers", true, () -> dev.peanuts.controllers.ControllersActivity.open(a, a instanceof GameActivity ? ((GameActivity) a).playerDevices() : null, game(a) == null ? null : game(a).titleId)));   // the game's players as tabs, its Button mapping under each controller's; a change applies when the game is back on screen
+        // The game's players as tabs, Settings' Button mapping under each controller's; a change applies when the game is back on screen. The menu closes
+        // first, as for the other pages, and the return does not pause the game (GameActivity.controllersOpened). Not in a local room: the page over the game
+        // would stop this device's game while the others play on
+        controllersRow = new GameMenu.Item("controller", "Controllers", true, () -> {
+            if (dev.peanuts.local.LocalStart.active()) { controllersRow.value("Not in a local room", false); return; }
+            menu.close(() -> {
+                if (a instanceof GameActivity) ((GameActivity) a).controllersOpened();
+                dev.peanuts.controllers.ControllersActivity.open(a, a instanceof GameActivity ? ((GameActivity) a).playerDevices() : null, game(a) == null ? null : game(a).titleId);
+            });
+        });
+        rows.add(controllersRow);
         rows.add(new GameMenu.Item("log", "Share log", false, () -> menu.close(() -> shareLog(a, id, name))));
         GameMenu.Item stop = new GameMenu.Item("stop", "Stop the game", false, () -> {
             Native.note("stopped by the user");
