@@ -8,7 +8,6 @@ import android.graphics.Color;
 import android.graphics.DashPathEffect;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.util.TypedValue;
@@ -27,6 +26,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
+import dev.peanuts.touch.Colors;
 import dev.peanuts.touch.ControllerSettings;
 import dev.peanuts.touch.ControlsDoc;
 import dev.peanuts.touch.Defaults;
@@ -113,9 +113,9 @@ final class TouchControls extends View {
     private int dragI = -1, dragId = -1, pinchId = -1;   // dragI: a control (its index in the editor's list), PICTURE for the picture
     private boolean moved, sliding;
     private float downX, downY, startX, startY, lastX, lastY, pinchD0, pinchS0;
-    private final RectF[] tool = new RectF[9];   // the editor's buttons along the top (This game / All games only in a game)
-    private static final String[] TOOL = {"This game", "Undo", "Grid", "Buttons", "Top", "Centre", "Bottom", "Reset", "Done"};
-    private static final int T_SCOPE = 0, T_UNDO = 1, T_GRID = 2, T_BUTTONS = 3, T_TOP = 4, T_RESET = 7, T_DONE = 8;
+    private final RectF[] tool = new RectF[10];   // the editor's buttons along the top (This game / All games only in a game)
+    private static final String[] TOOL = {"This game", "Undo", "Grid", "Buttons", "Colors", "Top", "Centre", "Bottom", "Reset", "Done"};
+    private static final int T_SCOPE = 0, T_UNDO = 1, T_GRID = 2, T_BUTTONS = 3, T_COLORS = 4, T_TOP = 5, T_RESET = 8, T_DONE = 9;
     // Settings' full-screen editor (no game): Try, the top bar's first button there, lets the controls be pressed and lit instead of moved
     private boolean trying;
     /** Run when the preview (no game, no editor) is tapped: Settings' page opens the full-screen editor */
@@ -132,8 +132,8 @@ final class TouchControls extends View {
     private final Runnable longPress = () -> { toggleLong = true; performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); settings(); };
 
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), line = new Paint(Paint.ANTI_ALIAS_FLAG), text = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Path path = new Path();
     private final RectF rect = new RectF();
+    private final ControlsPainter painter = new ControlsPainter(getResources().getDisplayMetrics().density);   // the controls' look and colours
 
     TouchControls(Context c, boolean input) { this(c, input, true); }
 
@@ -550,6 +550,30 @@ final class TouchControls extends View {
         note("on-screen controls: screen " + prof + " draws the layout for all games again in this game");
     }
 
+    /** Colors (the editor's button): the presets and the saved designs, the one picked used at once for every game; a custom design is made in Settings */
+    private void colorsDialog() {
+        if (!(getContext() instanceof Activity)) return;
+        List<String> names = new ArrayList<>(Arrays.asList(Colors.NAMES));
+        List<ControlsDoc.Look> looks = new ArrayList<>();
+        for (String p : Colors.PRESETS) looks.add(Colors.preset(p));
+        for (java.util.Map.Entry<String, ControlsDoc.Look> e : Colors.readDesigns(prefs().getString("designs", null)).entrySet()) { names.add(e.getKey()); looks.add(e.getValue()); }
+        int at = Colors.CUSTOM.equals(doc.look.preset) ? -1 : Math.max(0, Arrays.asList(Colors.PRESETS).indexOf(doc.look.preset));
+        new dev.peanuts.ui.Sheet(getContext()).setTitle("Colors")
+                .setSingleChoiceItems(names.toArray(new String[0]), at, (d, k) -> { setLook(looks.get(k)); d.dismiss(); })
+                .setNegativeButton("Close", null).show();
+    }
+
+    /** The colours for every game: kept in the layout for all games (read again first, so its screens stay), drawn at once */
+    void setLook(ControlsDoc.Look look) {
+        ControlsDoc d = readDoc(GameLayouts.ALL);
+        d.look = Colors.copy(look);
+        d.look.opacity = Float.NaN; d.look.size = Float.NaN;   // those stay in their own prefs
+        prefs().edit().putString(GameLayouts.ALL, d.write()).commit();
+        doc = d;
+        note("on-screen controls: colors " + Colors.name(d.look));
+        invalidate();
+    }
+
     /** The picture's position on this screen (the in-game panel's Picture rows): Top / Centre / Bottom of the free space */
     void positionRows(Context ctx, LinearLayout box) {
         TextView t = new TextView(ctx);
@@ -719,6 +743,7 @@ final class TouchControls extends View {
         else if (k == T_UNDO) { if (editor.undo()) { relayout(); saveEdits(); } }
         else if (k == T_GRID) { editor.grid = !editor.grid; prefs().edit().putBoolean("grid", editor.grid).commit(); }
         else if (k == T_BUTTONS) buttonsDialog(null);
+        else if (k == T_COLORS) colorsDialog();
         else if (k < T_RESET) { placeY = (k - T_TOP) * 0.5f; relayout(); savePicture(); }
         else if (k == T_RESET) {
             if (!(getContext() instanceof Activity)) return;
@@ -845,42 +870,26 @@ final class TouchControls extends View {
         float dp = getResources().getDisplayMetrics().density;
         line.setStrokeWidth(Math.max(1.5f, 1.6f * dp));
         if (editing) { drawControls(c); drawEditor(c, dp); return; }
-        // The show / hide button (when it is on): a small pad outline, mostly transparent over the game, fainter still while the controls are hidden
+        // The show / hide button (when it is on): a small pad outline, quiet over the game, fainter still while the controls are hidden
         boolean on = active();
-        if (button) {
-            float ta = on ? 1f : 0.7f;
-            fill.setColor(Color.argb(Math.round(255 * 0.15f * ta), 0, 0, 0));
-            c.drawCircle(tx, ty, tr, fill);
-            line.setColor(Color.argb(Math.round(255 * 0.4f * ta), 255, 255, 255));
-            c.drawCircle(tx, ty, tr, line);
-            rect.set(tx - tr * 0.6f, ty - tr * 0.3f, tx + tr * 0.6f, ty + tr * 0.35f);
-            c.drawRoundRect(rect, tr * 0.3f, tr * 0.3f, line);
-            if (!on) c.drawLine(tx - tr * 0.65f, ty + tr * 0.65f, tx + tr * 0.65f, ty - tr * 0.65f, line);
-        }
+        if (button) painter.toggle(c, tx, ty, tr, on);
         if (!on) return;
         drawControls(c);
     }
 
+    /** Each control in the look of ControlsPainter, with its colour from the layout's look (Colors; the app theme's colour for App theme) */
     private void drawControls(Canvas c) {
+        painter.opacity = opacity;
+        int accent = getContext().getColor(R.color.bn_accent);
+        boolean[] dir = new boolean[4];
+        long[] dirs = {UP, RIGHT, DOWN, LEFT};
         for (int i = 0; i < n; i++) {
-            boolean held = pressed[i] != 0;
-            fill.setColor(held ? Color.argb(alpha(0.55f), 255, 255, 255) : Color.argb(alpha(0.35f), 0, 0, 0));
-            line.setColor(Color.argb(alpha(0.9f), 255, 255, 255));
-            if (kind[i] == STICK) drawStick(c, i);
-            else if (kind[i] == DPAD) drawDpad(c, i);
-            else {
-                if (shape[i] == SHAPE_SHOULDER) {
-                    rect.set(cx[i] - r[i], cy[i] - r[i] * 0.62f, cx[i] + r[i], cy[i] + r[i] * 0.62f);
-                    c.drawRoundRect(rect, r[i] * 0.5f, r[i] * 0.5f, fill);
-                    c.drawRoundRect(rect, r[i] * 0.5f, r[i] * 0.5f, line);
-                } else {
-                    c.drawCircle(cx[i], cy[i], r[i], fill);
-                    c.drawCircle(cx[i], cy[i], r[i], line);
-                }
-                text.setColor(held ? Color.argb(alpha(1f), 0, 0, 0) : Color.argb(alpha(1f), 255, 255, 255));
-                text.setTextSize(r[i] * (label[i].length() > 1 ? 0.72f : 0.95f));
-                c.drawText(label[i], cx[i], cy[i] - (text.descent() + text.ascent()) / 2, text);
-            }
+            int rgb = Colors.fill(doc.look, list.get(src[i]).id, accent);
+            if (kind[i] == STICK) painter.stick(c, cx[i], cy[i], r[i], sticks[2 * stick[i]], sticks[2 * stick[i] + 1], rgb);
+            else if (kind[i] == DPAD) {
+                for (int k = 0; k < 4; k++) dir[k] = (pressed[i] & dirs[k]) != 0;
+                painter.dpad(c, cx[i], cy[i], r[i], dir, rgb);
+            } else painter.button(c, cx[i], cy[i], r[i], label[i], shape[i] == SHAPE_SHOULDER, pressed[i] != 0, rgb);
         }
     }
 
@@ -982,40 +991,6 @@ final class TouchControls extends View {
             drawButton(c, barBtn[b], BAR[b], b == barBtn.length - 1 ? 2 : 0, u);
         }
         return top > m ? m + 22 * u : bar.bottom + 22 * u;
-    }
-
-    private void drawStick(Canvas c, int i) {
-        float sx = sticks[2 * stick[i]], sy = sticks[2 * stick[i] + 1];
-        boolean held = sx != 0 || sy != 0;
-        fill.setColor(Color.argb(alpha(0.25f), 0, 0, 0));
-        c.drawCircle(cx[i], cy[i], r[i], fill);
-        c.drawCircle(cx[i], cy[i], r[i], line);
-        float k = r[i] * 0.55f, kx = cx[i] + sx * k, ky = cy[i] - sy * k;
-        fill.setColor(held ? Color.argb(alpha(0.6f), 255, 255, 255) : Color.argb(alpha(0.4f), 90, 90, 90));
-        c.drawCircle(kx, ky, r[i] * 0.45f, fill);
-        c.drawCircle(kx, ky, r[i] * 0.45f, line);
-    }
-
-    private void drawDpad(Canvas c, int i) {
-        float x = cx[i], y = cy[i], rr = r[i], w = rr * 0.36f;
-        fill.setColor(Color.argb(alpha(0.25f), 0, 0, 0));
-        c.drawCircle(x, y, rr, fill);
-        c.drawCircle(x, y, rr, line);
-        long[] dirs = {UP, RIGHT, DOWN, LEFT};
-        for (int k = 0; k < 4; k++) {
-            boolean held = (pressed[i] & dirs[k]) != 0;
-            path.reset();
-            // a triangle pointing away from the centre, rotated a quarter turn per direction
-            float[] pts = {0, -rr * 0.82f, w, -rr * 0.38f, -w, -rr * 0.38f};
-            for (int j = 0; j < 6; j += 2) {
-                float px = pts[j], py = pts[j + 1];
-                for (int t = 0; t < k; t++) { float q = px; px = -py; py = q; }
-                if (j == 0) path.moveTo(x + px, y + py); else path.lineTo(x + px, y + py);
-            }
-            path.close();
-            fill.setColor(held ? Color.argb(alpha(0.9f), 255, 255, 255) : Color.argb(alpha(0.35f), 255, 255, 255));
-            c.drawPath(path, fill);
-        }
     }
 
     // ---- Settings: opacity, size and the haptic tick, kept in the app's preferences ----

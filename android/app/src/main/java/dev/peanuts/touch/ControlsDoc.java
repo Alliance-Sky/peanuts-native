@@ -126,7 +126,7 @@ public final class ControlsDoc {
         if ((Integer) v > VERSION) throw new IllegalArgumentException("This layout was made by a newer version of Peanuts. Update the app to use it.");
         ControlsDoc d = new ControlsDoc();
         if (m.get("name") instanceof String) d.name = (String) m.get("name");
-        if (m.get("look") instanceof Map) d.look = look((Map<?, ?>) m.get("look"));
+        if (m.get("look") instanceof Map) d.look = readLook((Map<?, ?>) m.get("look"));
         Object s = m.get("screens");
         if (s != null && !(s instanceof Map)) throw damaged("its screens are not a list of screens");
         if (s != null) for (Map.Entry<?, ?> e : ((Map<?, ?>) s).entrySet()) {
@@ -141,7 +141,8 @@ public final class ControlsDoc {
     private static IllegalArgumentException bad() { return new IllegalArgumentException("This file is not an on-screen controller layout."); }
     private static IllegalArgumentException damaged(String what) { return new IllegalArgumentException("This layout cannot be used: " + what + "."); }
 
-    private static Look look(Map<?, ?> m) {
+    /** A look from its JSON object (a document's or a saved design's); throws as read does */
+    public static Look readLook(Map<?, ?> m) {
         Look l = new Look();
         if (m.get("preset") instanceof String) l.preset = (String) m.get("preset");
         if (m.get("base") instanceof String) {
@@ -211,13 +212,7 @@ public final class ControlsDoc {
         m.put("format", FORMAT);
         m.put("version", VERSION);
         m.put("name", name);
-        Map<String, Object> lk = new LinkedHashMap<>();
-        lk.put("preset", look.preset);
-        lk.put("base", look.base);
-        lk.put("colors", new LinkedHashMap<>(look.colors));
-        if (!Float.isNaN(look.opacity)) lk.put("opacity", num(look.opacity));
-        if (!Float.isNaN(look.size)) lk.put("size", num(look.size));
-        m.put("look", lk);
+        m.put("look", lookMap(look));
         Map<String, Object> sc = new LinkedHashMap<>();
         for (Map.Entry<String, List<Control>> e : screens.entrySet()) {
             List<Object> cs = new ArrayList<>();
@@ -237,6 +232,17 @@ public final class ControlsDoc {
         }
         m.put("screens", sc);
         return Json.write(m);
+    }
+
+    /** A look as its JSON object */
+    public static Map<String, Object> lookMap(Look look) {
+        Map<String, Object> lk = new LinkedHashMap<>();
+        lk.put("preset", look.preset);
+        lk.put("base", look.base);
+        lk.put("colors", new LinkedHashMap<>(look.colors));
+        if (!Float.isNaN(look.opacity)) lk.put("opacity", num(look.opacity));
+        if (!Float.isNaN(look.size)) lk.put("size", num(look.size));
+        return lk;
     }
 
     /** 5 decimals: a hundredth of a pixel on a 2400 px screen, so a placed control comes back where it was */
