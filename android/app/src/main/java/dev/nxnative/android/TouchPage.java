@@ -54,7 +54,7 @@ public final class TouchPage extends Activity {
 
         LinearLayout show = card(content, "Show");
         PUi.Setting mode = row("eye", "Show", modeLabel(TouchControls.mode(this)), null).chevron(this);
-        mode.view.setOnClickListener(v -> new PadFocus.Builder(this).setTitle("Show")
+        mode.view.setOnClickListener(v -> new dev.peanuts.ui.Sheet(this).setTitle("Show")
                 .setSingleChoiceItems(TouchControls.MODE_NAMES, TouchControls.mode(this), (d, w) -> { TouchControls.mode(this, w); mode.value(modeLabel(w)); d.dismiss(); })
                 .setNegativeButton("Cancel", null).show());
         show.addView(mode.view);
@@ -80,7 +80,7 @@ public final class TouchPage extends Activity {
             String[] names = new String[sizes.length];
             int at = 0, now = prefs().getInt("grid_size", ControllerSettings.GRID_DP);
             for (int k = 0; k < sizes.length; k++) { names[k] = sizes[k] + " dp"; if (sizes[k] == now) at = k; }
-            new PadFocus.Builder(this).setTitle("Grid size").setSingleChoiceItems(names, at, (d, w) -> {
+            new dev.peanuts.ui.Sheet(this).setTitle("Grid size").setSingleChoiceItems(names, at, (d, w) -> {
                 prefs().edit().putInt("grid_size", sizes[w]).commit();
                 grid.value(names[w]);
                 d.dismiss();
@@ -110,7 +110,7 @@ public final class TouchPage extends Activity {
     /** A layout moved in groups by an earlier version moves over in the first game, where the picture's place is known: editing here would keep it for a guessed picture */
     private boolean oldLayoutWaits() {
         if (!preview.legacyPending()) return false;
-        new PadFocus.Builder(this).setTitle("Start a game first")
+        new dev.peanuts.ui.Sheet(this).setTitle("Start a game first")
                 .setMessage("The controls you moved in an earlier version move over to the new layout the first time a game runs, because the picture's place is known only there. Edit the layout after that.")
                 .setPositiveButton("OK", null).show();
         return true;
@@ -208,22 +208,18 @@ public final class TouchPage extends Activity {
         int max = ControllerSettings.SHIFT_MAX;
         String[] steps = new String[2 * max + 1];
         for (int i = -max; i <= max; i++) steps[i + max] = (i > 0 ? "+" : "") + i + " %";
-        LinearLayout box = new LinearLayout(this), sliders = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        sliders.setOrientation(LinearLayout.VERTICAL);
+        dev.peanuts.ui.Sheet.Body box = new dev.peanuts.ui.Sheet.Body(this), sliders = new dev.peanuts.ui.Sheet.Body(this);
         boolean[] land = {true};
         Runnable fill = () -> {
             sliders.removeAllViews();
             for (int k = 0; k < ControllerSettings.SHIFTS.length; k++) {
-                String key = ControllerSettings.shiftKey(ControllerSettings.SHIFTS[k], land[0]), word = SHIFT_WORDS[k][0];
-                TextView head = PUi.text(this, "", 14, R.color.bn_text, 600);
-                PUi.add(sliders, head, 14);
-                sliders.addView(StepSlider.view(this, word, steps, Math.round(prefs().getFloat(key, 0) * 100) + max, SHIFT_WORDS[k][1], SHIFT_WORDS[k][2], head::setText,
-                        i -> { prefs().edit().putFloat(key, (i - max) / 100f).commit(); preview.reload(); }));
+                String key = ControllerSettings.shiftKey(ControllerSettings.SHIFTS[k], land[0]);
+                sliders.group(dev.peanuts.ui.Sheet.slider(this, SHIFT_WORDS[k][0], steps, Math.round(prefs().getFloat(key, 0) * 100) + max,
+                        SHIFT_WORDS[k][1], SHIFT_WORDS[k][2], i -> { prefs().edit().putFloat(key, (i - max) / 100f).commit(); preview.reload(); }));
             }
         };
-        box.addView(new PUi.Segmented(this, new String[] {"Landscape", "Portrait"}, 0, i -> { land[0] = i == 0; fill.run(); }));
-        box.addView(sliders);
+        box.group(dev.peanuts.ui.Sheet.tabs(this, new String[] {"Landscape", "Portrait"}, 0, i -> { land[0] = i == 0; fill.run(); }));
+        box.group(sliders);
         fill.run();
         PUi.sheet(this, "Spacing and offset", box).setPositiveButton("Done", null).show();
     }
