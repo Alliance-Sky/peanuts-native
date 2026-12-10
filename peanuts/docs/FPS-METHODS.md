@@ -30,7 +30,7 @@ A game can combine methods: Demon Slayer 2 uses an Unreal limiter by name plus W
 | F | **Rewriter frame step** (`FRAME_STEP`: `step_*` rows in `patches.tsv`) | the game counts frames and has no published patch; RE finds the frame function | `fps_target`, `fps_hold on/off`; `fps_step_elapsed 1` plus an elapsed clock for caps above 60 | TotK `0100F2C0115B6000`, ASTRAL CHAIN `01007300020FA000` (elapsed), Age of Calamity `01002B00111A2000` (hold off; `fps_modes 30,60`), Paper Mario TTYD `0100ECD018EBE000`, Ocarina of Time `0400486024DEC000`; combined with D in BotW, with E in Dread |
 | G | **sead dynamic interval, decoupled** | Nintendo sead framework that steps by 60/interval; found by code shape in any build | `fps_decouple sead` | DK Bananza `040074A01BF12000`, Splatoon Raiders `0400380020056000` |
 | H | **Fixed steps per frame** | the framework runs N fixed steps per frame from a mode field | `fps_steps <build> <global> <members> <mode> <count>` | Mario Kart World `0400C3F00006E000` |
-| J | **Game owned only** | the timestep is baked in and nothing above works safely | no rows; record the evidence in the note | MK8D 4.0.1 (1/60 literal at 17 sites, no Warehouse entry) |
+| J | **Game owned only** | the timestep is baked in and nothing above works safely | no rows; record the evidence in the note | MK8D 4.0.1 (1/60 literal at 17 sites, no Warehouse entry), FINAL FANTASY TACTICS - The Ivalice Chronicles `010038B015560000` (counts frames: a UI animation's period doubled at a 30 cap) |
 
 ## Traps already met
 
