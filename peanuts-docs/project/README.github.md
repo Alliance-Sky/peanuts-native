@@ -236,7 +236,7 @@ Peanuts Native 0.2.0 includes 197 games. The Companion column shows whether a ga
 
 <!-- PEANUTS end: the Supported games table -->
 
-0.1.11 was checked on an AYN Thor (Adreno 740): the update kept every built game and setting and opened straight on Home. Tomodachi Life: Living the Dream was built on the phone, stopped, stayed stopped through a restart of the app, and then finished, and the build kit download, Build all and Free up space did what they say.
+0.2.0 was checked on an AYN Thor (Adreno 740): the update from 0.1.11 kept every built game and setting and opened straight on Home. Super Mario Odyssey and Mario Kart 8 Deluxe were built and played at 60 fps, the Controllers page, the on-screen controller and the Online page with a signed-in Nextendo account worked, Peanuts said so when there was no internet and kept playing offline, and the build kits came from the new kits-0.2 line.
 
 ## Features <!-- PEANUTS -->
 
