@@ -146,6 +146,17 @@ final class NextendoAccount {
         }
     }
 
+    /** Work that holds a user's refresh lock file (NextendoStore.dropLock) */
+    interface Locked { void run() throws IOException; }
+
+    /**
+     * Runs work under the user's lock in this process, the one token() holds across a refresh, so a refresh under way here ends first instead of
+     * meeting the lock file held (FileChannel.lock throws OverlappingFileLockException within one process). Same order as token(): this lock, then the file
+     */
+    void notRefreshing(String uid, Locked work) throws IOException {
+        synchronized (refreshing.computeIfAbsent(uid, k -> new Object())) { work.run(); }
+    }
+
     /** One refresh under the user's lock: the refresh token as kept now (another process may have replaced it), spent, the new one kept only in its place */
     private Answer refresh(String uid, long g, boolean again) {
         String rt = refreshToken(read(uid));

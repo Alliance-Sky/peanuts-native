@@ -322,7 +322,9 @@ public final class Nextendo {
             try { refresh = a.signOut(uid); } catch (IOException e) { Log.w(TAG, "sign-out: " + e.getMessage()); }
             choices(app).edit().remove(SHOW_PLAYING + uid).commit();
             if (done != null) UI.post(done);
-            try { NextendoStore.dropLock(app, uid); } catch (IOException e) { Log.w(TAG, "a refresh lock: " + e.getClass().getSimpleName()); }
+            // under the user's lock in this process first (the order token() takes them): a refresh under way here ends before, instead of the file lock throwing
+            try { a.notRefreshing(uid, () -> NextendoStore.dropLock(app, uid)); }
+            catch (IOException | RuntimeException e) { Log.w(TAG, "a refresh lock: " + e.getClass().getSimpleName()); }
             if (refresh != null) a.revoke(refresh);
         }, "nextendo-signout").start();
     }

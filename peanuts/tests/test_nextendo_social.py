@@ -129,9 +129,15 @@ class Sources(unittest.TestCase):
         out = n[n.index('    public static void signOut(Context c, String uid, Runnable done) {'):]
         out = out[:out.index('\n    }\n')]
         work = out[out.index('new Thread(() -> {'):]
-        for step in ('a.signOut(uid)', 'choices(app).edit().remove(SHOW_PLAYING + uid).commit();', 'NextendoStore.dropLock(app, uid);', 'a.revoke(refresh);', 'core(app)'):
+        for step in ('a.signOut(uid)', 'choices(app).edit().remove(SHOW_PLAYING + uid).commit();', 'NextendoStore.dropLock(app, uid)', 'a.revoke(refresh);', 'core(app)'):
             self.assertIn(step, work, 'off the UI thread: ' + step)
         self.assertLess(work.index('UI.post(done);'), work.index('NextendoStore.dropLock('), 'the page goes on before the lock waits for a refresh or Nextendo answers the revoke')
+        # a refresh in this process holds the file lock: the drop waits for it under the same per-user lock token() takes, and a throw never ends the thread
+        self.assertIn('try { a.notRefreshing(uid, () -> NextendoStore.dropLock(app, uid)); }', work)
+        self.assertIn('catch (IOException | RuntimeException e) { Log.w(TAG, "a refresh lock: " + e.getClass().getSimpleName()); }', work)
+        acct = src(ONLINE / 'NextendoAccount.java')
+        held = acct[acct.index('    void notRefreshing(String uid, Locked work) throws IOException {'):]
+        self.assertIn('synchronized (refreshing.computeIfAbsent(uid, k -> new Object())) { work.run(); }', held[:held.index('\n    }\n')], "token()'s lock, then the file: the same order")
         self.assertIn('OnlineArea.forget(uid);', out[:out.index('new Thread(')], "the game page's friends, on the UI thread whose map it is")
         self.assertIn('static void forget(String uid) { friends.keySet().removeIf(k -> k.startsWith(uid + " ")); }', src(ONLINE / 'OnlineArea.java'))
         s = src(ONLINE / 'NextendoStore.java')
