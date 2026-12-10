@@ -67,7 +67,10 @@ class Sources(unittest.TestCase):
         self.assertIn('c.getSharedPreferences("peanuts_online_choices", Context.MODE_PRIVATE)', n)
         out = n[n.index('    public static void signOut(Context c, String uid, Runnable done) {'):]
         out = out[:out.index('\n    }\n')]
-        self.assertIn('choices(app).edit().remove(SHOW_PLAYING + uid).commit();', out, 'Disconnect and Remove user forget the choice: a new connection starts with it off')
+        self.assertIn('try { refresh = a.signOut(uid); cleared = true; }', out)
+        self.assertIn('if (cleared) forgetShowPlaying(app, uid);', out, 'Disconnect and Remove user forget the choice: a new connection starts with it off (kept while the record stays)')
+        reset = n[n.index('    private static void forgetShowPlaying(Context app, String uid) {'):]
+        self.assertIn('for (int i = 0; i < 2; i++) if (choices(app).edit().remove(SHOW_PLAYING + uid).commit()) return;', reset[:reset.index('\n    }\n')], 'the commit is checked, and tried once more')
         self.assertNotIn('SHOW_PLAYING', src(ONLINE / 'NextendoAccount.java') + src(ONLINE / 'NextendoStore.java'), 'not in the account record')
         p = src(ONLINE / 'AccountPage.java')
         self.assertIn('switchLine(social, a, NextendoText.SHOW_PLAYING, Nextendo.showPlaying(a, uid), on -> Nextendo.showPlaying(a, uid, on));', p)

@@ -319,14 +319,21 @@ public final class Nextendo {
         new Thread(() -> {
             NextendoAccount a = core(app);
             String refresh = null;
-            try { refresh = a.signOut(uid); } catch (IOException e) { Log.w(TAG, "sign-out: " + e.getMessage()); }
-            choices(app).edit().remove(SHOW_PLAYING + uid).commit();
+            boolean cleared = false;
+            try { refresh = a.signOut(uid); cleared = true; } catch (IOException e) { Log.w(TAG, "sign-out: " + e.getMessage()); }
+            if (cleared) forgetShowPlaying(app, uid);   // the record stays when its clear failed: so does the player's switch
             if (done != null) UI.post(done);
             // under the user's lock in this process first (the order token() takes them): a refresh under way here ends before, instead of the file lock throwing
             try { a.notRefreshing(uid, () -> NextendoStore.dropLock(app, uid)); }
             catch (IOException | RuntimeException e) { Log.w(TAG, "a refresh lock: " + e.getClass().getSimpleName()); }
             if (refresh != null) a.revoke(refresh);
         }, "nextendo-signout").start();
+    }
+
+    /** Show friends what I play goes back to off for the next connection; a commit that fails is tried once more */
+    private static void forgetShowPlaying(Context app, String uid) {
+        for (int i = 0; i < 2; i++) if (choices(app).edit().remove(SHOW_PLAYING + uid).commit()) return;
+        Log.w(TAG, "Show friends what I play: its reset is not kept");
     }
 
     private static String runSignIn(Activity a, Context app, String uid) throws IOException {

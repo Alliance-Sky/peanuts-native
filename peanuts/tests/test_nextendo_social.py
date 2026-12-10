@@ -129,7 +129,7 @@ class Sources(unittest.TestCase):
         out = n[n.index('    public static void signOut(Context c, String uid, Runnable done) {'):]
         out = out[:out.index('\n    }\n')]
         work = out[out.index('new Thread(() -> {'):]
-        for step in ('a.signOut(uid)', 'choices(app).edit().remove(SHOW_PLAYING + uid).commit();', 'NextendoStore.dropLock(app, uid)', 'a.revoke(refresh);', 'core(app)'):
+        for step in ('a.signOut(uid)', 'forgetShowPlaying(app, uid);', 'NextendoStore.dropLock(app, uid)', 'a.revoke(refresh);', 'core(app)'):
             self.assertIn(step, work, 'off the UI thread: ' + step)
         self.assertLess(work.index('UI.post(done);'), work.index('NextendoStore.dropLock('), 'the page goes on before the lock waits for a refresh or Nextendo answers the revoke')
         # a refresh in this process holds the file lock: the drop waits for it under the same per-user lock token() takes, and a throw never ends the thread
