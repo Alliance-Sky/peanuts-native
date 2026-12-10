@@ -240,7 +240,7 @@ final class FriendsPage {
         boolean fav = !x.favorite;
         String[] items = {fav ? NextendoText.MAKE_FAVORITE : NextendoText.NOT_FAVORITE, NextendoText.REMOVE_FRIEND, NextendoText.BLOCK};
         String[] icons = {fav ? "star" : "star_off", "trash", "block"};
-        AlertDialog d = new AlertDialog.Builder(a).setTitle(n).setAdapter(menu(a, items, icons), (dd, w) -> {
+        AlertDialog d = new dev.peanuts.ui.Sheet(a).setTitle(n).setAdapter(menu(a, items, icons), (dd, w) -> {
             Feel.picked(dd);
             dd.dismiss();   // the menu goes before its question opens: one dialog at a time (show) would drop the question otherwise
             if (w == 0) onConfirm(a, body, NextendoText.favoriteTitle(n, fav), null, items[0], false, acct -> NextendoFriends.favorite(acct, uid, x.pid, fav, new Confirmed(NextendoFriends.FAVORITE, x.pid, fav)), again);
@@ -301,7 +301,7 @@ final class FriendsPage {
             change(a, kind, change, ok -> again.run());
         };
         if (danger) { PUi.confirmDanger(a, title, text == null ? "" : text, yes, go); return; }
-        AlertDialog.Builder b = new AlertDialog.Builder(a).setTitle(title);
+        AlertDialog.Builder b = new dev.peanuts.ui.Sheet(a).setTitle(title);
         if (text != null) b.setMessage(text);
         AlertDialog d = b.setPositiveButton(yes, Feel.confirm((x, w) -> go.run())).setNegativeButton("Cancel", null).create();
         show(d);
