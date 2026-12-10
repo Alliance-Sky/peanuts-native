@@ -415,6 +415,14 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Found on:** LEGO Horizon Adventures 1.4.0 on a Lenovo TB520FU.
 - **Check:** `t_fpslock`: `dm_fps_lock_unreal` is 1 for a main with Unreal's frame limit or present interval variables and 0 for the other engines' rows and a main with none (a version that always answers 0 fails case 8). On the tablet, LEGO Horizon Adventures 1.4.0 in play at caps of 45 and 40 for 2.5 minutes each: the pace lines read the game at 1.004 and 0.996 of real time (medians of 30) and the tempo 1.000 (0.990 to 1.000), against 0.75 and a tempo held at 0.990 before.
 
+### Sound ahead of the picture in a game that steps by measured time
+
+- **Symptom:** a game that steps its world by the time that passed sounds up to 0.4 s ahead of the picture whenever the device presents fewer frames than the game's rate, with underruns each time the lead starts over; the log's `the sound follows the game's pace` lines show a pace well under 1 and a tempo at 0.99.
+- **Cause:** the follower counts each presented frame as 1 / `nvn_game_fps` of game time. That is the game's pace only for a game that steps by frames: one that steps by measured time keeps real time whatever it presents, so at 51 fps under a 60 limit it was read as a game at 0.86, and the automatic mode, which slows the sound by at most 1 %, let the lead grow to the 0.4 s reset.
+- **Fix:** the profile key `audio_clock own` (`peanuts.c` `audio_clock_own`; `DM_AUDIO_CLOCK=own` / `frames` overrides it): `peanuts_tick` counts each presented frame by the real time since the one before, at most 1/15 s (`pn_as_frame_ns`), the path a game on an elapsed-time frame step or an Unreal main takes without a key (see the two entries above), so the sound keeps real time. Only for a game shown to step by measured time: a game that steps by frames (Fire Emblem: Three Houses steps each update by 1/60 s) runs slower than real time when frames are dropped, and the follower's frame count is the closer pace for it. Without the key every game is counted as before.
+- **Found on:** Red Dead Redemption (`01007820196A6000`, RAGE's `TIME::Update` adds the tick delta) with 60 fps rows on the AYN Thor: a lead of median 188 ms, up to 392 ms, and 28 underruns in 16 minutes counted by frames; tempo 1.000, its game clock at 0.994 of real time and no underruns in 18 minutes with its frames not counted.
+- **Check:** `t_peanuts_audiosync`: frames counted by real time keep the game's pace at 1 at any frame rate (the elapsed-time case above); the key only chooses that path in `peanuts_tick`.
+
 ### Audio pace drift under a frame cap
 
 - **Symptom:** `peanuts: the sound follows the game's pace: game 0.500 of real time ... sound +300 ms ahead` during 30 fps caps or FPSLocker cutscene drops.

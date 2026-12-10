@@ -105,6 +105,7 @@ typedef struct {
     uint32_t address_space;   // game.tsv address_space, the NPDM's address space type: 39 = the Switch's 64 GB alias region (hle_svc.c mem_init_once, guest_layout.h)
     uint32_t ikb_appear_delay;   // PEANUTS: game.tsv ikb_appear_delay (hle_swkbd.c h_ikb_Appear)
     uint32_t ikb_word_guard;   // PEANUTS: game.tsv ikb_word_guard (hle_swkbd.c h_ikb_UnsetWords)
+    uint32_t audio_clock_own;   // PEANUTS: game.tsv audio_clock own (peanuts.c peanuts_tick: the audio follower counts no frames)
 // END GENERATED: struct-fields
 } dm_game_profile_t;
 
