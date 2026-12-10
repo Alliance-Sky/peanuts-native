@@ -32,6 +32,7 @@ int nxhost_main(int argc, char **argv);
 #include "vk_android.h"
 #pragma weak nxhost_env_changed
 void nxhost_env_changed(void);
+#pragma weak nxhost_input_env_changed
 #pragma weak nxhost_set_window
 #pragma weak nxhost_vk_selftest
 #pragma weak nxhost_prewarm_progress   // PEANUTS: optional startup shader progress
@@ -43,6 +44,8 @@ void nxhost_prewarm_skip(void);
 #pragma weak nxhost_input_axes
 #pragma weak nxhost_input_motion
 #pragma weak nxhost_input_touch
+#pragma weak nxhost_input_touch2
+#pragma weak nxhost_touch_tune
 #pragma weak nxhost_touch_layout
 #pragma weak nxhost_touch_controls_enable
 #pragma weak nxhost_touch_controls_set
@@ -402,6 +405,7 @@ JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_start(JNIEnv *env, jclas
     pthread_mutex_unlock(&g_win_mu);
     exit_record_install(getenv("NX_EXIT_RECORD"));   // before the host thread: the host's crash handler (crash.c) takes this one as the handler before its own
     { const char *tc = getenv("DM_TEST_CRASH"); pthread_t ct; if (tc && !strcmp(tc, "native") && !pthread_create(&ct, NULL, test_crash_thread, NULL)) pthread_detach(ct); }
+    if (nxhost_input_env_changed) nxhost_input_env_changed();   // the touch log switch is read from here on
     if (nxhost_env_changed) nxhost_env_changed();   // the replay's cached switches read the environment again (some were read before it, with the window)
     char *wd = jstr(env, cwd); if (chdir(wd)) fprintf(stderr, "[nxlaunch] chdir %s: %s\n", wd, strerror(errno)); free(wd);
     g_run.argc = (*env)->GetArrayLength(env, args);
@@ -465,6 +469,16 @@ JNIEXPORT jboolean JNICALL Java_dev_nxnative_android_Native_axes(JNIEnv *env, jc
 }
 JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_touch(JNIEnv *env, jclass cls, jint action, jint pointer, jfloat x, jfloat y) {
     (void)env; (void)cls; if (nxhost_input_touch) nxhost_input_touch(action, pointer, x, y);
+}
+// With the contact's size (getTouchMajor / the view's height); an older host takes the touch without it
+JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_touch2(JNIEnv *env, jclass cls, jint action, jint pointer, jfloat x, jfloat y, jfloat size) {
+    (void)env; (void)cls;
+    if (nxhost_input_touch2) nxhost_input_touch2(action, pointer, x, y, size);
+    else if (nxhost_input_touch) nxhost_input_touch(action, pointer, x, y);
+}
+// How the on-screen controls feel (input_android.h); an older host keeps its own
+JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_touchTune(JNIEnv *env, jclass cls, jint pair, jint diagonal, jboolean dpadSlide, jint method, jint contact) {
+    (void)env; (void)cls; if (nxhost_touch_tune) nxhost_touch_tune(pair, diagonal, dpadSlide, method, contact);
 }
 JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_touchLayout(JNIEnv *env, jclass cls, jfloat vw, jfloat vh, jfloat px, jfloat py, jfloat pw, jfloat ph) {
     (void)env; (void)cls; if (nxhost_touch_layout) nxhost_touch_layout(vw, vh, px, py, pw, ph);

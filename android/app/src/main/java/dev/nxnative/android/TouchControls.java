@@ -229,7 +229,11 @@ final class TouchControls extends View {
         }
         float[] p = PictureFit.rect(w, h, placeX, placeY, stretch, pictureSize, aspect);
         picX = p[0]; picY = p[1]; picW = p[2]; picH = p[3];
-        if (input) { Native.picturePlace(placeX, placeY); Native.touchLayout(w, h, picX, picY, picW, picH); }
+        if (input) {
+            Native.picturePlace(placeX, placeY); Native.touchLayout(w, h, picX, picY, picW, picH);
+            SharedPreferences t = prefs();   // the feel: no rows yet, the defaults unless the store has values
+            Native.touchTune(t.getInt("pair", 50), t.getInt("diagonal", 80), t.getBoolean("dpad_slide", true), t.getInt("method", 0), t.getInt("contact", 100));
+        }
         // On a short screen (under 340 units high) everything shrinks with it
         float fit = Math.min(1f, h / u / 340f), d = u * scale * fit, m = 14 * u;
         list = controls(w, h, u);
@@ -571,7 +575,7 @@ final class TouchControls extends View {
     }
 
     // ---- Touches: the show / hide button is the launcher's; every other pointer goes to the host ----
-    private void send(int action, int id, float x, float y) { if (input) Native.touch(action, id, x / getWidth(), y / getHeight()); }
+    private void send(int action, int id, float x, float y, float major) { if (input) Native.touch2(action, id, x / getWidth(), y / getHeight(), major / getHeight()); }
 
     private boolean onToggle(float x, float y) { float dx = x - tx, dy = y - ty, g = tr * 2.4f; return button && visible() && dx * dx + dy * dy <= g * g; }   // 24 units: a 48 dp target
 
@@ -588,11 +592,11 @@ final class TouchControls extends View {
                     if (haptics) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                     return true;
                 }
-                send(act, id, e.getX(i), e.getY(i));
+                send(act, id, e.getX(i), e.getY(i), e.getTouchMajor(i));
                 break;
             }
             case MotionEvent.ACTION_MOVE:
-                for (int i = 0; i < e.getPointerCount(); i++) if (e.getPointerId(i) != toggleId) send(act, e.getPointerId(i), e.getX(i), e.getY(i));
+                for (int i = 0; i < e.getPointerCount(); i++) if (e.getPointerId(i) != toggleId) send(act, e.getPointerId(i), e.getX(i), e.getY(i), e.getTouchMajor(i));
                 break;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_POINTER_UP: {
@@ -603,13 +607,13 @@ final class TouchControls extends View {
                     if (!toggleLong && onToggle(e.getX(i), e.getY(i))) toggle();
                     return true;
                 }
-                send(act, id, e.getX(i), e.getY(i));
+                send(act, id, e.getX(i), e.getY(i), e.getTouchMajor(i));
                 break;
             }
             case MotionEvent.ACTION_CANCEL:
                 toggleId = -1;
                 removeCallbacks(longPress);
-                send(act, 0, 0, 0);
+                send(act, 0, 0, 0, 0);
                 break;
             default:
                 return true;

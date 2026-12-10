@@ -9,6 +9,12 @@ How you play: the on-screen controls, a controller, rumble, button mapping and m
 - **What it does:** the touch buttons over the game. **Auto** (default) draws nothing while a gamepad is connected, **On** always draws them, **Off** never. For every game.
 - **When to toggle:** Off if the controls get in the way and you play with a controller.
 - **Show / hide button** (a switch): the small button at the top centre that hides the on-screen controls. Default on. A long press on it opens the quick menu.
+- **How a touch is read:**
+  - A button takes a touch on it and out to its edge; only the middle between two buttons that can be pressed together (A, B, X and Y, or neighbouring D-pad directions) reaches half a size beyond, so a touch just outside a lone button stays the game's. The D-pad and the sticks take a touch a little beyond theirs, as before.
+  - Once pressed, a control counts larger for that finger (a button 1.5 times, the D-pad 1.4 times), so a thumb that drifts does not let go.
+  - A finger slides from button to button and from the D-pad onto a button. The press moves over a little past the middle between them, and **Vibrate on press** ticks for the new button. A finger on a stick keeps the stick until it lifts.
+  - A touch between two buttons presses both, in the middle third of the way between them. Halfway between A and B presses A and B; a quarter of the way from A presses A alone. This works for the face buttons A, B, X and Y (and D-pad directions that sit side by side as buttons), not for shoulders, triggers, sticks' clicks or minus / plus.
+  - The D-pad presses a diagonal in the 40° around each diagonal and a single direction in the 50° around each straight one. The centre presses nothing.
 - In the quick menu (Controls tab): **Opacity**, **Size** (60 to 150 %), **Vibrate on press**, **Show the log over the game**, **Show / hide button (top centre)**, **Reset the controls**, **Edit the controls layout…** (below) and **Position (this screen)** for the picture: Top, Centre, Bottom. <!-- PEANUTS: in-game menus -->
 - **Edit the controls layout…** opens the editor over the game. Every button, stick and the D-pad is placed on its own:
   - Drag a control to move it. Put a second finger down to resize it.
