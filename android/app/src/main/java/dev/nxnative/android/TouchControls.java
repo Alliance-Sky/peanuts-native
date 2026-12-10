@@ -483,7 +483,7 @@ final class TouchControls extends View {
         if (!(getContext() instanceof Activity)) return;
         boolean[] on = new boolean[ControlsDoc.PRESS.length];
         for (int k = 0; k < on.length; k++) on[k] = now != null && now.contains(ControlsDoc.PRESS[k]);
-        new PadFocus.Builder(getContext()).setTitle(title)
+        new dev.peanuts.ui.Sheet(getContext()).setTitle(title)
                 .setMultiChoiceItems(PRESS_NAMES, on, (d, k, v) -> on[k] = v)
                 .setPositiveButton("OK", (d, b) -> {
                     List<String> got = new ArrayList<>();
