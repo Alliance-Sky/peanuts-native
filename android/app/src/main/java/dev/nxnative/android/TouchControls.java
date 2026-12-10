@@ -543,7 +543,7 @@ final class TouchControls extends View {
         for (int k = 0; k < at.size(); k++) { names[k] = name(editor.get(at.get(k)).id); on[k] = editor.get(at.get(k)).shown; }
         boolean[] begun = {false};
         Runnable step = () -> { if (!begun[0]) { begun[0] = true; editor.begin(); } };
-        new PadFocus.Builder(getContext()).setTitle("Buttons")
+        new dev.peanuts.ui.Sheet(getContext()).setTitle("Buttons")
                 .setMultiChoiceItems(names, on, (d, k, v) -> { step.run(); editor.setShown(at.get(k), v); relayout(); saveEdits(); })
                 .setNeutralButton("Show all", (d, b) -> { step.run(); editor.showAll(); relayout(); saveEdits(); })
                 .setPositiveButton("Done", null)
