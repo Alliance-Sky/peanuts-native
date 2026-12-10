@@ -55,6 +55,8 @@ Ocarina of Time and Fire Emblem: Fortune's Weave have a **Cheats** switch (Exper
 
 Rumble, Button mapping, Motion sensitivity and Xbox button labels are described in [Settings: Controls](Settings-Controls).
 
+**On-screen controller** opens the on-screen controller page for this game only. Its row says what the game has of its own: **As for all games**, **Its own settings**, **Its own layout** or both. See [Settings: Controls](Settings-Controls).
+
 ## Sources
 
 `GameSettings.java`, `CheatsUi.java`, `LinkPlay.java`, `GameLanguage.java`, `TimeOfDay.java`, `Edition.java`, `dm/games/0400486024DEC000/game.tsv` (`option` rows), `Profile.java`.

@@ -54,6 +54,16 @@ public final class ControllerSettingsJvmTest {
         }
         int a = 9;
         check(far.get(a).id.equals("a") && at[0][a] > p1.get(a).x * 2400 - 1e-3f, "A moved right, to the edge at most");
+        // ---- a game's own settings: its pref when it has one, else every game's; "Use the settings for all games" removes only its own, never its layout
+        java.util.Set<String> keys = new java.util.HashSet<>(java.util.List.of("opacity", "scale", "opacity@0100152000022000", "stick_r@0100152000022000",
+                "layout@0100152000022000", "opacity@01007EF00011E000"));
+        check(ControllerSettings.own(keys, "opacity", "0100152000022000").equals("opacity@0100152000022000"), "the game's own opacity");
+        check(ControllerSettings.own(keys, "scale", "0100152000022000").equals("scale"), "no own size: every game's");
+        check(ControllerSettings.own(keys, "opacity", null).equals("opacity"), "no game: every game's");
+        check(ControllerSettings.gameKey("mode", "0100152000022000").equals("mode@0100152000022000") && ControllerSettings.gameKey("mode", null).equals("mode"), "the game's pref name");
+        check(new java.util.HashSet<>(ControllerSettings.owned(keys, "0100152000022000")).equals(java.util.Set.of("opacity@0100152000022000", "stick_r@0100152000022000")),
+                "owned: the game's settings, not its layout, not another game's: " + ControllerSettings.owned(keys, "0100152000022000"));
+        check(ControllerSettings.owned(keys, null).isEmpty(), "no game: nothing of its own");
         System.out.println("ok");
     }
 }

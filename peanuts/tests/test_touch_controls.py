@@ -42,8 +42,10 @@ class Wiring(unittest.TestCase):
     def test_quick_menu_writes_only_what_moved_and_the_page_has_a_reset(self):
         t = VIEW.read_text(encoding='utf-8')
         self.assertIn('save(opacityMoved, sizeMoved)', t)
-        self.assertIn('if (opacityMoved) e.putFloat("opacity", opacity);', t)
-        self.assertIn('if (sizeMoved) e.putFloat("scale", scale);', t)
+        # in a game the quick menu's rows are the game's own ("<key>@<title ID>"); the page in Settings has them for every game
+        self.assertIn('if (opacityMoved) e.putFloat(ControllerSettings.gameKey("opacity", titleId), opacity);', t)
+        self.assertIn('if (sizeMoved) e.putFloat(ControllerSettings.gameKey("scale", titleId), scale);', t)
+        self.assertIn('prefs().edit().putInt(ControllerSettings.gameKey("mode", titleId), id - 4000).commit();', t)
         self.assertIn('boolean opacityMoved = b == os, sizeMoved = b == ss;', t)
         refresh = t.split('void refreshPrefs()')[1].split('private boolean w2l')[0]
         self.assertIn('layoutRead', refresh)   # the layout pref changed on the page: read again
@@ -60,8 +62,25 @@ class Wiring(unittest.TestCase):
         self.assertIn('prefs().edit().putString(gameKey, game.write()).commit()', t)
         self.assertIn('if (forGame && gameKey != null) saveGame(editor.controls()); else saveScreen(editor.controls());', t)
         self.assertIn('controls.setGame(titleId());', (VIEW.parent / 'GameActivity.java').read_text(encoding='utf-8'))
-        # Settings' editor has no game: it edits the layout for all games only
-        self.assertNotIn('setGame', (VIEW.parent / 'TouchEditor.java').read_text(encoding='utf-8'))
+        # Settings' editor edits the layout for all games; opened from a game's page (its title ID) that game's own layout
+        editor = (VIEW.parent / 'TouchEditor.java').read_text(encoding='utf-8')
+        self.assertIn('if (titleId != null) controls.setGame(titleId);', editor)
+
+    def test_a_game_has_its_own_settings(self):
+        t = VIEW.read_text(encoding='utf-8')
+        page = (VIEW.parent / 'TouchPage.java').read_text(encoding='utf-8')
+        game = (VIEW.parent / 'GameActivity.java').read_text(encoding='utf-8')
+        # the game page's Controls open the page for that game; what it sets is the game's own and the rest follows every game's
+        self.assertIn('"On-screen controller", v -> TouchPage.open(a, id, g.name)', (VIEW.parent / 'GameSettings.java').read_text(encoding='utf-8'))
+        self.assertIn('private String k(String key) { return ControllerSettings.gameKey(key, titleId); }', page)
+        self.assertIn('private String r(String key) { return ControllerSettings.own(prefs().getAll().keySet(), key, titleId); }', page)
+        self.assertIn('for (String own : ControllerSettings.owned(prefs().getAll().keySet(), titleId)) e.remove(own);', page)
+        # the game reads its own first: Show at the start, the rest in readPrefs, a stick's mode over the layout's
+        self.assertIn('controls.setMode(TouchControls.mode(this, titleId()));', game)
+        self.assertIn('opacity = p.getFloat(own(p, "opacity"), ControllerSettings.OPACITY);', t)
+        self.assertIn('smode[right ? 1 : 0] = StickFloat.mode(gm != null ? gm : c.mode);', t)
+        # the preview keeps its own layout params, so it stays centred
+        self.assertIn('PUi.add(content, box, 8, (LinearLayout.LayoutParams) box.getLayoutParams());', page)
 
     def test_view_marshals_six_floats_as_before(self):
         t = VIEW.read_text(encoding='utf-8')
@@ -73,10 +92,10 @@ class Wiring(unittest.TestCase):
         t = VIEW.read_text(encoding='utf-8')
         page = (VIEW.parent / 'TouchPage.java').read_text(encoding='utf-8')
         # a tap on the preview opens Settings' editor full screen (after the move-over of an earlier layout, as Edit layout)
-        self.assertIn('preview.onTap = () -> { if (!oldLayoutWaits()) TouchEditor.open(this); };', page)
+        self.assertIn('preview.onTap = () -> { if (!oldLayoutWaits()) TouchEditor.open(this, titleId); };', page)
         self.assertIn('if (e.getActionMasked() == MotionEvent.ACTION_UP && onTap != null) onTap.run();', t)
         # there, Try (the first button without a game) lights the controls instead of moving them; a game keeps This game / All games there
-        self.assertIn('String label = k != T_SCOPE ? TOOL[k] : gameKey == null ? "Try" : forGame ? "This game" : "All games";', t)
+        self.assertIn('String label = k != T_SCOPE ? TOOL[k] : !host ? "Try" : forGame ? "This game" : "All games";', t)
         self.assertIn('if (trying) {   // Try:', t)
     def test_look_and_colours(self):
         t = VIEW.read_text(encoding='utf-8')
