@@ -390,6 +390,10 @@ final class TouchControls extends View {
         return n++;
     }
 
+    /** The screen shape this view lays out (null before its first layout) and its size in units at Size 100 %: where an imported RetroArch overlay goes */
+    String screen() { return prof; }
+    float[] sizeInUnits() { float u = unit(); return new float[] {getWidth() / u, getHeight() / u}; }
+
     /** Pixels per layout unit: 1/135 inch from the screen's physical dpi, which is a dp on the phone the layout was tuned on (Honor PNM-N49's outer screen, 405 dpi at
      *  density 3), so the controls keep their physical size whatever the display size setting; the dp when the screen reports a dpi far from its density */
     private float unit() {

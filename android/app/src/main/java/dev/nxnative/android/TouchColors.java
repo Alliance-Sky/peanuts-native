@@ -29,8 +29,9 @@ import dev.peanuts.ui.PUi;
 /**
  * Settings › Controls › On-screen controller › Colors: the controls' colours for every game, kept in the layout for all games' look (pref "layout").
  * Presets (Default, Light, App theme, Red and blue, Four colors), your saved designs (pref "designs"), a custom design (a base colour, then each control
- * its own or the base) and the file: Export saves the layout for all games with its colours, size and opacity; Import checks a file first and changes
- * nothing when it fails. A preview at the top shows the colours on the layout a game gets.
+ * its own or the base) and the file: Export saves the layout for all games with its colours, size and opacity as a .pnc file (Peanuts Native controller:
+ * our layout document, always this format); Import reads a .pnc (or a .json of an earlier version), or a RetroArch overlay (.cfg), which OverlayImport
+ * turns into this screen's controls of the layout for all games, so only our format is kept. It checks a file first and changes nothing when it fails. A preview at the top shows the colours on the layout a game gets.
  */
 public final class TouchColors extends Activity {
     private static final int EXPORT = 1, IMPORT = 2;
@@ -109,10 +110,10 @@ public final class TouchColors extends Activity {
         }
 
         LinearLayout share = TouchPage.card(this, rows, "Share");
-        share.addView(TouchPage.row(this, "share", "Export", "The layout for all games with these colors, as a file", v -> startActivityForResult(
-                new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json")
-                        .putExtra(Intent.EXTRA_TITLE, layout(this).name + ".json"), EXPORT)).view);
-        share.addView(TouchPage.row(this, "download", "Import", "Replaces the layout for all games and the colors", v -> startActivityForResult(
+        share.addView(TouchPage.row(this, "share", "Export", "The layout for all games with these colors, as a .pnc file", v -> startActivityForResult(
+                new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream")   // not JSON: the name keeps .pnc
+                        .putExtra(Intent.EXTRA_TITLE, layout(this).name + ".pnc"), EXPORT)).view);
+        share.addView(TouchPage.row(this, "download", "Import", "A .pnc file, or a RetroArch overlay (.cfg) taken over as this screen's layout", v -> startActivityForResult(
                 new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), IMPORT)).view);
         preview.reload();
     }
@@ -240,7 +241,9 @@ public final class TouchColors extends Activity {
                 buf.write(b, 0, k);
                 if (buf.size() > MAX_FILE) throw new IllegalArgumentException("This file is not an on-screen controller layout.");
             }
-            d = ControlsDoc.read(buf.toString(StandardCharsets.UTF_8.name()));
+            String text = buf.toString(StandardCharsets.UTF_8.name());
+            if (dev.peanuts.touch.OverlayImport.looksLike(text)) { overlay(text); return; }
+            d = ControlsDoc.read(text);
         } catch (IllegalArgumentException e) {
             failed("The file was not imported", e.getMessage() + " Nothing was changed.");
             return;
@@ -258,6 +261,25 @@ public final class TouchColors extends Activity {
             e.putString(GameLayouts.ALL, file.write()).commit();
             fill();
             dev.peanuts.ui.Toasts.makeText(this, "Layout and colors imported", android.widget.Toast.LENGTH_SHORT).show();
+        });
+    }
+
+    /** A RetroArch overlay: its controls become this screen's in the layout for all games (the shape the preview lays out, a game's landscape window); the
+     *  colours, the other screens and games with their own layout stay. Throws as ControlsDoc.read does */
+    private void overlay(String text) {
+        String screen = preview.screen();
+        float[] wh = preview.sizeInUnits();
+        if (screen == null || wh[0] <= 0) throw new IllegalArgumentException("The preview is not ready yet. Try again.");
+        dev.peanuts.touch.OverlayImport.Result r = dev.peanuts.touch.OverlayImport.read(text, wh[0], wh[1]);
+        ControlsDoc d = ControlsDoc.read(layout(this).write());
+        d.screens.put(screen, r.controls);
+        ControlsDoc file = ControlsDoc.read(d.write());   // checked as a file of ours is
+        String left = r.skipped.isEmpty() ? "" : " Left out, as the Switch has no button for them: " + String.join(", ", r.skipped) + ".";
+        Ui.confirmDanger(this, "Use the RetroArch layout?", "The layout for all games on this screen becomes the overlay's " + r.taken + " controls; the ones it does not have are hidden. "
+                + "The colors, other screens and games with their own layout stay." + left, "Use it", () -> {
+            prefs().edit().putString(GameLayouts.ALL, file.write()).commit();
+            fill();
+            dev.peanuts.ui.Toasts.makeText(this, "RetroArch layout taken over", android.widget.Toast.LENGTH_SHORT).show();
         });
     }
 
