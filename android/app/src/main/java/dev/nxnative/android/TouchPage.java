@@ -119,7 +119,7 @@ public final class TouchPage extends Activity {
         PUi.Setting row = row("controller", right ? "Right stick" : "Left stick", null, null).chevron(this);
         Runnable value = () -> row.value(stickLabel(StickFloat.mode(TouchControls.stickMode(this, right))));
         value.run();
-        row.view.setOnClickListener(v -> new PadFocus.Builder(this).setTitle(right ? "Right stick" : "Left stick")
+        row.view.setOnClickListener(v -> new dev.peanuts.ui.Sheet(this).setTitle(right ? "Right stick" : "Left stick")
                 .setSingleChoiceItems(names, StickFloat.mode(TouchControls.stickMode(this, right)), (d, w) -> {
                     TouchControls.stickMode(this, right, StickFloat.MODES[w]); value.run(); preview.reload(); d.dismiss();
                 })
