@@ -158,6 +158,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         controls.openSettings = panel::open;
         combo = new PadPanel.Combo(Prefs.panelPad(this));   // Settings › Controller: in-game panel
         panel.padButtons(PadPanel.confirmBack(Prefs.padMap(this, id), 0));   // the game's own A and B, as the host maps them from this start (PEANUTS: 0, Xbox button label swap removed)
+        panel.padKeysOf = device -> InGamePanel.keys(this, device);   // PEANUTS: each controller's own A and B (its own map from the Controllers page over the game's)
         panel.onOpen = this::releaseGameInput;
         // The layout editor needs the whole screen: the panel closes, and Paused (over the controls: its first tap would continue the game) hides while it is open;
         // the game stays paused
@@ -1900,7 +1901,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         super.onStart();
         if (!started) return;
         // back from the background: stays suspended (4 before 2, so the host never lets it run in between) until the tap
-        if (stopped && !paused && Prefs.pauseOnReturn(this, titleId()) && !getIntent().getBooleanExtra("no_pause", false) && !dev.peanuts.local.LocalStart.active()) {   // PEANUTS: not in a local room (LocalStart)
+        long ctlAt = controllersOpenAt; controllersOpenAt = 0;   // PEANUTS: back from the Controllers page the game menu opened: no pause, unless the page went to the background or it is long ago
+        boolean fromControllers = ctlAt > 0 && android.os.SystemClock.elapsedRealtime() - ctlAt < CONTROLLERS_NO_PAUSE_MS && dev.peanuts.controllers.PadPrefs.pageLeftAt(this) < ctlAt;
+        if (stopped && !paused && !fromControllers && Prefs.pauseOnReturn(this, titleId()) && !getIntent().getBooleanExtra("no_pause", false) && !dev.peanuts.local.LocalStart.active()) {   // PEANUTS: not in a local room (LocalStart)
             paused = true; Native.lifecycle(4);
             if (!controls.editing()) pausedView.setVisibility(View.VISIBLE);   // the layout editor stays usable; its Done shows Paused (onEditEnd)
         }
@@ -1928,6 +1931,17 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (!paused) { Native.motionStart(); if (padMotion != null) padMotion.resume(); }   // paused: the sensors stay off (they would wake the host at their rate for a frozen game); unpause starts them
     }
     private boolean resumedNow;
+    /** The game menu opened the Controllers page (InGamePanel): the return from it is no trip to the background that pause-on-return is for, once */
+    private long controllersOpenAt;   // SystemClock.elapsedRealtime, 0 for none
+    private static final long CONTROLLERS_NO_PAUSE_MS = 10 * 60 * 1000L;
+    void controllersOpened() { controllersOpenAt = android.os.SystemClock.elapsedRealtime(); }
+    /** Each player's controller (device id, -1 for none or the on-screen controls), for the Controllers page opened over the game */
+    int[] playerDevices() {
+        int[] by = new int[8];
+        java.util.Arrays.fill(by, -1);
+        for (int id : pads) { int p = Native.devicePlayer(id); if (p >= 0 && p < by.length) by[p] = id; }
+        return by;
+    }
     /** A controller's own setup (the Controllers page, per model) to the host: its button map and sticks, at once on its player */
     private void padSetup(int id) {
         InputDevice d = InputDevice.getDevice(id);

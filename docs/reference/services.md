@@ -461,6 +461,24 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Found on:** [The Legend of Zelda: Link's Awakening](../../dm/games/01006BB00C6F0000/README.md) on an AYN Thor.
 <!-- PEANUTS end -->
 
+<!-- PEANUTS begin: a controller AYN's mapping service sends on -->
+### A controller sent on by AYN's mapping service had two set-ups
+
+- **Symptom:** (Android) on the AYN Thor a Switch Pro Controller set up on the Controllers page (Settings › Controls › Controllers) while it was the first controller connected was not set up when it came as the second, and the other way round. Connected first, before any set-up, its A lit the drawing's bottom button and B the right one.
+- **Cause:** AYN's key mapping service (com.odin.mapping) takes the first external controller that connects, hides it and sends its input on through a device of its own with AYN's vendor and product ID (2020:0111, USB) and the controller's name; a controller connected after it comes as it is. A set-up was kept per vendor, product and name, so one controller had two. The service sends by letter (a Pro's A as `BTN_SOUTH`, which `Vendor_2020_Product_0111.kl` makes `BUTTON_A`), as the Pro's own key layout does (`BTN_EAST`, `Vendor_057e_Product_2009.kl`, also `BUTTON_A`), but the drawing took Android's names as positions (`BUTTON_A` the bottom button) for a controller under AYN's IDs.
+- **Fix:** A set-up is kept per vendor, product and name (`PadSetup.key`, so a genuine Pro and a clone of the same name do not share one); under AYN's IDs it is kept by the name alone (`PadSetup.sentKey`), and `PadPrefs` keeps a copy there of the set-up the controller has when it comes directly and takes the re-sent copy's when that one changed last, so both ways in find the same set-up. `PadSetup.defaultParts` starts a Nintendo-style drawing (Pro, Joy-Con) under AYN's IDs with its letters in place, as for a Pro that comes directly. Tests: `ControllerPageJvmTest`.
+- **Found on:** an AYN Thor (Android 13), a Switch Pro Controller registered through Android's uinput with its real name and IDs (`getevent`: A, B, X, Y arrive as `BTN_SOUTH`, `BTN_EAST`, `BTN_NORTH`, `BTN_WEST` connected first, as `BTN_EAST`, `BTN_SOUTH`, `BTN_NORTH`, `BTN_WEST` connected second). With a real Bluetooth controller: an Xbox Wireless Controller (045e:0b22, Bluetooth) comes as "Xbox Wireless Controller" under 2020:0111 (`dumpsys input`); only its keyboard and consumer-control devices keep 045e:0b22.
+<!-- PEANUTS end -->
+
+<!-- PEANUTS begin: a controller AYN's mapping service sends on has no rumble -->
+### A controller sent on by AYN's mapping service did not rumble
+
+- **Symptom:** (Android) on the AYN Thor the first external controller connected (an Xbox Wireless Controller over Bluetooth) never rumbles, in games and on the Controllers page (Settings › Controls › Controllers): Rumble to find did nothing, and Rumble said "Not on this controller" for a controller that rumbles on other devices.
+- **Cause:** AYN's key mapping service (com.odin.mapping) hides the first external controller and sends its input on through a device of its own (2020:0111, the controller's name; see the entry above). That device has no force feedback (`getevent -p`: no `FF` on it; on the Thor only `qcom-hv-haptics` has one), so Android gives it no vibrator and nothing reaches the controller's motors. A controller connected after it comes directly, with its own force feedback.
+- **Fix:** none in Peanuts: the controller's own device is hidden by the service. The Controllers page says why: Rumble reads "Not while the AYN Thor's mapping service passes it on" and Rumble to find answers "No rumble: the AYN Thor's mapping service passes this controller on without it." (`ControllersActivity.sentOnByAyn`). Test: `peanuts/tests/test_controllers_page.py`.
+- **Found on:** an AYN Thor (Android 13) with an Xbox Wireless Controller (045e:0b22) over Bluetooth, the only external controller (`dumpsys input`, `getevent -p`).
+<!-- PEANUTS end -->
+
 ### The phone's motion in the picture's frame
 
 - **Symptom:** on iPhone Duo's inner display the phone's gyro is turned a quarter turn: tilting up and down moves the pointer left and right, and the other way round ([GitHub issue #569](https://github.com/seedds/nxnative/issues/569)); the outer display is right.

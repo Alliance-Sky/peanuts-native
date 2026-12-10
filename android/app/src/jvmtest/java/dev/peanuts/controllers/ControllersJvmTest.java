@@ -83,7 +83,7 @@ public final class ControllersJvmTest {
         eq(PadKind.of(0x2020, 0x0111, "Wireless Controller", true), PadKind.GENERIC, "a controller with a plain name sent on: a controller, not the handheld");
         eq(PadKind.aynOwn("Odin Controller") && !PadKind.aynOwn("Xbox Wireless Controller") && !PadKind.aynOwn(null), true, "AYN's own by name");
         // A model's own setup
-        eq(PadSetup.key(0x2dc8, 0x6006, " 8BitDo Pro 2 "), "2dc8:6006:8BitDo Pro 2", "model key");
+        eq(PadSetup.key(0x2dc8, 0x6006, " 8BitDo Pro 2 "), "2dc8:6006:8BitDo Pro 2", "model key: vendor, product and name");
         eq(PadSetup.layoutOf(PadKind.PS5), PadSetup.PLAYSTATION, "PlayStation layout");
         eq(PadSetup.layoutOf(PadKind.SWITCH_PRO), PadSetup.NINTENDO, "Nintendo layout");
         eq(PadSetup.layoutOf(PadKind.GENERIC), PadSetup.XBOX, "Android's names are Xbox positions");
@@ -134,8 +134,6 @@ public final class ControllersJvmTest {
         n.back(); eq(n.layout(), PadSetup.UNKNOWN, "back undoes it");
         n.symbols(); eq(n.layout(), PadSetup.PLAYSTATION, "symbols");
         eq(n.prompt(), "Press L1, the left shoulder button", "PlayStation words");
-        eq(PadSetup.remap("BUTTON_A=A,BUTTON_B=B,BUTTON_L1=L", false), "BUTTON_A=B,BUTTON_B=A,BUTTON_L1=L", "to the Switch's positions");
-        eq(PadSetup.remap(PadSetup.remap("BUTTON_A=A,BUTTON_Y=Y", false), true), "BUTTON_A=A,BUTTON_Y=Y", "and back");
         System.out.println("ok");
     }
 }

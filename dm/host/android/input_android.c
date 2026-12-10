@@ -254,14 +254,17 @@ void nxhost_input_device_setup(int device, const char *map, float dz_left, float
     for (int j = 0; i < 0 && j < 32; j++) if (!g_setup[j].used) i = j;
     if (i < 0) { pthread_mutex_unlock(&g_mu); LOG("[RED] input: device %d: no room for its own setup (32 devices have one)", device); return; }
     char bad[64] = "";
+    nxin_map own;
     g_setup[i].used = 1; g_setup[i].device = device;
-    g_setup[i].map_on = map && *map && nxin_map_parse(&g_setup[i].map, map, bad, sizeof bad) > 0;
+    g_setup[i].map_on = map && *map && nxin_map_parse(&own, map, bad, sizeof bad) > 0;
+    if (g_setup[i].map_on) nxin_map_over(&g_setup[i].map, pad_map(), &own);   // over DM_PAD_MAP: a button the controller's map does not name keeps the game's mapping
     g_setup[i].sticks = (nxin_sticks){{dz_left, dz_right}, {0, 0}, {range_left, range_right}};
     int p = pad_slot_of(&g_slots, owner(device));
     if (p >= 0) { g_pad[p].map = map_for(owner(device)); publish_pad(p); }   // at once on its player
+    int map_on = g_setup[i].map_on;   // read under the lock: another call may reuse the slot once it is let go
     pthread_mutex_unlock(&g_mu);
-    LOG("input: device %d's own setup: %s%s, dead zones %.2f and %.2f, range %.2f and %.2f%s", device, g_setup[i].map_on ? "button map " : "the default buttons",
-        g_setup[i].map_on ? map : "", dz_left, dz_right, range_left, range_right, p >= 0 ? ", on its player now" : "");
+    LOG("input: device %d's own setup: %s%s, dead zones %.2f and %.2f, range %.2f and %.2f%s", device, map_on ? "button map " : "the default buttons",
+        map_on ? map : "", dz_left, dz_right, range_left, range_right, p >= 0 ? ", on its player now" : "");
     if (*bad) LOG("[RED] input: device %d's button map: \"%s\" is not <Android button>=<Switch button>: left out", device, bad);
 }
 
