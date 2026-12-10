@@ -30,6 +30,26 @@ class Sources(unittest.TestCase):
         self.assertIn('dev.peanuts.launch.PlayTime.tick(this, titleId(), ' + running + ');', g)
         self.assertIn('dev.peanuts.online.OnlineBeat.tick(this, titleId(), ' + running + ');', g, 'beats only while the game runs in front: paused or stopped, none')
         self.assertIn('if (isFinishing()) dev.peanuts.online.OnlineBeat.end(this);', g)
+        # Stop's kill skips onDestroy: the end goes right before it, beside the play time (test_play_time)
+        for name, act in (('InGamePanel.java', 'a'), ('SidePanel.java', 'act'), ('ModsPanel.java', 'a')):
+            s = src(APP / 'main/java/dev/nxnative/android' / name)
+            at = s.index(f'dev.peanuts.online.OnlineBeat.end({act});')
+            self.assertNotIn('killProcess', s[at - 300:at], name + ': not after the kill')
+            self.assertIn('killProcess(android.os.Process.myPid())', s[at:at + 700], name + ': but right before it')
+
+    def test_the_end_before_the_process_ends(self):
+        b = src(ONLINE / 'OnlineBeat.java')
+        end = b[b.index('    public static void end(Context c) {'):]
+        end = end[:end.index('\n    }\n')]
+        self.assertIn('call(c.getApplicationContext(), NextendoProvider.END, t, u);', end, "on the caller's thread, before the kill")
+        self.assertNotIn('ONE.', end, "not the beats' daemon thread: a beat may hold it while the process ends")
+        p = src(ONLINE / 'NextendoProvider.java')
+        e = p[p.index('} else if (END.equals(method)) {'):p.index('} else if (TOKEN.equals(method))')]
+        self.assertIn('new Thread(() -> {', e, "the launcher sends offline from its own thread")
+        self.assertIn('b.putString(OUTCOME, NextendoAccount.Outcome.OK.name());', e, 'and answers at once')
+        s = src(ONLINE / 'NextendoSession.java')
+        self.assertIn('static synchronized Beat beat(NextendoAccount a, String uid, String titleId, String given, boolean showPlaying) {', s)
+        self.assertIn('static synchronized NextendoAccount.Outcome end(NextendoAccount a, String uid) {', s, 'a beat under way first, then offline')
 
     def test_once_a_minute_for_an_online_start(self):
         b = src(ONLINE / 'OnlineBeat.java')
@@ -37,13 +57,30 @@ class Sources(unittest.TestCase):
         self.assertIn('(last != 0 && now - last < NextendoSession.EVERY_MS)', b)
         self.assertIn('static final long EVERY_MS = 60_000;', src(ONLINE / 'NextendoSession.java'))
 
+    def test_the_players_switch(self):
+        s = src(ONLINE / 'NextendoSession.java')
+        self.assertIn('if (showPlaying && a.granted(uid, PRESENCE)) {', s, "presence only while the player's switch is on")
+        self.assertIn('NextendoSession.beat(a, uid, arg, extras.getString(GIVEN), Nextendo.showPlaying(getContext(), uid));', src(ONLINE / 'NextendoProvider.java'), 'the launcher passes the switch and the token the run has')
+        n = src(ONLINE / 'Nextendo.java')
+        self.assertIn('choices(c).getBoolean(SHOW_PLAYING + uid, false)', n, 'off until the player turns it on')
+        # kept apart from the account's record, which a Sign in again fills anew; Disconnect and Remove user forget it (below)
+        self.assertIn('c.getSharedPreferences("peanuts_online_choices", Context.MODE_PRIVATE)', n)
+        out = n[n.index('    public static void signOut(Context c, String uid, Runnable done) {'):]
+        out = out[:out.index('\n    }\n')]
+        self.assertIn('try { refresh = a.signOut(uid); cleared = true; }', out)
+        self.assertIn('if (cleared) forgetShowPlaying(app, uid);', out, 'Disconnect and Remove user forget the choice: a new connection starts with it off (kept while the record stays)')
+        reset = n[n.index('    private static void forgetShowPlaying(Context app, String uid) {'):]
+        self.assertIn('for (int i = 0; i < 2; i++) if (choices(app).edit().remove(SHOW_PLAYING + uid).commit()) return;', reset[:reset.index('\n    }\n')], 'the commit is checked, and tried once more')
+        self.assertNotIn('SHOW_PLAYING', src(ONLINE / 'NextendoAccount.java') + src(ONLINE / 'NextendoStore.java'), 'not in the account record')
+        p = src(ONLINE / 'AccountPage.java')
+        self.assertIn('switchLine(social, a, NextendoText.SHOW_PLAYING, Nextendo.showPlaying(a, uid), on -> Nextendo.showPlaying(a, uid, on));', p)
+
     def test_a_renewed_token_reaches_the_host(self):
         b = src(ONLINE / 'OnlineBeat.java')
         self.assertIn('if (renewed != null) { dev.nxnative.android.OnlineBridge.nextendoToken(renewed); given = renewed; }', b)
         self.assertIn('if (NextendoProvider.BEAT.equals(method)) extras.putString(NextendoProvider.GIVEN, given);', b, 'each beat says which token the host has')
         self.assertIn('OnlineBeat.given = nx2;', src(ONLINE / 'Nextendo.java'), "the start's token is the first one the host has")
         p = src(ONLINE / 'NextendoProvider.java')
-        self.assertIn('NextendoSession.beat(a, uid, arg, extras.getString(GIVEN));', p)
         self.assertIn('catch (RuntimeException e) {', p[p.index('public Bundle call('):], 'an exception never leaves the provider: Android would log its message')
         bridge = src(APP / 'main/java/dev/nxnative/android/OnlineBridge.java')
         self.assertIn('try { Native.nextendoToken(token); } catch (UnsatisfiedLinkError e)', bridge)

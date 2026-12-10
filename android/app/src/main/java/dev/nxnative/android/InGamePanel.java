@@ -120,6 +120,7 @@ public final class InGamePanel {
         GameMenu.Item stop = new GameMenu.Item("stop", "Stop the game", false, () -> {
             Native.note("stopped by the user");
             ExitWatch.stopped();
+            dev.peanuts.online.OnlineBeat.end(a);   // PEANUTS: the kill skips onDestroy, so the online start's end goes to Nextendo here
             dev.peanuts.launch.PlayTime.stopped(a);   // PEANUTS: the kill skips onDestroy, so the play time and Last run are written here
             dev.peanuts.ingame.Session.save();   // and the session report (the Peanuts tab)
             if (a instanceof GameActivity) ((GameActivity) a).backToFrontend();

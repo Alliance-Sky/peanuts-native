@@ -54,6 +54,26 @@ When Nextendo holds an account back from online play, the account stays connecte
 and the way out, for example: **Nextendo needs a linked Discord account. Link it on nextendo.network.**
 When a sign-in ran out, the user's row and the page say **Sign in again**.
 
+## Friends and activity
+
+The account's page has **Friends and activity**, from Nextendo:
+
+- **Show friends what I play** is off until you turn it on. While it is on and a game plays online, your friends on Nextendo see which game.
+  Turned off, Peanuts tells Nextendo at once that you stopped.
+- **Friends** lists your friends on Nextendo. A **Favorite** has a star before its name and comes first; with several, the one you
+  played with last comes first. The others follow by what they do (playing, online, offline), then by name.
+  - **Friend requests** to you have Accept and Decline; yours that are open say **Waiting for an answer**.
+  - **Add a friend** takes your friend's code, two letters and twelve digits like SW-1234-5678-9012, then **Send request**. Your own
+    code is at the top of the page.
+  - A friend's menu has **Make a favorite** (or **No longer a favorite**), **Remove friend** and **Block**. Every change asks first.
+- **Play history** lists every game Nextendo saw the account play, newest first.
+
+When you change **Your flag in games**, Peanuts asks whether your Nextendo profile shows it too: **Show on Nextendo**, or
+**Not now** to keep the profile as it is.
+
+A sign-in from before Peanuts showed friends and play history says **This needs one more sign-in**: sign in again and allow them
+on Nextendo's page.
+
 ## On a game's page
 
 The game's **Peanuts Online** tile and area say whether the game goes online, as whom, and if not, why and what to do:
@@ -62,6 +82,7 @@ The game's **Peanuts Online** tile and area say whether the game goes online, as
 - **Playing as** names the user and their Nextendo account. Who plays is chosen on Home, as always.
 - **Game version** says which version Nextendo plays the game at and whether yours is the same. If not, the area says
   **Needs another version** and which one: import that update, then build the game again.
+- **Friends playing now** shows your friends who play this game right now.
 - Without an account the area says so and **Connect** signs that user in. **Build the game first** comes before a game's first
   build. **Online play needs the game without mods and cheats** names how many are on, with **Mods & Cheats** as the way out.
 
@@ -92,6 +113,7 @@ A long session keeps working: Peanuts renews the game's online pass in the backg
 
 - Nextendo gets your Nextendo account, the game and its version, and your internet address.
 - The other players in a match connect to your device directly, as on a Switch, and see your name and your internet address.
+- Your friends on Nextendo see which game you play online while **Show friends what I play** is on.
 - Your device keeps the sign-in encrypted, one per user, with a key that never leaves the device. A copy of the app's data does not
   open on another phone.
 - Peanuts' logs, also the ones you share, never contain the Nextendo token, the account ID or the country.

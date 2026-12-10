@@ -11,7 +11,8 @@ import java.util.concurrent.Executors;
 /**
  * The game's process, for a start that went online (PlayMode.online().on()): GameActivity's tick hands in whether the game runs in front, and this asks the
  * launcher's process (NextendoProvider) for a beat once a minute while it does: nothing while the game is paused, stopped or the screen is off, at once again
- * when it runs after a minute or more. The game's end sends "end". One call at a time, on a thread of its own; a beat that fails waits for the next minute.
+ * when it runs after a minute or more. The game's end sends "end" on the caller's thread before the process ends (the launcher answers at once and sends offline
+ * itself). The beats go one at a time, on a thread of their own; a beat that fails waits for the next minute.
  * A beat that finds a newer game token kept (renewed by the beat, or by the launcher) hands it to the running host (OnlineBridge.nextendoToken), so a long
  * session signs in again with a valid one.
  */
@@ -40,13 +41,15 @@ public final class OnlineBeat {
         ONE.execute(() -> { try { call(app, NextendoProvider.BEAT, titleId, u); } finally { busy = false; } });
     }
 
-    /** The game ends (GameActivity.onDestroy while finishing): one "end" for the last beat's user, if there was a beat */
+    /**
+     * The game ends (GameActivity.onDestroy while finishing, and Stop, whose kill skips onDestroy): one "end" for the last beat's user, if there was a beat.
+     * Here, not on the beats' thread: the process ends right after (Stop at once, a finish 300 ms later), and a beat may hold that thread for its whole call
+     */
     public static void end(Context c) {
         if (last == 0) return;
         String u = uid, t = title;
         last = 0;
-        Context app = c.getApplicationContext();
-        ONE.execute(() -> call(app, NextendoProvider.END, t, u));
+        call(c.getApplicationContext(), NextendoProvider.END, t, u);
     }
 
     private static void call(Context app, String method, String titleId, String u) {
