@@ -111,13 +111,13 @@ public final class TouchPage extends Activity {
     private void games() {
         java.util.List<String> ids = new java.util.ArrayList<>(GameLayouts.games(prefs().getAll()));
         if (ids.isEmpty()) {
-            new PadFocus.Builder(this).setTitle("Games with their own layout")
+            new dev.peanuts.ui.Sheet(this).setTitle("Games with their own layout")
                     .setMessage("None yet. In a game, Edit layout changes that game's own layout first.").setPositiveButton("OK", null).show();
             return;
         }
         String[] names = new String[ids.size()];
         for (int k = 0; k < names.length; k++) names[k] = dev.peanuts.build.BuildLogShare.gameName(this, ids.get(k));
-        new PadFocus.Builder(this).setTitle("Games with their own layout")
+        new dev.peanuts.ui.Sheet(this).setTitle("Games with their own layout")
                 .setItems(names, (d, k) -> Ui.confirmDanger(this, "Reset " + names[k] + "'s layout?", "It uses the layout for all games again.", "Reset", () -> {
                     prefs().edit().remove(GameLayouts.key(ids.get(k))).commit();   // only that game's own layout
                     gamesRow.value(gamesLabel(GameLayouts.games(prefs().getAll()).size()));
