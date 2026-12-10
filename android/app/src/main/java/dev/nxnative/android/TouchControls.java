@@ -854,7 +854,7 @@ final class TouchControls extends View {
 
     /** Swipe: the finger rested SWIPE_REST_MS, the stick goes back to its centre */
     private void restStick(int s) {
-        if (floatId[s] >= 0 && waitT[s] < 0 && input) Native.touch(MotionEvent.ACTION_MOVE, floatId[s], (waitX[s] + floatDx[s]) / getWidth(), (waitY[s] + floatDy[s]) / getHeight());
+        if (floatId[s] >= 0 && waitT[s] < 0 && input) Native.touch2(MotionEvent.ACTION_MOVE, floatId[s], (waitX[s] + floatDx[s]) / getWidth(), (waitY[s] + floatDy[s]) / getHeight(), 0);   // no contact size: the stick back at its centre
     }
 
     // a waiting touch that turned out a tap (send): pressed now and let go as long after as the finger was down, as Fixed would have sent it (a press and a release in
@@ -863,8 +863,8 @@ final class TouchControls extends View {
     private final Runnable[] tapUp = new Runnable[2];
     private void tap(int s, float x, float y, long held) {
         if (tapUp[s] != null) { removeCallbacks(tapUp[s]); tapUp[s].run(); }
-        Native.touch(MotionEvent.ACTION_POINTER_DOWN, 32 + s, x, y);
-        Runnable up = tapUp[s] = () -> { tapUp[s] = null; Native.touch(MotionEvent.ACTION_POINTER_UP, 32 + s, x, y); };
+        Native.touch2(MotionEvent.ACTION_POINTER_DOWN, 32 + s, x, y, 0);
+        Runnable up = tapUp[s] = () -> { tapUp[s] = null; Native.touch2(MotionEvent.ACTION_POINTER_UP, 32 + s, x, y, 0); };
         postDelayed(up, held);
     }
 
