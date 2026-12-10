@@ -44,10 +44,6 @@ fpslocker	61af58dcea549efa587698d737695f59	zero_u8	@0x3bc8917	1	0
 # ---- Options ----
 # the luminance chain's compute shaders bind 4-byte storage buffers and average 64 floats there (the Switch does not bounds-check): bound unbounded, the eye adaptation
 # reads the real average; bound at 4 bytes every 3D scene washed out to white (README.md, "Rendering")
-option	DM_VK_SB_UNBOUNDED	Exposure fix	Lets the game's lighting read all of its brightness data, so 3D scenes are not washed out to white. Restart the game to apply.	restart
-# PEANUTS: its luminance chain binds 4-byte storage buffers and averages 64 floats there: without the option every 3D scene washes out to white
-# (AYN Thor, Turnip 27.0.0-R2 and the system driver). README.md, Rendering
-recommend	any	option.DM_VK_SB_UNBOUNDED=on
 
 # ---- Shader split (shader_split.py: NNDXDHSC objects in the data CPKs and in the NRO modules) ----
 shader_groups	/data/=data /.nrr/=nrr /nro/=nro
