@@ -56,6 +56,17 @@ class Source(unittest.TestCase):
         self.assertEqual(side.count('int[] cb = padButtons(e);'), 2, 'the panel and its dialogs')
         self.assertIn('int[] ab = host.keys(e.getDeviceId());', (APP / 'main/java/dev/peanuts/amiibo/AmiiboWatch.java').read_text(encoding='utf-8'))
 
+    def test_dialogs_take_each_controllers_own_a_and_b(self):
+        """The game's name box and the Players tab's room code box look the pressing controller up per key event, not once for the game"""
+        text = (NX / 'TextInput.java').read_text(encoding='utf-8')
+        self.assertIn('PadPanel.role(InGamePanel.keys(a, e.getDeviceId()), k)', text)
+        self.assertNotIn('PadPanel.confirmBack(Prefs.padMap', text)
+        mods = (NX / 'ModsPanel.java').read_text(encoding='utf-8')
+        self.assertIn('device -> InGamePanel.keys(a, device), dev.peanuts.ingame.OnlineCard.CARD', mods)
+        tab = (APP / 'main/java/dev/peanuts/ingame/PlayersTab.java').read_text(encoding='utf-8')
+        self.assertIn('IntFunction<int[]> keys', tab)
+        self.assertIn('int[] cb = keys.apply(e.getDeviceId());', tab)
+
     def test_page(self):
         src = PAGE.read_text(encoding='utf-8')
         self.assertIn('bottom = new Bottom(this, inline);', src, "the Thor's bottom screen shows the controller live")

@@ -589,6 +589,7 @@ public final class MainActivity extends Activity {
         awake();   // back on Home: the background moves again (dev.peanuts.ui.Ambient)
         bananas.setRunning(true);
         refreshSettings();
+        dev.peanuts.ui.SettingsPage.glancesNow();   // PEANUTS: a phone's cards say what they are set to again (a controller paired in Android's settings meanwhile)
     }
 
     /** The bananas stop while the screen is covered (a game, the self-test, settings) or off */
