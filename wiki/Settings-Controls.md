@@ -2,27 +2,53 @@
 
 How you play: the on-screen controls, a controller, rumble, button mapping and motion aim. Global defaults are on **Settings > Controls**; per-game values are on the game page's **Game** tab (Controls section) or in the quick menu's **Controls** tab ([The in-game menus](Side-Panel-In-Game)). <!-- PEANUTS: in-game menus -->
 
-<!-- TODO screenshot: Settings page, Controls card (On-screen controls, Rumble, Button mapping) -->
+<!-- TODO screenshot: Settings page, Controls card (On-screen controller, Rumble, Button mapping) -->
 
-## On-screen controls
+## On-screen controller
 
-- **What it does:** the touch buttons over the game. **Auto** (default) draws nothing while a gamepad is connected, **On** always draws them, **Off** never. For every game.
-- **When to toggle:** Off if the controls get in the way and you play with a controller.
-- **Show / hide button** (a switch): the small button at the top centre that hides the on-screen controls. Default on. A long press on it opens the quick menu.
-- **How a touch is read:**
-  - A button takes a touch on it and out to its edge; only the middle between two buttons that can be pressed together (A, B, X and Y, or neighbouring D-pad directions) reaches half a size beyond, so a touch just outside a lone button stays the game's. The D-pad and the sticks take a touch a little beyond theirs, as before.
-  - Once pressed, a control counts larger for that finger (a button 1.5 times, the D-pad 1.4 times), so a thumb that drifts does not let go.
-  - A finger slides from button to button and from the D-pad onto a button. The press moves over a little past the middle between them, and **Vibrate on press** ticks for the new button. A finger on a stick keeps the stick until it lifts.
-  - A touch between two buttons presses both, in the middle third of the way between them. Halfway between A and B presses A and B; a quarter of the way from A presses A alone. This works for the face buttons A, B, X and Y (and D-pad directions that sit side by side as buttons), not for shoulders, triggers, sticks' clicks or minus / plus.
-  - The D-pad presses a diagonal in the 40° around each diagonal and a single direction in the 50° around each straight one. The centre presses nothing.
-- In the quick menu (Controls tab): **Opacity**, **Size** (60 to 150 %), **Vibrate on press**, **Show the log over the game**, **Show / hide button (top centre)**, **Reset the controls**, **Edit the controls layout…** (below) and **Position (this screen)** for the picture: Top, Centre, Bottom. <!-- PEANUTS: in-game menus -->
-- **Edit the controls layout…** opens the editor over the game. Every button, stick and the D-pad is placed on its own:
-  - Drag a control to move it. Put a second finger down to resize it.
-  - Tap a control for its bar: **Size** (0.5× to 4.0×), **Hide**, **Reset** (its default place and size), **Cancel** (puts back what you changed in the bar) and **OK**.
-  - The control you hold or tapped has a yellow ring. The dashed circle around it is the area a touch reaches it in.
-  - Along the top: **Undo**, **Grid** (a dragged control snaps to a 16 dp grid; on by default), **Buttons** (a switch for each control, and **Show all**), **Top**, **Centre** and **Bottom** for the picture, **Reset** (asks first: every control back to its default) and **Done**.
-  - Each change is kept at once. The layout is kept per screen shape, so a foldable keeps one layout per screen, and landscape and portrait have their own.
-- **What to expect after an update:** a screen where you moved the controls before keeps every control where it was, at the size it had. A screen where you never moved them gets the new default places: the left stick on the left with the D-pad below and inward, A B X Y on the right with the right stick below and inward, ZL, L and L3 up the left edge, ZR, R and R3 up the right edge, - and + in the bottom corners. Portrait has its own default under the picture.
+**Settings > Controls > On-screen controller** is a page of its own for the touch controls over the game. Everything on it is for every game and is kept at once.
+
+- **Preview** at the top: the layout a game gets on this screen, in landscape. Touch it to try: the control under your finger lights up, a stick's knob follows it.
+- **Layout**
+  - **Edit layout**: opens the layout editor without a game, full screen over a dark sample picture (below). The layout is for all games.
+  - **Buttons shown**: how many controls show, for example **15 of 17**. A tap lists every control with a switch, and **Show all**. Home and Capture are off.
+- **Show**
+  - **Show**: **Auto** (default) hides the controls while a controller is connected and brings them back when it disconnects, **On** shows them with a controller too, **Off** never shows them.
+  - **Show / hide button** (a switch): the small button at the top centre that hides the on-screen controls. Default on. A long press on it opens the quick menu.
+- **Look**
+  - **Size**: 60 to 150 %, default 100 %.
+  - **Opacity**: 10 to 100 %, default 70 %. An opacity you set before stays.
+  - **Fit to screen** (a switch): shrinks the controls on a short screen. Default on.
+  - **Spacing and offset**: for **Landscape** and **Portrait** apart. **Spacing across** moves the left and right halves apart (or closer), **Spacing up and down** the top and bottom halves, **Offset across** and **Offset up and down** move every control. Each is -20 to 20 % of the screen, default 0. A control never leaves the screen.
+- **Feel**
+  - **Vibrate on press** (a switch): a short tick on each press. Default on.
+- **Editor**
+  - **Snap to grid** (a switch): a dragged control lands on the grid. Default on. The editor's **Grid** button is the same switch.
+  - **Grid size**: 8, 12, 16, 24 or 32 dp, default 16 dp.
+- **When to change:** Show Off if the controls get in the way and you play with a controller.
+
+In a game, the quick menu (Controls tab) keeps **Show** (Auto, On, Off), **Opacity**, **Size**, **Edit layout** and **Show the log over the game**. The picture's **Position (this screen)** (Top, Centre, Bottom) is in its Picture rows. <!-- PEANUTS: in-game menus -->
+
+### The layout editor
+
+**Edit layout** opens it, in a game from the quick menu, or without a game from the page above. Every button, stick and the D-pad is placed on its own:
+
+- Drag a control to move it. Put a second finger down to resize it.
+- Tap a control for its bar: **Size** (0.5× to 4.0×), **Hide**, **Reset** (its default place and size), **Cancel** (puts back what you changed in the bar) and **OK**.
+- The control you hold or tapped has a yellow ring. The dashed circle around it is the area a touch reaches it in.
+- Along the top: **Undo**, **Grid** (a dragged control snaps to the grid of **Grid size**), **Buttons** (a switch for each control, and **Show all**), **Top**, **Centre** and **Bottom** for the picture, **Reset** (asks first: every control back to its default) and **Done**. Back is the same as **Done**.
+- Each change is kept at once. The layout is kept per screen shape, so a foldable keeps one layout per screen, and landscape and portrait have their own. Without a game the editor takes the shape a game's window gets (landscape on a phone).
+- Spacing and offset still apply while you edit, so you see the controls where you play with them.
+
+**What to expect after an update:** a screen where you moved the controls before keeps every control where it was, at the size it had. A screen where you never moved them gets the new default places: the left stick on the left with the D-pad below and inward, A B X Y on the right with the right stick below and inward, ZL, L and L3 up the left edge, ZR, R and R3 up the right edge, - and + in the bottom corners. Portrait has its own default under the picture.
+
+### How a touch is read
+
+- A button takes a touch on it and out to its edge; only the middle between two buttons that can be pressed together (A, B, X and Y, or neighbouring D-pad directions) reaches half a size beyond, so a touch just outside a lone button stays the game's. The D-pad and the sticks take a touch a little beyond theirs, as before.
+- Once pressed, a control counts larger for that finger (a button 1.5 times, the D-pad 1.4 times), so a thumb that drifts does not let go.
+- A finger slides from button to button and from the D-pad onto a button. The press moves over a little past the middle between them, and **Vibrate on press** ticks for the new button. A finger on a stick keeps the stick until it lifts.
+- A touch between two buttons presses both, in the middle third of the way between them. Halfway between A and B presses A and B; a quarter of the way from A presses A alone. This works for the face buttons A, B, X and Y (and D-pad directions that sit side by side as buttons), not for shoulders, triggers, sticks' clicks or minus / plus.
+- The D-pad presses a diagonal in the 40° around each diagonal and a single direction in the 50° around each straight one. The centre presses nothing.
 
 ## Screen rotation
 - **What it does:** **Landscape** (default) or **Automatic**, for the game screen.
@@ -57,4 +83,4 @@ Each connected gamepad is a player of its own. The quick menu's **Controllers > 
 
 ## Sources
 
-`MainActivity.java` (`buildSettings`), `GameSettings.java`, `TouchControls.java`, `dev/peanuts/touch/` (the layout, its defaults, the move-over and the editor), `PadPanel.java`, `PadMapUi.java`, `PadOrder.java`, `Prefs.java`, `android/README.md` (Controllers and players, In-game panel).
+`MainActivity.java` (`buildSettings`), `GameSettings.java`, `TouchControls.java`, `TouchPage.java` and `TouchEditor.java` (the On-screen controller page and its editor), `dev/peanuts/touch/` (the layout, its defaults, the move-over, the editor and the page's settings), `PadPanel.java`, `PadMapUi.java`, `PadOrder.java`, `Prefs.java`, `android/README.md` (Controllers and players, In-game panel).

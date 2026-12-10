@@ -69,7 +69,7 @@ public final class SettingsSections {
                     new Group("Speed", r("Frame rate cap", "gauge"), r("Frame generation", "frame-gen"), r("Use fast cores", "cores"), r("Overlay", "list"))),
             new Section("controls", "Controls", "controller", DEFAULTS,
                     new Group("Controllers", r("Controllers", "controller")),
-                    new Group("Touch", r("On-screen controls", "touch-controls"), r("Show / hide button", "eye")),
+                    new Group("Touch", r("On-screen controller", "touch-controls")),
                     new Group("In game", r("Controller: in-game panel", "controller"), r("Quick menu button", "menu"))),
             // Screens: a device without a second screen builds no row of Second screen (LibrarySettings), so the group is not there (ScreensCard names its rows)
             new Section("screens", "Screens", "companion", "What each screen shows, where the companion goes, and when the screen stays on.",
@@ -186,8 +186,7 @@ public final class SettingsSections {
             {"Companion on a TV", "on", "tv-companion", "off", "tv"},
             {"Screen rotation", "Automatic", "screen-rotate", "Landscape", "screen-landscape"},
             {"Keep the screen on while preparing", "on", "awake", "off", "sleep"},
-            {"Console mode", "Docked", "docked", "Handheld", "console"},
-            {"Show / hide button", "on", "eye", "off", "eye-off"}};
+            {"Console mode", "Docked", "docked", "Handheld", "console"}};
 
     /** Whether the row's icon follows its value (BY_VALUE) */
     public static boolean followsValue(String title) {

@@ -37,6 +37,21 @@ class Wiring(unittest.TestCase):
         self.assertIn('putString("layout.bak2", bak)', t)   # and the one before it rotates to bak2
         self.assertIn('pictureKnown && !unreadable', t)
 
+    def test_quick_menu_writes_only_what_moved_and_the_page_has_a_reset(self):
+        t = VIEW.read_text(encoding='utf-8')
+        self.assertIn('save(opacityMoved, sizeMoved)', t)
+        self.assertIn('if (opacityMoved) e.putFloat("opacity", opacity);', t)
+        self.assertIn('if (sizeMoved) e.putFloat("scale", scale);', t)
+        self.assertIn('boolean opacityMoved = b == os, sizeMoved = b == ss;', t)
+        refresh = t.split('void refreshPrefs()')[1].split('private boolean w2l')[0]
+        self.assertIn('layoutRead', refresh)   # the layout pref changed on the page: read again
+        self.assertIn('scale != scaleBefore || fit != fitBefore', refresh)   # layout() (which lets go of held fingers) only when something layout-relevant changed
+        self.assertIn('invalidate();', refresh)
+        self.assertIn('refreshPrefs();', t.split('void controlRows')[1])   # the rows read the page's changes first
+        page = (VIEW.parent / 'TouchPage.java').read_text(encoding='utf-8')
+        self.assertIn('"Reset the controls"', page)
+        self.assertIn('this::resetSettings', page)
+
     def test_view_marshals_six_floats_as_before(self):
         t = VIEW.read_text(encoding='utf-8')
         self.assertIn('f[6 * i] = kind[i]; f[6 * i + 1] = buttons[i]; f[6 * i + 2] = stick[i];', t)
@@ -58,7 +73,7 @@ class TouchJvm(unittest.TestCase):
             src = [str(p) for p in sorted(TOUCH.glob('*.java'))] + [str(JSON)] + [str(p) for p in sorted(TESTS.glob('*.java'))]
             c = subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', d, *src], capture_output=True, text=True)
             self.assertEqual(c.returncode, 0, c.stderr)
-            for name, args in (('ControlsDocJvmTest', []), ('LegacyLayoutJvmTest', [str(SNAPSHOTS)]), ('EditorModelJvmTest', [])):
+            for name, args in (('ControlsDocJvmTest', []), ('LegacyLayoutJvmTest', [str(SNAPSHOTS)]), ('EditorModelJvmTest', []), ('ControllerSettingsJvmTest', [])):
                 with self.subTest(name):
                     r = subprocess.run(['java', '-cp', d, 'dev.peanuts.touch.' + name, *args], capture_output=True, text=True)
                     self.assertEqual(r.returncode, 0, r.stderr)

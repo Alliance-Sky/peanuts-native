@@ -510,7 +510,7 @@ With an update, the `.nup` now holds the update alone. The update already carrie
 
 Tap a ready cover. To stop, open the game menu and choose **Stop the game**. The game menu opens with Back, a swipe in from the left edge, or on a controller with Home (on the AYN Thor: the controller's Back) or by holding − and + for half a second; held, Home or Back opens the quick menu with the game's settings.
 
-Games take the handheld's own buttons and sticks, external controllers and on-screen touch controls. Settings has **On-screen controls** (Auto, On, Off), **Button mapping** and **Rumble**. Each game can override them in its own settings.
+Games take the handheld's own buttons and sticks, external controllers and on-screen touch controls. Settings has **On-screen controller** (its layout, when it shows, size, opacity and vibration), **Button mapping** and **Rumble**. Each game can override them in its own settings.
 
 ### What frame rate do games run at?
 
