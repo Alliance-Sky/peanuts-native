@@ -67,6 +67,8 @@ int main(void) {
     printf("ikb_word_guard=%d\n", (int)DM_GAME_IKB_WORD_GUARD);
     printf("audio_clock_own=%d\n", (int)DM_GAME_AUDIO_CLOCK_OWN);
     printf("depth_mode=%d\n", (int)DM_GAME_DEPTH_MODE);
+    printf("mem_fileback=%d\n", (int)DM_GAME_MEM_FILEBACK);
+    printf("pool_giveback_async=%d\n", (int)DM_GAME_POOL_GIVEBACK_ASYNC);
 // END GENERATED: scalar-dump
     { static const char *mods[] = DM_GAME_MODULES; for (int i = 0; i < DM_GAME_NMOD; i++) printf("modules[%d]=%s\n", i, mods[i]); }
     { static const struct { const char *build, *ver; } dv[] = {DM_GAME_DISPLAY_VERSIONS};   // real call sites wrap it in braces (hle_sdk16.c:16, hle_cheats.c:1719); no NDISPLAY_VERSIONS counterpart, sizeof is the count

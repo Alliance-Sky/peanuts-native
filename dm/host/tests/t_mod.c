@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 
-enum { OBS_UE_REGION = 26, OBS_SEAD_RATE = 27, OBS_MAX = 37 };   // dm.h's (which brings the platform's headers)
+enum { OBS_UE_REGION = 26, OBS_SEAD_RATE = 27, OBS_MAX = 38 };   // dm.h's (which brings the platform's headers)
 void dm_mod_load(void);   // hle_mod.c, as dm.h declares them
 const char *dm_mod_rom_redirect(const char *rest);
 void dm_mod_save_commit_extra(const char *name, const char *work_dir);
