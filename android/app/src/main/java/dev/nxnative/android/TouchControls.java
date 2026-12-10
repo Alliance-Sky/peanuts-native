@@ -558,7 +558,7 @@ final class TouchControls extends View {
         for (String p : Colors.PRESETS) looks.add(Colors.preset(p));
         for (java.util.Map.Entry<String, ControlsDoc.Look> e : Colors.readDesigns(prefs().getString("designs", null)).entrySet()) { names.add(e.getKey()); looks.add(e.getValue()); }
         int at = Colors.CUSTOM.equals(doc.look.preset) ? -1 : Math.max(0, Arrays.asList(Colors.PRESETS).indexOf(doc.look.preset));
-        new PadFocus.Builder(getContext()).setTitle("Colors")
+        new dev.peanuts.ui.Sheet(getContext()).setTitle("Colors")
                 .setSingleChoiceItems(names.toArray(new String[0]), at, (d, k) -> { setLook(looks.get(k)); d.dismiss(); })
                 .setNegativeButton("Close", null).show();
     }

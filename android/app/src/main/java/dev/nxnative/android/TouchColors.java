@@ -87,7 +87,7 @@ public final class TouchColors extends Activity {
 
         LinearLayout mine = TouchPage.card(this, rows, "Your designs");
         for (Map.Entry<String, ControlsDoc.Look> e : designs().entrySet())
-            mine.addView(TouchPage.row(this, "prism", e.getKey(), null, v -> new PadFocus.Builder(this).setTitle(e.getKey())
+            mine.addView(TouchPage.row(this, "prism", e.getKey(), null, v -> new dev.peanuts.ui.Sheet(this).setTitle(e.getKey())
                     .setPositiveButton("Use", (d, b) -> use(e.getValue()))
                     .setNeutralButton("Delete", (d, b) -> Ui.confirmDanger(this, "Delete " + e.getKey() + "?", "The design goes. The colors in use stay.", "Delete", () -> {
                         LinkedHashMap<String, ControlsDoc.Look> ds = designs();
@@ -159,7 +159,7 @@ public final class TouchColors extends Activity {
         name.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         name.setHint("Name");
         name.setSingleLine();
-        new PadFocus.Builder(this).setTitle("Save these colors").setView(name)
+        new dev.peanuts.ui.Sheet(this).setTitle("Save these colors").setView(name)
                 .setPositiveButton("Save", (d, b) -> {
                     String n = name.getText().toString().trim();
                     if (n.isEmpty()) return;
@@ -196,12 +196,12 @@ public final class TouchColors extends Activity {
         hex.setHint("#RRGGBB");
         if (now != null) hex.setText(now);
         PUi.add(box, hex, 8);
-        dlg[0] = new PadFocus.Builder(this).setTitle(title).setView(box)
+        dlg[0] = new dev.peanuts.ui.Sheet(this).setTitle(title).setView(box)
                 .setPositiveButton("OK", (d, b) -> {
                     String t = hex.getText().toString().trim();
                     if (!t.startsWith("#")) t = "#" + t;
                     if (t.matches("#[0-9A-Fa-f]{6}")) picked.accept(t.toUpperCase(java.util.Locale.ROOT));
-                    else if (!t.equals("#")) new PadFocus.Builder(this).setTitle("Not a color").setMessage("Nothing was changed. Write a color as # and six digits or letters A to F, for example #F08C14.")
+                    else if (!t.equals("#")) new dev.peanuts.ui.Sheet(this).setTitle("Not a color").setMessage("Nothing was changed. Write a color as # and six digits or letters A to F, for example #F08C14.")
                             .setPositiveButton("OK", null).show();
                 })
                 .setNeutralButton(orBase ? "Use base color" : "Each preset's own", (d, b) -> picked.accept(null))
@@ -261,5 +261,5 @@ public final class TouchColors extends Activity {
         });
     }
 
-    private void failed(String title, String what) { new PadFocus.Builder(this).setTitle(title).setMessage(what).setPositiveButton("OK", null).show(); }
+    private void failed(String title, String what) { new dev.peanuts.ui.Sheet(this).setTitle(title).setMessage(what).setPositiveButton("OK", null).show(); }
 }
