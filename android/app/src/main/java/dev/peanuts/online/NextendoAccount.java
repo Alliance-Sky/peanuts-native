@@ -413,11 +413,7 @@ final class NextendoAccount {
         Map<String, Object> g = game(read(uid));
         if (g == null) return of(Outcome.SIGNED_OUT);
         Answer a = once("GET", "/api/online-status", NextendoJson.str(g, NX2, 8192), null, null);
-        if (a.code() == 401) {   // the game token no longer opens it: a new one is due
-            api.log.line(false, "the game token was refused: a new one is due");
-            try { update(uid, false, rec -> rec.remove(GAME)); } catch (IOException e) { /* the start checks again */ }
-            return a;
-        }
+        if (a.code() == 401) { dropGame(uid); return a; }
         if (!a.ok() || a.reply.json == null) return a;
         boolean allow = NextendoJson.bool(a.reply.json, "allow", false);
         String word = NextendoJson.str(a.reply.json, "reason", 32);
@@ -430,6 +426,12 @@ final class NextendoAccount {
             refuse(uid, r != null ? r : OnlineStatus.Reason.ACCOUNT_REFUSED);
         }
         return a;
+    }
+
+    /** Nextendo refused the kept game token (401 with it): dropped, so the next start takes a new one */
+    void dropGame(String uid) {
+        api.log.line(false, "the game token was refused: a new one is due");
+        try { update(uid, false, rec -> rec.remove(GAME)); } catch (IOException e) { /* the start checks again */ }
     }
 
     /** Keeps Nextendo's refusal with its time (null clears it) */

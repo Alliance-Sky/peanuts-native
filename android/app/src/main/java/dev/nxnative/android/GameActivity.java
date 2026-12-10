@@ -489,6 +489,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
      */
     private void fpsTick() {
         dev.peanuts.launch.PlayTime.tick(this, titleId(), started && resumedNow && !stopped && !paused && prewarmCover == null);   // PEANUTS: total play time (only while the game runs, not behind "Preparing shaders")
+        dev.peanuts.online.OnlineBeat.tick(this, titleId(), started && resumedNow && !stopped && !paused && prewarmCover == null);   // PEANUTS: an online start's beat to Nextendo, once a minute while it runs
         // PEANUTS: Stable 30 uses a window-local 60 Hz mode; requested FG and the running cap are authoritative.
         if (started && resumedNow && !stopped && !paused) runningDisplayMode.update(this, Native.fpsCapStatus(), Native.frameGenEnabled());
         else runningDisplayMode.clear(this);
@@ -1344,6 +1345,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         rotationWatch.pause();   // PEANUTS: #811 (onPause did it already; a destroy without one keeps no listener)
         dev.peanuts.Companion.stop();   // PEANUTS
         dev.peanuts.launch.PlayTime.flush(this);   // PEANUTS: total play time, what is still in memory
+        if (isFinishing()) dev.peanuts.online.OnlineBeat.end(this);   // PEANUTS: the online start's end to Nextendo
         TextInput.gone(this);
         UserPicker.gone(this);
         CtrlScreen.gone(this);

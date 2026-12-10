@@ -27,7 +27,8 @@ import java.util.function.Consumer;
  * <ul>
  * <li>One account per Peanuts user, kept encrypted by NextendoStore. Sign-in is OAuth 2.0 with PKCE in a browser tab on nextendo.network (the password is
  *     only ever typed there), back to a loopback port this app opens for it; Nextendo accepts any port of the registered http://127.0.0.1/callback. Scopes:
- *     game.matchmaking (the game token) and identity (the account's name). Every call sends the build's client ID.</li>
+ *     game.matchmaking (the game token), identity (the account's name) and presence (friends see the game while it plays online, NextendoSession). Every
+ *     call sends the build's client ID.</li>
  * <li>Tokens: the access token lasts an hour and lives in memory only; the refresh token lasts 30 days and is replaced at each use; the game token (nx2)
  *     lasts 24 hours and is opaque. A start gets it only with 4 hours left. Every refresh runs in the launcher's process, one at a time a user; the game's
  *     process only reads. After each game token the account's state is asked (/api/online-status), so the frontend can say why before a game fails, and a
@@ -40,7 +41,7 @@ public final class Nextendo {
     private Nextendo() {}
 
     static final String TAG = "peanuts-online";
-    static final String BASE = "https://nextendo.network", SCOPES = NextendoAccount.MATCHMAKING + " " + NextendoAccount.IDENTITY;
+    static final String BASE = "https://nextendo.network", SCOPES = NextendoAccount.MATCHMAKING + " " + NextendoAccount.IDENTITY + " " + NextendoSession.PRESENCE;
     private static final String CLIENT_ID = dev.nxnative.android.BuildConfig.NEXTENDO_CLIENT_ID;
     private static final int BROWSER_MS = 5 * 60_000;
     private static final long RENEW_BELOW_MS = 12 * 3600_000L;
@@ -169,6 +170,36 @@ public final class Nextendo {
         } catch (Throwable t) { return ""; }
     }
 
+    // ---- For other parts of Peanuts that call Nextendo themselves (the Mod browser adds its scopes in its own commits) ----
+
+    /** Whether the user's sign-in allows a scope */
+    public static boolean granted(Context c, String uid, String scope) { return NextendoAccount.granted(NextendoStore.read(c, uid), scope); }
+
+    /**
+     * An access token for the user when the sign-in allows the scope, refreshed when needed, one refresh at a time with the account's own (the launcher's
+     * process makes it; from another process through NextendoProvider). rejected: the token Nextendo just answered 401 to (a fresh one comes back once; a
+     * second 401 means the sign-in no longer allows it), or null. Blocking: null on the UI thread. null when there is none (signed out, the scope not
+     * granted, no network, Nextendo's rate limit). Never log it, never put it in an address
+     */
+    public static String accessToken(Context c, String uid, String scope, String rejected) {
+        if (!user(uid) || scope == null) return null;
+        if (Looper.myLooper() == Looper.getMainLooper()) { Log.w(TAG, "an access token was asked on the UI thread: none"); return null; }
+        if (launcherProcess(c)) return accessTokenHere(c, uid, scope, rejected);
+        Bundle e = new Bundle();
+        e.putString(NextendoProvider.UID, uid);
+        e.putString(NextendoProvider.REJECTED, rejected);
+        try { Bundle b = c.getContentResolver().call(NextendoProvider.uri(c), NextendoProvider.TOKEN, scope, e); return b == null ? null : b.getString(NextendoProvider.TOKEN); }
+        catch (RuntimeException x) { Log.w(TAG, "an access token: " + x.getClass().getSimpleName()); return null; }
+    }
+
+    /** accessToken in the launcher's process */
+    static String accessTokenHere(Context c, String uid, String scope, String rejected) {
+        NextendoAccount a = core(c);
+        if (scope == null || !a.granted(uid, scope)) return null;
+        NextendoAccount.Answer t = a.token(uid, rejected);
+        return t.ok() ? t.token : null;
+    }
+
     // ---- A start ----
 
     /**
@@ -218,7 +249,9 @@ public final class Nextendo {
         if (game == null) return out;
         out.add(OnlineEnv.ONLINE + "=1");
         out.add(OnlineEnv.PID + "=" + NextendoJson.num(game, NextendoAccount.PID, 0));
-        out.add(OnlineEnv.TOKEN + "=" + NextendoJson.str(game, NextendoAccount.NX2, 8192));
+        String nx2 = NextendoJson.str(game, NextendoAccount.NX2, 8192);
+        out.add(OnlineEnv.TOKEN + "=" + nx2);
+        OnlineBeat.given = nx2;   // the start's token: the beats hand over a newer one
         String cc = country(c, uid);
         if (cc != null) out.add(OnlineEnv.COUNTRY + "=" + cc);
         return out;
