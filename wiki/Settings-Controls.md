@@ -24,6 +24,8 @@ How you play: the on-screen controls, a controller, rumble, button mapping and m
   - **Spacing and offset**: for **Landscape** and **Portrait** apart. **Spacing across** moves the left and right halves apart (or closer), **Spacing up and down** the top and bottom halves, **Offset across** and **Offset up and down** move every control. Each is -20 to 20 % of the screen, default 0. A control never leaves the screen.
 - **Feel**
   - **Vibrate on press** (a switch): a short tick on each press. Default on.
+  - **Left stick** and **Right stick**: **Fixed** (default) tilts the stick from its drawn centre. **Floating** puts the stick where your thumb lands near it (within 2.5 times its radius of where it is drawn; a touch on a button or the D-pad stays that button), and it goes back home when you let go. **Hidden** draws the stick only under your thumb: a thumb anywhere on its half of the screen moves it from where it lands (buttons, the D-pad and L3 / R3 still work and show). **Swipe** (the right stick only) turns the camera as you swipe its half of the screen: the stick follows how far your thumb moves, not where it is, and goes back to the centre when your thumb rests. In Floating, Hidden and Swipe, a thumb that lands off the buttons and the D-pad (on a stick too) becomes the stick once it moves; a quick tap, lifted before it moves, still goes to the game's touchscreen where it landed. A drag or a hold that starts there is the stick's, so in Hidden and Swipe a game's touchscreen drags are lost on that half while the controls show; the show / hide button gives them back. In a portrait window (**Screen rotation**: Automatic) the controls sit under the picture, and a touch on the picture stays the game's unless you moved a stick onto it in the layout editor. These rows set the layout for all games; a game with its own layout keeps its own, which its editor changes (the stick's **Mode**).
+  - **Swipe sensitivity**: 25 to 300 %, default 100 %. How far a swipe in Swipe mode turns the stick: at 100 % a thumb that moves one stick width in about a fifth of a second tilts it fully.
 - **Editor**
   - **Snap to grid** (a switch): a dragged control lands on the grid. Default on. The editor's **Grid** button is the same switch.
   - **Grid size**: 8, 12, 16, 24 or 32 dp, default 16 dp.
@@ -36,7 +38,7 @@ In a game, the quick menu (Controls tab) keeps **Show** (Auto, On, Off), **Opaci
 **Edit layout** opens it, in a game from the quick menu, or without a game from the page above. Every button, stick and the D-pad is placed on its own:
 
 - Drag a control to move it. Put a second finger down to resize it.
-- Tap a control for its bar: **Size** (0.5× to 4.0×), **Hide**, **Reset** (its default place and size), **Cancel** (puts back what you changed in the bar) and **OK**.
+- Tap a control for its bar: **Size** (0.5× to 4.0×), for a stick its **Mode** (a tap gives the next: Fixed, Floating, Hidden, Swipe for the right stick), **Hide**, **Reset** (its default place and size), **Cancel** (puts back what you changed in the bar) and **OK**.
 - The control you hold or tapped has a yellow ring. The dashed circle around it is the area a touch reaches it in.
 - Along the top: in a game **This game** / **All games** (below), **Undo**, **Grid** (a dragged control snaps to the grid of **Grid size**), **Buttons** (a switch for each control, and **Show all**), **Colors** (a preset or one of your designs, used at once), **Top**, **Centre** and **Bottom** for the picture, **Reset** (asks first: every control back to its default) and **Done**. Back is the same as **Done**.
 - Each change is kept at once. The layout is kept per screen shape, so a foldable keeps one layout per screen, and landscape and portrait have their own. Without a game the editor takes the shape a game's window gets (landscape on a phone).
@@ -98,4 +100,4 @@ Each connected gamepad is a player of its own. The quick menu's **Controllers > 
 
 ## Sources
 
-`MainActivity.java` (`buildSettings`), `GameSettings.java`, `TouchControls.java`, `TouchPage.java` and `TouchEditor.java` (the On-screen controller page and its editor), `dev/peanuts/touch/` (the layout, its defaults, the move-over, the editor and the page's settings), `PadPanel.java`, `PadMapUi.java`, `PadOrder.java`, `Prefs.java`, `android/README.md` (Controllers and players, In-game panel).
+`MainActivity.java` (`buildSettings`), `GameSettings.java`, `TouchControls.java`, `StickFloat.java`, `TouchPage.java` and `TouchEditor.java` (the On-screen controller page and its editor), `dev/peanuts/touch/` (the layout, its defaults, the move-over, the editor and the page's settings), `PadPanel.java`, `PadMapUi.java`, `PadOrder.java`, `Prefs.java`, `android/README.md` (Controllers and players, In-game panel).

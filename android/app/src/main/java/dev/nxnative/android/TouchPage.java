@@ -79,6 +79,9 @@ public final class TouchPage extends Activity {
 
         LinearLayout feel = card(content, "Feel");
         feel.addView(toggle("haptics", "Vibrate on press", null, "haptics", ControllerSettings.HAPTICS).view);
+        feel.addView(stickRow(false));
+        feel.addView(stickRow(true));
+        feel.addView(slider("motion", "Swipe sensitivity", "swipe", ControllerSettings.SWIPE, 25, 300));
 
         LinearLayout editor = card(content, "Editor");
         editor.addView(toggle("view-covers", "Snap to grid", "A moved control lands on the grid", "grid", ControllerSettings.GRID).view);
@@ -107,6 +110,27 @@ public final class TouchPage extends Activity {
         preview.reload();   // back from the editor: its changes
         gamesRow.value(gamesLabel(GameLayouts.games(prefs().getAll()).size()));   // a game may have made its own since
         colorsRow.value(Colors.name(TouchColors.look(this)));
+    }
+
+    /** Left stick / Right stick: Fixed, Floating, Hidden (and Swipe for the right one), for every game; the line under it says what the mode does */
+    private View stickRow(boolean right) {
+        int count = right ? 4 : 3;
+        String[] names = java.util.Arrays.copyOf(TouchControls.STICK_NAMES, count);
+        PUi.Setting row = row("controller", right ? "Right stick" : "Left stick", null, null).chevron(this);
+        Runnable value = () -> row.value(stickLabel(StickFloat.mode(TouchControls.stickMode(this, right))));
+        value.run();
+        row.view.setOnClickListener(v -> new dev.peanuts.ui.Sheet(this).setTitle(right ? "Right stick" : "Left stick")
+                .setSingleChoiceItems(names, StickFloat.mode(TouchControls.stickMode(this, right)), (d, w) -> {
+                    TouchControls.stickMode(this, right, StickFloat.MODES[w]); value.run(); preview.reload(); d.dismiss();
+                })
+                .setNegativeButton("Cancel", null).show());
+        return row.view;
+    }
+
+    /** A stick mode's value: what it does */
+    private static String stickLabel(int m) {
+        return m == StickFloat.FLOATING ? "Floating: it comes to your thumb near it" : m == StickFloat.HIDDEN ? "Hidden: anywhere on its half, drawn under your thumb"
+                : m == StickFloat.SWIPE ? "Swipe: turns the camera as you swipe its half" : "Fixed: where it is drawn";
     }
 
     /** Games with their own layout's value: how many */

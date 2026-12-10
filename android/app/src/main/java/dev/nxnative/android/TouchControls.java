@@ -48,6 +48,12 @@ import dev.peanuts.touch.LegacyLayout;
  * too; Off never draws them, and every touch is the game's touchscreen.
  * Without a game (withoutHost: Settings' preview, TouchPage, and its editor, TouchEditor) nothing reaches a host: the controls are drawn over a dark sample
  * picture, and a touch lights the control it is on.
+ * Sticks (Settings › On-screen controller; for every game): Fixed (the default) tilts a stick from its drawn centre; Floating takes a touch near a stick
+ * (StickFloat.ZONE) as the stick's centre, draws the stick there while it is held and back home after; Hidden draws no sticks, and a touch anywhere on a stick's half
+ * of the view that is on no other control becomes that stick's centre (L3 / R3 stay drawn). In both, a floated touch waits for its first move
+ * (StickFloat.settle): moved, it is the stick; lifted first, it is a tap on the game's touchscreen where it came down (the host has the sticks parked off the view, PARK,
+ * so that holds on a stick's own spot too), and a game's taps still land. A drag or a hold that starts in a zone is the stick's, not the game's (Hidden: anywhere off the
+ * buttons and the D-pad while the controls show). In a portrait window (the controls in a band under the picture) a touch on the picture is floated only inside the grab of a stick moved onto it in the layout editor, in either mode, so the picture stays the game's touchscreen.
  */
 final class TouchControls extends View {
     // DM_BTN_* of the D-pad (dm/host/dm_input.h, nn::hid::NpadButton order; ControlsDoc.PRESS has them all)
@@ -121,8 +127,8 @@ final class TouchControls extends View {
     /** Run when the preview (no game, no editor) is tapped: Settings' page opens the full-screen editor */
     Runnable onTap;
     private final RectF bar = new RectF(), slider = new RectF();   // the control bar of the control tapped (editor.selected)
-    private final RectF[] barBtn = new RectF[6];
-    private static final String[] BAR = {"−", "+", "Hide", "Reset", "Cancel", "OK"};
+    private final RectF[] barBtn = new RectF[7];
+    private static final String[] BAR = {"−", "+", "Hide", "Reset", "Cancel", "OK", "Mode"};   // Mode: a stick's, named by the mode it has
     private final DashPathEffect dash = new DashPathEffect(new float[] {6 * getResources().getDisplayMetrics().density, 4 * getResources().getDisplayMetrics().density}, 0);
 
     private final long[] pressed = new long[MAX], prev = new long[MAX];
@@ -157,6 +163,7 @@ final class TouchControls extends View {
         scale = prefs().getFloat("scale", ControllerSettings.SIZE);
         haptics = prefs().getBoolean("haptics", ControllerSettings.HAPTICS);
         fit = prefs().getBoolean("fit", ControllerSettings.FIT);
+        swipeSens = prefs().getFloat("swipe", ControllerSettings.SWIPE);
     }
 
     /** The old group layout of this screen is still waiting for a game to move it over (the picture's place is known only there): without a game the editor would save
@@ -177,7 +184,8 @@ final class TouchControls extends View {
         boolean layoutChanged = prof != null && (!java.util.Objects.equals(prefs().getString("layout", null), layoutRead)
                 || gameKey != null && !java.util.Objects.equals(prefs().getString(gameKey, null), gameRead));   // the page may have reset this game's own
         if (layoutChanged) prof = null;   // as reload(): the layout read again
-        if (layoutChanged || scale != scaleBefore || fit != fitBefore || !java.util.Arrays.equals(before, shiftValues(w2l()))) layout(getWidth(), getHeight());
+        boolean sticksChanged = !placed && !(stickMode(getContext(), false) + " " + stickMode(getContext(), true)).equals(sticksRead);   // Left / Right stick on a default screen
+        if (layoutChanged || sticksChanged || scale != scaleBefore || fit != fitBefore || !java.util.Arrays.equals(before, shiftValues(w2l()))) layout(getWidth(), getHeight());
         invalidate();
     }
 
@@ -218,6 +226,44 @@ final class TouchControls extends View {
     /** The "On-screen controls" setting, kept for every game: Auto (hidden while a gamepad is connected), On or Off */
     static int mode(Context c) { int m = Prefs.open(c, "touch_controls").getInt("mode", MODE_AUTO); return m >= 0 && m < MODE_NAMES.length ? m : MODE_AUTO; }
     static void mode(Context c, int m) { Prefs.open(c, "touch_controls").edit().putInt("mode", m).commit(); }
+    /** Each stick's mode as the player reads it, at StickFloat's index (Swipe: the right stick only) */
+    static final String[] STICK_NAMES = {"Fixed", "Floating", "Hidden", "Swipe"};
+    /** Settings' Left stick / Right stick: a stick's mode on a screen without a layout (pref stick_l / stick_r, the layout's names; fixed by default) */
+    static String stickMode(Context c, boolean right) {
+        String m = StickFloat.MODES[StickFloat.mode(Prefs.open(c, "touch_controls").getString(right ? "stick_r" : "stick_l", "fixed"))];
+        return !right && m.equals("swipe") ? "fixed" : m;
+    }
+    /**
+     * Settings' Left stick / Right stick: kept as the default for a screen without a layout, and put on that stick on every screen of the layout for all games
+     * (read again first); games with their own layout keep theirs, changed in their editor
+     */
+    static void stickMode(Context c, boolean right, String mode) {
+        SharedPreferences p = Prefs.open(c, "touch_controls");
+        SharedPreferences.Editor e = p.edit().putString(right ? "stick_r" : "stick_l", mode);
+        String id = right ? "stick_r" : "stick_l", kept = p.getString(GameLayouts.ALL, null);
+        if (kept != null) try {
+            ControlsDoc d = ControlsDoc.read(kept);
+            for (List<ControlsDoc.Control> cs : d.screens.values()) for (ControlsDoc.Control k : cs) if (k.id.equals(id)) k.mode = mode;
+            e.putString(GameLayouts.ALL, d.write());
+        } catch (IllegalArgumentException x) { /* unreadable: left as it is (the default is used and logged where it is read) */ }
+        e.commit();
+    }
+    private final int[] smode = new int[2];   // each stick's mode on this screen (StickFloat.FIXED ...), from its layout
+    private String sticksRead = "";   // Settings' Left stick / Right stick as the last layout used them (a screen without a layout)
+    private float swipeSens = ControllerSettings.SWIPE;
+    // Swipe: where its finger was at its last event, the stick's radius, and what brings the stick back to its centre once the finger rests
+    private final float[] swX = new float[2], swY = new float[2], floatR = new float[2];
+    private final Runnable[] rest = {() -> restStick(0), () -> restStick(1)};
+    private final boolean[] tiltSaid = new boolean[2];   // the log has a floated stick's first tilt (once per touch)
+    // Floating: the pointer on each stick (0 left, 1 right; -1 none) and what its touches are shifted by for the host (the parked stick's centre − where it came down)
+    private final int[] floatId = {-1, -1};
+    private final float[] floatDx = new float[2], floatDy = new float[2];
+    // Floating and Hidden: the host has the sticks PARK view widths to the left (layout), out of every finger's reach. Only the floated pointers, shifted onto that
+    // spot, reach them, so every other touch off the buttons and the D-pad is the game's touchscreen, a tap where a stick is drawn (or hidden) too
+    private static final float PARK = 4;
+    // a floated pointer waits for its first move (StickFloat.settle), the host told nothing yet: when it came down (event time; -1, not waiting) and where
+    private final long[] waitT = {-1, -1};
+    private final float[] waitX = new float[2], waitY = new float[2];
     /** Settings › On-screen controller › Show / hide button: the small button at the top centre that shows or hides the controls (on by default), for every game */
     static boolean toggleButton(Context c) { return Prefs.open(c, "touch_controls").getBoolean("button", true); }
     static void toggleButton(Context c, boolean on) { Prefs.open(c, "touch_controls").edit().putBoolean("button", on).commit(); }
@@ -238,6 +284,7 @@ final class TouchControls extends View {
     private void apply() {
         if (input) Native.touchControlsEnable(active() && !editing);   // off: every touch in the picture is the game's touchscreen
         Arrays.fill(pressed, 0); Arrays.fill(prev, 0); Arrays.fill(sticks, 0);
+        if (!active() || editing) Arrays.fill(floatId, -1);   // disabled: the host let go of every pointer (it keeps them while it stays enabled)
         invalidate();
     }
 
@@ -292,6 +339,13 @@ final class TouchControls extends View {
         }
         float d = unitSize(w, h), m = 14 * u;
         list = controls(w, h, u);
+        for (ControlsDoc.Control c : list) {
+            if (!ControlsDoc.STICK.equals(c.kind)) continue;
+            boolean right = c.id.equals("stick_r");
+            if (!placed) c.mode = stickMode(getContext(), right);   // a screen without a layout: Settings' Left stick / Right stick
+            smode[right ? 1 : 0] = StickFloat.mode(c.mode);
+        }
+        sticksRead = stickMode(getContext(), false) + " " + stickMode(getContext(), true);
         float[][] at = ControlsDoc.place(shifted(list, w >= h), w, h, d, !placed);
         n = 0;
         for (int i = 0; i < list.size(); i++) {
@@ -307,9 +361,10 @@ final class TouchControls extends View {
         float[] f = new float[n * 6];
         for (int i = 0; i < n; i++) {
             f[6 * i] = kind[i]; f[6 * i + 1] = buttons[i]; f[6 * i + 2] = stick[i];
-            f[6 * i + 3] = cx[i] / w; f[6 * i + 4] = cy[i] / h; f[6 * i + 5] = r[i] / h;
+            f[6 * i + 3] = cx[i] / w - (kind[i] == STICK && smode[stick[i]] != StickFloat.FIXED ? PARK : 0); f[6 * i + 4] = cy[i] / h; f[6 * i + 5] = r[i] / h;
         }
         int kept = input ? Native.touchControlsSet(f) : host ? -1 : n;   // without a host nothing is handed over, and everything is drawn
+        Arrays.fill(floatId, -1);   // a new layout: the host let go of every pointer
         boolean was = available;
         available = kept == n;
         if (!available && was != available) note("on-screen controls: this host takes no layout (" + kept + "): not drawn");
@@ -691,6 +746,7 @@ final class TouchControls extends View {
             case 2: editor.setShown(s, false); editor.okBar(); break;
             case 3: editor.reset(s, getWidth() >= getHeight()); break;
             case 4: editor.cancelBar(); break;
+            case 6: editor.nextMode(s); break;
             default: editor.okBar();
         }
         relayout(); saveEdits();
@@ -759,7 +815,58 @@ final class TouchControls extends View {
     }
 
     // ---- Touches: the show / hide button is the launcher's; every other pointer goes to the host ----
-    private void send(int action, int id, float x, float y, float major) { if (input) Native.touch2(action, id, x / getWidth(), y / getHeight(), major / getHeight()); }
+    /** A portrait window (Settings › Screen rotation: Automatic) gives the controls a band of their own under the picture (defY): a touch on the picture there is the
+     *  game's touchscreen, never a floated stick. In landscape the picture spans the height, so there is no other room for the thumbs and this never applies */
+    private boolean onPicture(float x, float y) {
+        int w = getWidth(), h = getHeight();
+        return h > w && x >= picX * w && x <= (picX + picW) * w && y >= picY * h && y <= (picY + picH) * h;
+    }
+
+    private void send(int action, int id, float x, float y, long t, float major) {
+        int w = getWidth(), h = getHeight();
+        for (int s = 0; s < 2; s++) if (floatId[s] == id) {   // a floating stick's pointer: to the host as if it came down on the stick's centre
+            boolean up = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP;
+            if (waitT[s] >= 0) {
+                int st = StickFloat.settle(x - waitX[s], y - waitY[s], t - waitT[s], up, ViewConfiguration.get(getContext()).getScaledTouchSlop(), ViewConfiguration.getLongPressTimeout());
+                if (st == StickFloat.WAIT) return;
+                long held = t - waitT[s];
+                waitT[s] = -1;
+                if (st != StickFloat.FLOAT) {   // lifted before it moved: a tap where it came down goes to the game's touchscreen, a rested thumb to nothing
+                    floatId[s] = -1;
+                    if (st == StickFloat.TAP && input) tap(s, waitX[s] / w, waitY[s] / h, held);
+                    return;
+                }
+                if (input) Native.touch2(MotionEvent.ACTION_POINTER_DOWN, id, (waitX[s] + floatDx[s]) / w, (waitY[s] + floatDy[s]) / h, major / h);   // it moved: the stick, from its centre
+                swX[s] = waitX[s]; swY[s] = waitY[s];
+                invalidate();   // drawn under the thumb from now
+            }
+            if (smode[s] == StickFloat.SWIPE) {   // the movement since the last event tilts it, not the place; full tilt at 0.8 radii (input_map.c STICK_FULL)
+                float[] v = up ? new float[2] : StickFloat.swipe(x - swX[s], y - swY[s], floatR[s], swipeSens);
+                swX[s] = x; swY[s] = y;
+                x = waitX[s] + floatDx[s] + v[0] * 0.8f * floatR[s]; y = waitY[s] + floatDy[s] - v[1] * 0.8f * floatR[s];
+                removeCallbacks(rest[s]);
+                if (!up) postDelayed(rest[s], StickFloat.SWIPE_REST_MS);
+            } else { x += floatDx[s]; y += floatDy[s]; }
+            if (up) { floatId[s] = -1; invalidate(); }   // drawn back home
+        }
+        if (input) Native.touch2(action, id, x / w, y / h, major / h);   // with the contact size (input_map.c: Contact area)
+    }
+
+    /** Swipe: the finger rested SWIPE_REST_MS, the stick goes back to its centre */
+    private void restStick(int s) {
+        if (floatId[s] >= 0 && waitT[s] < 0 && input) Native.touch2(MotionEvent.ACTION_MOVE, floatId[s], (waitX[s] + floatDx[s]) / getWidth(), (waitY[s] + floatDy[s]) / getHeight(), 0);   // no contact size: the stick back at its centre
+    }
+
+    // a waiting touch that turned out a tap (send): pressed now and let go as long after as the finger was down, as Fixed would have sent it (a press and a release in
+    // one go is lost on games that look at the touchscreen once a frame). Its own pointer id, 32 + the stick, as Android's ids stop at 31: the finger's id can come down
+    // again before the tap lets go. A new tap on the same side lets the last one go first
+    private final Runnable[] tapUp = new Runnable[2];
+    private void tap(int s, float x, float y, long held) {
+        if (tapUp[s] != null) { removeCallbacks(tapUp[s]); tapUp[s].run(); }
+        Native.touch2(MotionEvent.ACTION_POINTER_DOWN, 32 + s, x, y, 0);
+        Runnable up = tapUp[s] = () -> { tapUp[s] = null; Native.touch2(MotionEvent.ACTION_POINTER_UP, 32 + s, x, y, 0); };
+        postDelayed(up, held);
+    }
 
     private boolean onToggle(float x, float y) { float dx = x - tx, dy = y - ty, g = tr * 2.4f; return button && visible() && dx * dx + dy * dy <= g * g; }   // 24 units: a 48 dp target
 
@@ -782,11 +889,19 @@ final class TouchControls extends View {
                     if (haptics) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                     return true;
                 }
-                send(act, id, e.getX(i), e.getY(i), e.getTouchMajor(i));
+                int fs = (smode[0] != StickFloat.FIXED || smode[1] != StickFloat.FIXED) && active()   // inactive: the touchscreen's; Hidden and Swipe: a stick takes its half
+                        ? StickFloat.pick(n, kind, stick, cx, cy, r, floatId, e.getX(i), e.getY(i), smode, getWidth() / 2f) : -1;
+                if (fs >= 0 && onPicture(e.getX(i), e.getY(i)) && StickFloat.hit(n, kind, cx, cy, r, e.getX(i), e.getY(i)) != fs) fs = -1;   // on the picture: only a stick put there (the host has it parked)
+                if (fs >= 0) {
+                    int s = stick[fs]; floatId[s] = id; floatDx[s] = cx[fs] - PARK * getWidth() - e.getX(i); floatDy[s] = cy[fs] - e.getY(i); floatR[s] = r[fs];   // onto the parked stick
+                    waitX[s] = e.getX(i); waitY[s] = e.getY(i); waitT[s] = e.getEventTime();   // sent once it moves or lifts (send)
+                    break;
+                }
+                send(act, id, e.getX(i), e.getY(i), e.getEventTime(), e.getTouchMajor(i));
                 break;
             }
             case MotionEvent.ACTION_MOVE:
-                for (int i = 0; i < e.getPointerCount(); i++) if (e.getPointerId(i) != toggleId) send(act, e.getPointerId(i), e.getX(i), e.getY(i), e.getTouchMajor(i));
+                for (int i = 0; i < e.getPointerCount(); i++) if (e.getPointerId(i) != toggleId) send(act, e.getPointerId(i), e.getX(i), e.getY(i), e.getEventTime(), e.getTouchMajor(i));
                 break;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_POINTER_UP: {
@@ -797,13 +912,14 @@ final class TouchControls extends View {
                     if (!toggleLong && onToggle(e.getX(i), e.getY(i))) toggle();
                     return true;
                 }
-                send(act, id, e.getX(i), e.getY(i), e.getTouchMajor(i));
+                send(act, id, e.getX(i), e.getY(i), e.getEventTime(), e.getTouchMajor(i));
                 break;
             }
             case MotionEvent.ACTION_CANCEL:
                 toggleId = -1;
                 removeCallbacks(longPress);
-                send(act, 0, 0, 0, 0);
+                Arrays.fill(floatId, -1); invalidate();   // a floated stick goes back home, also at zero tilt
+                send(act, 0, 0, 0, 0, 0);
                 break;
             default:
                 return true;
@@ -819,6 +935,12 @@ final class TouchControls extends View {
         if (host) Native.touchControlsState(pressed, sticks);
         else light(e);
         boolean changed = s0 != sticks[0] || s1 != sticks[1] || s2 != sticks[2] || s3 != sticks[3], tick = false;
+        for (int s = 0; s < 2; s++) {   // a floated stick's first tilt past 0.3, as the host has it: the log says each mode works
+            if (floatId[s] < 0) { tiltSaid[s] = false; continue; }
+            if (tiltSaid[s] || Math.hypot(sticks[2 * s], sticks[2 * s + 1]) <= 0.3) continue;
+            tiltSaid[s] = true;
+            note(String.format(java.util.Locale.ROOT, "on-screen controls: %s stick (%s) tilted %.2f %.2f", s == 1 ? "right" : "left", StickFloat.MODES[smode[s]], sticks[2 * s], sticks[2 * s + 1]));
+        }
         for (int i = 0; i < n; i++) {
             if (pressed[i] != prev[i]) changed = true;
             if ((pressed[i] & ~prev[i]) != 0) tick = true;
@@ -885,7 +1007,12 @@ final class TouchControls extends View {
         long[] dirs = {UP, RIGHT, DOWN, LEFT};
         for (int i = 0; i < n; i++) {
             int rgb = Colors.fill(doc.look, list.get(src[i]).id, accent);
-            if (kind[i] == STICK) painter.stick(c, cx[i], cy[i], r[i], sticks[2 * stick[i]], sticks[2 * stick[i] + 1], rgb);
+            if (kind[i] == STICK) {
+                int s = stick[i];
+                boolean fl = floatId[s] >= 0 && waitT[s] < 0;   // Floating and Hidden: drawn where the thumb came down while it is held
+                if (!editing && (smode[s] == StickFloat.SWIPE || smode[s] == StickFloat.HIDDEN && !fl)) continue;   // Hidden: only under the thumb; Swipe: never (the editor shows both)
+                painter.stick(c, fl ? waitX[s] : cx[i], fl ? waitY[s] : cy[i], r[i], sticks[2 * s], sticks[2 * s + 1], rgb);
+            }
             else if (kind[i] == DPAD) {
                 for (int k = 0; k < 4; k++) dir[k] = (pressed[i] & dirs[k]) != 0;
                 painter.dpad(c, cx[i], cy[i], r[i], dir, rgb);
@@ -957,7 +1084,7 @@ final class TouchControls extends View {
     }
 
     /**
-     * The control bar of the control tapped: its name, Size (−, the slider from 0.5× to 4.0×, +), then Hide, Reset, Cancel and OK. At the top of the view, or at its
+     * The control bar of the control tapped: its name, Size (−, the slider from 0.5× to 4.0×, +), then (a stick) its Mode, Hide, Reset, Cancel and OK. At the top of the view, or at its
      * bottom when the control sits in the top half. Returns where the hint line goes
      */
     private float drawBar(Canvas c, float u) {
@@ -984,11 +1111,15 @@ final class TouchControls extends View {
         fill.setColor(Color.argb(120, 255, 255, 255)); c.drawRoundRect(slider, 3 * u, 3 * u, fill);
         fill.setColor(Color.rgb(255, 210, 60)); rect.set(slider.left, slider.top, tx0, slider.bottom); c.drawRoundRect(rect, 3 * u, 3 * u, fill);
         c.drawCircle(tx0, slider.centerY(), 10 * u, fill);
-        float y2 = y1 + rowH + pad, bw4 = (bw - 2 * pad - 3 * gap) / 4;
-        for (int b = 2; b < barBtn.length; b++) {
-            float x = left + pad + (b - 2) * (bw4 + gap);
-            barBtn[b].set(x, y2, x + bw4, y2 + rowH);
-            drawButton(c, barBtn[b], BAR[b], b == barBtn.length - 1 ? 2 : 0, u);
+        boolean st = ControlsDoc.STICK.equals(ctl.kind);   // a stick's bar has its Mode first (a tap: the next mode)
+        int[] row = st ? new int[] {6, 2, 3, 4, 5} : new int[] {2, 3, 4, 5};
+        float y2 = y1 + rowH + pad, bwn = (bw - 2 * pad - (row.length - 1) * gap) / row.length;
+        if (!st) barBtn[6].setEmpty();
+        for (int k = 0; k < row.length; k++) {
+            int b = row[k];
+            float x = left + pad + k * (bwn + gap);
+            barBtn[b].set(x, y2, x + bwn, y2 + rowH);
+            drawButton(c, barBtn[b], b == 6 ? STICK_NAMES[StickFloat.mode(ctl.mode)] : BAR[b], b == 5 ? 2 : 0, u);
         }
         return top > m ? m + 22 * u : bar.bottom + 22 * u;
     }

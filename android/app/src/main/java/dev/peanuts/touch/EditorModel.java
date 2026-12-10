@@ -87,6 +87,15 @@ public final class EditorModel {
 
     public void setShown(int i, boolean on) { controls.get(i).shown = on; }
 
+    /** A stick's next mode in the format's order (fixed, floating, hidden, swipe; swipe for the right stick only); nothing for another control */
+    public void nextMode(int i) {
+        ControlsDoc.Control c = controls.get(i);
+        if (!ControlsDoc.STICK.equals(c.kind)) return;
+        int k = java.util.Arrays.asList(ControlsDoc.MODES).indexOf(c.mode);
+        do k = (k + 1) % ControlsDoc.MODES.length; while (ControlsDoc.MODES[k].equals("swipe") && !c.id.equals("stick_r"));
+        c.mode = ControlsDoc.MODES[k];
+    }
+
     /** Every control the editor lists shown again (Home and Capture are not drawn yet, so they stay as they are) */
     public void showAll() { for (ControlsDoc.Control c : controls) if (c.host()) c.shown = true; }
 
