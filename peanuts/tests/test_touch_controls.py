@@ -104,6 +104,22 @@ class Wiring(unittest.TestCase):
         self.assertIn('if (rule.down(now) && wouldShow()) {', t)   # only when the controls would show: a hidden or Off controller never eats a touch
         self.assertIn('if (!beside && active() && !onControls(e.getX(i), e.getY(i))) { dropped.add(id); break; }', t)
 
+    def test_home_capture_and_buttons_of_your_own(self):
+        t = VIEW.read_text(encoding='utf-8')
+        game = (VIEW.parent / 'GameActivity.java').read_text(encoding='utf-8')
+        # the host gets its own controls only: Home and Capture are drawn after them and handled in the launcher
+        self.assertIn('float[] f = new float[nHost * 6];', t)
+        self.assertIn('available = kept == nHost;', t)
+        self.assertIn('controls.onHome = () -> InGamePanel.toggle(this, false);', game)
+        self.assertIn('controls.onCapture = () -> GameCapture.take(this, surface, controls.pictureRect(),', game)
+        cap = (VIEW.parent / 'GameCapture.java').read_text(encoding='utf-8')
+        self.assertIn('Environment.DIRECTORY_PICTURES + "/Peanuts"', cap)
+        self.assertIn('PixelCopy.request(surface, src, bmp,', cap)   # src: the picture in the surface buffer's pixels
+        self.assertIn('float sx = frame.width() / (float) surface.getWidth()', cap)
+        # Presses and Add a button go through the editor model (its limit of 24 for the host)
+        self.assertIn('editor.setPresses(s, got);', t)
+        self.assertIn('if (editor.add(got, 0.5f, 0.5f) < 0)', t)
+
     def test_snapshots_from_the_code_before(self):
         head = SNAPSHOTS.read_text(encoding='utf-8').splitlines()[0]
         self.assertIn('8f11b3190', head)

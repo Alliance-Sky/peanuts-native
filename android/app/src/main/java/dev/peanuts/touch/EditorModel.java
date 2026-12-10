@@ -96,8 +96,41 @@ public final class EditorModel {
         c.mode = ControlsDoc.MODES[k];
     }
 
-    /** Every control the editor lists shown again (Home and Capture are not drawn yet, so they stay as they are) */
+    /** Every control the editor lists shown again; Home and Capture keep their own switches (off by default, so a stray touch never opens the menu) */
     public void showAll() { for (ControlsDoc.Control c : controls) if (c.host()) c.shown = true; }
+
+    /** The controls that go to the host (Home and Capture stay in the launcher): at most ControlsDoc.HOST_MAX on a screen */
+    public int hostCount() {
+        int k = 0;
+        for (ControlsDoc.Control c : controls) if (c.host()) k++;
+        return k;
+    }
+
+    /** A button of the player's own (extra1, extra2 ...) pressing presses, at (x, y); its index, or -1 at the host's limit or with nothing to press */
+    public int add(java.util.List<String> presses, float x, float y) {
+        if (presses == null || presses.isEmpty() || hostCount() >= ControlsDoc.HOST_MAX) return -1;
+        int k = 1;
+        while (index("extra" + k) >= 0) k++;
+        ControlsDoc.Control c = ControlsDoc.control("extra" + k, clamp01(x), clamp01(y));
+        c.presses = new java.util.ArrayList<>(presses);
+        controls.add(c);
+        return controls.size() - 1;
+    }
+
+    /** An added button removed (the others are hidden, never removed); false for any other */
+    public boolean remove(int i) {
+        if (!controls.get(i).id.startsWith("extra")) return false;
+        controls.remove(i);
+        if (selected == i) selected = -1;
+        return true;
+    }
+
+    /** What button i presses: one or more Switch buttons (their bits are ORed); nothing to press changes nothing */
+    public void setPresses(int i, java.util.List<String> presses) {
+        ControlsDoc.Control c = controls.get(i);
+        if (!ControlsDoc.BUTTON.equals(c.kind) || presses == null || presses.isEmpty()) return;
+        c.presses = new java.util.ArrayList<>(presses);
+    }
 
     /** Control i as the default has it (its place, size, presses and mode, shown); an added button keeps its place at size 1 */
     public void reset(int i, boolean landscape) {
