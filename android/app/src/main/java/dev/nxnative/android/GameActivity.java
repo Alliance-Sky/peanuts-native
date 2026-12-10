@@ -128,6 +128,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         root.addView(overlay, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.START));
         // The on-screen controls take every touch and pass it to the host, which tells controls from touchscreen fingers
         controls = new TouchControls(this, Native.hasInput());
+        controls.setGame(titleId());   // a layout of its own where the game has one (GameLayouts)
         root.addView(controls, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         dev.peanuts.CompanionBeside.attach(this, root, surface, controls);   // PEANUTS: the companion beside the game on one screen, with a controller (#1013)
         // The build tag: an overlay item, on by default (fpsTick follows the switches); bold, flush in the top-left corner

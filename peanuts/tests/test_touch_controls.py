@@ -24,12 +24,14 @@ class Wiring(unittest.TestCase):
 
     def test_view_keeps_the_layout_in_its_pref(self):
         t = VIEW.read_text(encoding='utf-8')
-        self.assertIn('prefs().getString("layout", null)', t)
-        self.assertIn('prefs().edit().putString("layout", d.write()).commit()', t)   # commit: Stop ends the game's process
-        # the old keys are read for the move-over and never written or removed
+        self.assertIn('public static final String ALL = "layout";', (TOUCH / 'GameLayouts.java').read_text(encoding='utf-8'))
+        self.assertIn('prefs().getString(key, null)', t)
+        self.assertIn('doc = readDoc(GameLayouts.ALL);', t)
+        self.assertIn('prefs().edit().putString(GameLayouts.ALL, d.write()).commit()', t)   # commit: Stop ends the game's process
+        # the old keys are read for the move-over and never written or removed; only a game's own layout is ever removed (Reset › This game)
         self.assertIn('prefs().getString("group" + k + "@" + prof, null)', t)
         self.assertEqual(re.findall(r'put\w+\("group', t), [])
-        self.assertNotIn('.remove(', t)
+        self.assertEqual(re.findall(r'\.remove\((?!gameKey\))', t), [])
         self.assertIn('putString("picture@" + prof', t)
         # a layout that cannot be read is kept as layout.bak and the move-over does not write over it
         self.assertIn('putString("layout.bak", s)', t)
@@ -52,10 +54,29 @@ class Wiring(unittest.TestCase):
         self.assertIn('"Reset the controls"', page)
         self.assertIn('this::resetSettings', page)
 
+    def test_view_keeps_a_game_layout_in_its_own_pref(self):
+        t = VIEW.read_text(encoding='utf-8')
+        self.assertIn('void setGame(String titleId) { gameKey = GameLayouts.key(titleId);', t)
+        self.assertIn('prefs().edit().putString(gameKey, game.write()).commit()', t)
+        self.assertIn('if (forGame && gameKey != null) saveGame(editor.controls()); else saveScreen(editor.controls());', t)
+        self.assertIn('controls.setGame(titleId());', (VIEW.parent / 'GameActivity.java').read_text(encoding='utf-8'))
+        # Settings' editor has no game: it edits the layout for all games only
+        self.assertNotIn('setGame', (VIEW.parent / 'TouchEditor.java').read_text(encoding='utf-8'))
+
     def test_view_marshals_six_floats_as_before(self):
         t = VIEW.read_text(encoding='utf-8')
         self.assertIn('f[6 * i] = kind[i]; f[6 * i + 1] = buttons[i]; f[6 * i + 2] = stick[i];', t)
         self.assertIn('f[6 * i + 3] = cx[i] / w; f[6 * i + 4] = cy[i] / h; f[6 * i + 5] = r[i] / h;', t)
+
+    def test_preview_opens_the_editor_full_screen_with_try(self):
+        t = VIEW.read_text(encoding='utf-8')
+        page = (VIEW.parent / 'TouchPage.java').read_text(encoding='utf-8')
+        # a tap on the preview opens Settings' editor full screen (after the move-over of an earlier layout, as Edit layout)
+        self.assertIn('preview.onTap = () -> { if (!oldLayoutWaits()) TouchEditor.open(this); };', page)
+        self.assertIn('if (e.getActionMasked() == MotionEvent.ACTION_UP && onTap != null) onTap.run();', t)
+        # there, Try (the first button without a game) lights the controls instead of moving them; a game keeps This game / All games there
+        self.assertIn('String label = k != T_SCOPE ? TOOL[k] : gameKey == null ? "Try" : forGame ? "This game" : "All games";', t)
+        self.assertIn('if (trying) {   // Try:', t)
 
     def test_snapshots_from_the_code_before(self):
         head = SNAPSHOTS.read_text(encoding='utf-8').splitlines()[0]
@@ -73,7 +94,7 @@ class TouchJvm(unittest.TestCase):
             src = [str(p) for p in sorted(TOUCH.glob('*.java'))] + [str(JSON)] + [str(p) for p in sorted(TESTS.glob('*.java'))]
             c = subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', d, *src], capture_output=True, text=True)
             self.assertEqual(c.returncode, 0, c.stderr)
-            for name, args in (('ControlsDocJvmTest', []), ('LegacyLayoutJvmTest', [str(SNAPSHOTS)]), ('EditorModelJvmTest', []), ('ControllerSettingsJvmTest', [])):
+            for name, args in (('ControlsDocJvmTest', []), ('LegacyLayoutJvmTest', [str(SNAPSHOTS)]), ('EditorModelJvmTest', []), ('ControllerSettingsJvmTest', []), ('GameLayoutsJvmTest', [])):
                 with self.subTest(name):
                     r = subprocess.run(['java', '-cp', d, 'dev.peanuts.touch.' + name, *args], capture_output=True, text=True)
                     self.assertEqual(r.returncode, 0, r.stderr)
