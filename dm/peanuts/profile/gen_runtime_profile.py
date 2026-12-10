@@ -58,6 +58,7 @@ SCALAR = {
     'IKB_APPEAR_DELAY': ('ikb_appear_delay', 'int'),   # PEANUTS: hle_swkbd.c h_ikb_Appear (game.tsv ikb_appear_delay)
     'IKB_WORD_GUARD': ('ikb_word_guard', 'int'),   # PEANUTS: hle_swkbd.c h_ikb_UnsetWords (game.tsv ikb_word_guard)
     'AUDIO_CLOCK_OWN': ('audio_clock_own', 'int'),   # PEANUTS: peanuts.c peanuts_tick, the audio follower (game.tsv audio_clock own)
+    'DEPTH_MODE': ('depth_mode', 'int'),   # PEANUTS: vka_pso.c pcl_open (game.tsv depth_mode: 0 not set, 1 gl, 2 zero)
 }
 # PRESENCE: macros header() emits only when the game.tsv key is set (optional; absent means "the host decides some other way", e.g. by SDK version).
 PRESENCE = {}   # none today: the NVN API version (once device_api) follows the game's SDK for every game (hle_nvn.c nvn_api)
@@ -99,6 +100,7 @@ LAYOUT = [
     ('ikb_appear_delay', 'u32'),   # PEANUTS
     ('ikb_word_guard', 'u32'),   # PEANUTS
     ('audio_clock_own', 'u32'),   # PEANUTS
+    ('depth_mode', 'u32'),   # PEANUTS
 ]
 
 
@@ -418,9 +420,10 @@ FIELD_NOTES = {
     'ikb_appear_delay': 'PEANUTS: game.tsv ikb_appear_delay (hle_swkbd.c h_ikb_Appear)',
     'ikb_word_guard': 'PEANUTS: game.tsv ikb_word_guard (hle_swkbd.c h_ikb_UnsetWords)',
     'audio_clock_own': 'PEANUTS: game.tsv audio_clock own (peanuts.c peanuts_tick: the audio follower counts no frames)',
+    'depth_mode': 'PEANUTS: game.tsv depth_mode: 0 not set, 1 gl (near = -w), 2 zero (near = 0) (vka_pso.c pcl_open, the first launch\'s shader parts)',
 }
 # Scalar macros whose call sites want an int (the field itself keeps its LAYOUT width): the #define casts, and the dump files print it as %d.
-INT_CAST = {'MOVIE_NV12_COLORSPACE', 'IKB_APPEAR_DELAY'}
+INT_CAST = {'MOVIE_NV12_COLORSPACE', 'IKB_APPEAR_DELAY', 'DEPTH_MODE'}
 # The C declaration of every LAYOUT field that is not a plain u32 / u64 / char[N] / u32[N]: arrays and row arrays, whose row types and caps live in profile_rt.h.
 ARRAY_DECL = {
     'modules': 'char modules[DM_PROFILE_MODULES_CAP][32]',
