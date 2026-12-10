@@ -2030,14 +2030,13 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (padMotion != null) padMotion.detach(id);
         if (order != null) order.removed(id);
         if (pads.remove(id)) {   // PEANUTS(upstream-candidate): reroute rumble when a gamepad disconnects
-            controls.setGamepad(!pads.isEmpty());
+            if (pads.isEmpty()) controls.setGamepad(false);   // the last one gone: Auto shows the on-screen controls again
             if (rumble != null) rumble.reroute(pads);
         }
         if (pads.isEmpty()) dev.peanuts.CompanionBeside.gamepad(this, false);   // PEANUTS: the last controller gone: the game full screen for the touch controls
     }
     private void padConnected(int id) {
-        if (!pads.add(id)) return;
-        controls.setGamepad(true);
+        if (!pads.add(id)) return;   // the on-screen controls hide at its first input (Auto), not here
         dev.peanuts.CompanionBeside.gamepad(this, true);   // PEANUTS: a controller: the companion may share the screen
         if (rumble != null) rumble.route(id);
         if (padMotion != null) padMotion.attach(id);
@@ -2084,6 +2083,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             HashSet<Integer> held = gameKeys.computeIfAbsent(e.getDeviceId(), x -> new HashSet<>());
             if (down) { held.add(k); order.used(e.getDeviceId()); } else held.remove(k);   // used: at a TV the handheld's own controls just pressed keep their player
             padConnected(e.getDeviceId());
+            if (down) controls.setGamepad(true);   // Auto: a controller used hides the on-screen controls
             return true;
         }
         return super.dispatchKeyEvent(e);
@@ -2117,6 +2117,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         // A device without a player gets one when a stick or trigger is pushed past half (PadOrder.wakes), not from a resting stick's noise
         if (!order.plays(e.getDeviceId()) && !(gamepadLike(e.getDevice()) && PadOrder.wakes(axisValues, have.length) && order.active(pad(e.getDevice()))))
             return super.onGenericMotionEvent(e);
+        if (PadOrder.wakes(axisValues, have.length)) controls.setGamepad(true);   // Auto: a stick or trigger pushed past half hides the on-screen controls
         return Native.axes(e.getDeviceId(), have, axisValues) || super.onGenericMotionEvent(e);   // the host reads have.length values
     }
 

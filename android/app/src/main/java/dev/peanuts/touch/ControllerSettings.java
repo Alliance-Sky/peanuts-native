@@ -14,6 +14,10 @@ public final class ControllerSettings {
     public static final float OPACITY = 0.7f, SIZE = 1f;
     /** Fit to screen ("fit"), Snap to grid ("grid"), Vibrate on press ("haptics") and the show / hide button ("button") */
     public static final boolean FIT = true, GRID = true, HAPTICS = true, BUTTON = true;
+    /** Touch beside the buttons ("beside"): a touch on no control goes to the game's touchscreen (off: nowhere) */
+    public static final boolean BESIDE = true;
+    /** Hide after no touch ("hide_after", seconds, AutoHide.AFTER; 0: Off) */
+    public static final int HIDE_AFTER = 0;
     /** Grid size ("grid_size", dp): a dragged centre lands on a multiple of it */
     public static final int GRID_DP = 16;
     public static final int[] GRID_SIZES = {8, 12, 16, 24, 32};

@@ -31,7 +31,7 @@ class Wiring(unittest.TestCase):
         # the old keys are read for the move-over and never written or removed; only a game's own layout is ever removed (Reset › This game)
         self.assertIn('prefs().getString("group" + k + "@" + prof, null)', t)
         self.assertEqual(re.findall(r'put\w+\("group', t), [])
-        self.assertEqual(re.findall(r'\.remove\((?!gameKey\))', t), [])
+        self.assertEqual(re.findall(r'(?:edit\(\)|\be)\.remove\((?!gameKey\))', t), [])   # prefs: only a game's own layout is ever removed
         self.assertIn('putString("picture@" + prof', t)
         # a layout that cannot be read is kept as layout.bak and the move-over does not write over it
         self.assertIn('putString("layout.bak", s)', t)
@@ -91,6 +91,19 @@ class Wiring(unittest.TestCase):
         self.assertLess(page.index('d = ControlsDoc.read('), page.index('e.putString(GameLayouts.ALL, file.write()).commit();'))
         self.assertIn('android:name=".TouchColors"', (ROOT / 'android/app/src/main/AndroidManifest.xml').read_text(encoding='utf-8'))
 
+    def test_hide_like_the_settings_say(self):
+        t = VIEW.read_text(encoding='utf-8')
+        game = (VIEW.parent / 'GameActivity.java').read_text(encoding='utf-8')
+        # Auto: hidden from a controller's first input (a key the host takes, a stick past half), back when the last one disconnects; not at a connect
+        self.assertIn('if (down) controls.setGamepad(true);', game)
+        self.assertIn('if (PadOrder.wakes(axisValues, have.length)) controls.setGamepad(true);', game)
+        self.assertIn('if (pads.isEmpty()) controls.setGamepad(false);', game)
+        self.assertNotIn('controls.setGamepad(!pads.isEmpty())', game)
+        self.assertIn('private boolean visible() { return available && rule.shown(mode); }', t)
+        # Hide after no touch: the touch that brings them back goes nowhere; Touch beside the buttons off drops a touch on no control
+        self.assertIn('if (rule.down(now) && wouldShow()) {', t)   # only when the controls would show: a hidden or Off controller never eats a touch
+        self.assertIn('if (!beside && active() && !onControls(e.getX(i), e.getY(i))) { dropped.add(id); break; }', t)
+
     def test_snapshots_from_the_code_before(self):
         head = SNAPSHOTS.read_text(encoding='utf-8').splitlines()[0]
         self.assertIn('8f11b3190', head)
@@ -107,7 +120,7 @@ class TouchJvm(unittest.TestCase):
             src = [str(p) for p in sorted(TOUCH.glob('*.java'))] + [str(JSON)] + [str(p) for p in sorted(TESTS.glob('*.java'))]
             c = subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', d, *src], capture_output=True, text=True)
             self.assertEqual(c.returncode, 0, c.stderr)
-            for name, args in (('ControlsDocJvmTest', []), ('LegacyLayoutJvmTest', [str(SNAPSHOTS)]), ('EditorModelJvmTest', []), ('ControllerSettingsJvmTest', []), ('GameLayoutsJvmTest', []), ('ColorsJvmTest', [])):
+            for name, args in (('ControlsDocJvmTest', []), ('LegacyLayoutJvmTest', [str(SNAPSHOTS)]), ('EditorModelJvmTest', []), ('ControllerSettingsJvmTest', []), ('GameLayoutsJvmTest', []), ('ColorsJvmTest', []), ('AutoHideJvmTest', [])):
                 with self.subTest(name):
                     r = subprocess.run(['java', '-cp', d, 'dev.peanuts.touch.' + name, *args], capture_output=True, text=True)
                     self.assertEqual(r.returncode, 0, r.stderr)
