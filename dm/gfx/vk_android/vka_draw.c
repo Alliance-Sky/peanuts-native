@@ -1442,8 +1442,13 @@ static void rt_peek(const char *what, int i, const tex_t *t, const vka_img *im, 
          im ? (unsigned long long)im->serial : 0ULL, im ? (const void *)im->mem : NULL, im ? im->w : 0, im ? im->h : 0, im ? im->layers : 0, im ? im->levels : 0);
 }
 uint64_t nvn_sparse_run(uint64_t addr, uint64_t len, uint64_t *physical);
+// PEANUTS: DM_VK_SB_UNBOUNDED=1 (default 0; a profile option): a storage buffer is bound with its whole placed run (up to the device's range) whatever size the game
+// declares, as a size of 0 is. The Switch does not bounds-check a shader's global memory, so a game can declare a size smaller than what its shader reads and writes;
+// Vulkan's range drops those stores and reads zeros. INAZUMA ELEVEN: Victory Road binds its luminance chain's buffers with size 4 and averages 64 floats there: the
+// average came out 64 times too small, the eye adaptation settled near zero and every 3D scene washed out to white
 static int ssbo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
     VkBuffer b; VkDeviceSize o;
+    if (VKA_ENV("DM_VK_SB_UNBOUNDED", 0)) size = 0;
     uint64_t run = vka_gpu_addr_run(addr, size ? size : V.sb_range, &b, &o);
     // PEANUTS: a range of a virtual pool across several runs of physical memory, as one sparse buffer. Only an address that is in a virtual pool: any other buffer keeps the
     // first run (or, not placed, is counted below), so games without virtual pools bind as before (nvn_sparse_run is 0 at once while no virtual pool exists)
