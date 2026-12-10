@@ -60,6 +60,7 @@ public final class SettingsHelp {
         put(m, "Use fast cores", "Keeps the game's busiest threads off the small cores of the processor. Faster, and a little warmer.", "Off");
         put(m, "Overlay", "Shows the frame rate and other values over the game. Tap the row to pick what it shows.", "On");
         // Controls
+        put(m, "Controllers", "Each player and the controller on it: its buttons, set-up, sticks and rumble. Kept for each controller.", null);
         put(m, "Button mapping", "Which button of your controller presses which Switch button. A game can have its own.", null);
         put(m, "On-screen controls", "When the touch controls show over the game.", "Auto");
         put(m, "Show / hide button", "The small button at the top centre of the game that hides the on-screen controls.", "On");

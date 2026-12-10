@@ -363,6 +363,8 @@ public final class MainActivity extends Activity {
         overlayRow = new Ui.Setting(this, "👀", "Overlay", v -> overlayItems())
                 .toggle(this, Prefs.overlay(this), (b, on) -> { Prefs.overlay(this, on); refreshSettings(); });
         play.addView(overlayRow.view);
+        ctl.addView(new Ui.Setting(this, "🎮", "Controllers", v -> dev.peanuts.controllers.ControllersActivity.open(this)).chevron(this)   // PEANUTS: the Controllers page
+                .value("Each player's controller: buttons, set-up, sticks and rumble").view);
         Ui.Setting touch = new Ui.Setting(this, "🎮", "On-screen controls", null).chevron(this);
         touch.view.setOnClickListener(v -> new dev.peanuts.ui.Sheet(this).setTitle("On-screen controls")
                 .setSingleChoiceItems(TouchControls.MODE_NAMES, TouchControls.mode(this), (d, w) -> { TouchControls.mode(this, w); touch.value(touchLabel(w)); d.dismiss(); })
