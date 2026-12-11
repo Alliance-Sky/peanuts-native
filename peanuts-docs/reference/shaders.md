@@ -2233,6 +2233,14 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 - **Cause:** `vka_shader.c` leaves `DMSH_VK_BF_NOSLOT` 32-element compute storage image arrays unbound as built because no fixed slot maps the array directly to a descriptor binding.
 - **Fix:** `vka_spv_cs_img_ubo` (`dm/gfx/vk_android/vka_spvpatch.c`) and `csimg_of` (`dm/gfx/vk_android/vka_shader.c`), controlled by `DM_VK_CS_IMG_UBO` (default `1`; `0` disables at restart, registered in `vka_ctl.c` and `peanuts-docs/reference/env_switches.tsv`), rewrite each resolved access chain into a scalar storage image variable bound via `DMSH_VK_KIND_IMG_UBO(reg, off)` with `DMSH_VK_BF_RW` set when passed to `OpImageWrite` or `OpImageTexelPointer`. Covered by unit tests in `dm/host/tests/t_android_spvpatch.c`.
 - **Found on:** NBA 2K26 (`0100CBF022E18000`, update 1.03, Visual Concepts engine).
+
+### Compute storage images stay unbound when the shader subtracts an aligned-down base (Android)
+
+- **Symptom:** (Android) the same black output as the entry above with `DM_VK_CS_IMG_UBO` on: players, benches and crowd drawn as black silhouettes in every arena. The start's log has no `compute UBO_PTR storage images: N shaders rewritten` line.
+- **Cause:** the rewrite resolves an index `(base + off) - sub` only when `c0_slot(sub)` is the handle's own `c0` word. The shaders subtract the base aligned down to 64 bytes, `c0[n] & 0xffffffc0`: an `OpBitwiseAnd` that `c0_slot` did not step through, so every such shader was refused and its storage image array stayed unbound (bound as null).
+- **Fix:** `c0_slot` (`dm/gfx/vk_android/vka_spvpatch.c`) steps through `x & mask` when the mask is a power-of-two alignment (`mask | (mask - 1)` is all ones): `aligned + ((base + off) - aligned)` reads `base + off`, the word the rewrite already reads. Another word aligned down, and a mask that is not an alignment, are still refused. `t_android_spvpatch` covers the three cases.
+- **Check:** NBA 2K26's 54 compute shaders with these arrays: 0 rewritten before, 54 after, all 54 pass `spirv-val`. On an AYN Thor (Adreno 740, Turnip 27.0.0-R2) the players are black before and lit after, with the rewrite's log line.
+- **Found on:** NBA 2K26 (`0100CBF022E18000`, update 1.03; GitHub issue #2581).
 <!-- PEANUTS end -->
 
 ### The models a files mod brings draw incompletely (Android)
