@@ -1,0 +1,35 @@
+# PEANUTS: ZENONIA 1 (base v0 / 1.0.0 and update v131072 / 1.1.1, Android bring-up).
+# Nintendo SDK 22.2.5, Unity IL2CPP + FMOD + Addressables on NVN.
+
+# ---- Identity ----
+title_id	01006BE029808000
+program_id	01006BE029808000
+
+# ---- App ----
+name	ZENONIA 1
+ipa	Zenonia1.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v0	1.0.0	main=757550d45596ee9a51e71b3cf0c33da4	subsdk0=bd9af3397f38608dba3f01510fd206e8	sdk=b33804825108340e4cad9d080a636a3f
+build	v131072	1.1.1	main=762d8675772a20b77def64025dd0da25	subsdk0=bd9af3397f38608dba3f01510fd206e8	sdk=b33804825108340e4cad9d080a636a3f
+package	v131072
+shader_versions	v0 v131072
+
+# ---- Files ----
+modules	main subsdk0 sdk
+romfs_marker	Data/Managed/Metadata/global-metadata.dat
+zip_store	.assets:.bundle:.dat:.ress
+
+# ---- Memory ----
+# 16 MiB system resource in NPDM, no heap request in main: 5 GiB reserve / 4.375 GiB alias (same as 0100C9302832C000 on SDK 22.2.5)
+mem_reserve	0x140000000
+mem_alias	0x118000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+sys_resource	0x1000000
+baseline	1
+
+# ---- Shader split ----
+shader_groups	/Data/=data
+shader_note	ZENONIA 1 shaders (v0 + v131072)
