@@ -374,7 +374,7 @@ void dm_thread_native_wait(int entering) {
 // OBS_GUEST_LOCK: a lock the game's own code lacks, around a function two of its threads run at once. Observation gates on the function's entry (enter) and on the
 // instruction before its one return (leave) take and give back one of these recursive locks (the profile's patches.tsv obs rows, keyed by the game's build). Waiting for it is a native HLE wait,
 // so the host's handoffs and the collector's pause count the thread as blocked. Ori and the Will of the Wisps (Unity 2018.4): the main thread (core 0) and
-// UnityGfxDeviceWorker (core 1) both insert into the NVN device's sorted registry with no lock (docs/reference/threads.md "Two threads of a Unity NVN device")
+// UnityGfxDeviceWorker (core 1) both insert into the NVN device's sorted registry with no lock (peanuts-docs/reference/threads.md "Two threads of a Unity NVN device")
 enum { NGUEST_LOCK = 16 };
 static pthread_mutex_t g_guest_lock[NGUEST_LOCK];
 static void guest_lock_init(void) {
