@@ -7,8 +7,9 @@ format	1
 cut	67dacc049ceee8585b1583336c565b43	0x1bb64	45070054	1f2003d5	AKSPartyManager::Tick: remove 1/30 s LocationTimeMax gate (b.pl -> nop)
 cut	67dacc049ceee8585b1583336c565b43	0x1bbf8	2108221e	e103271e	AKSPartyManager::Tick: FollowDistance threshold -> 0.0f so every moving frame records (fmul -> fmov wzr)
 step_label	67dacc049ceee8585b1583336c565b43	scale_fn
-step_adrp	67dacc049ceee8585b1583336c565b43	x9	0x50b5000	adrp x9, t.MaxFPS page
-step_word	67dacc049ceee8585b1583336c565b43	bd469920	ldr s0, [x9, #0x698] (t.MaxFPS)
+step_adrp	67dacc049ceee8585b1583336c565b43	x9	0x50b5000	adrp x9, page of the pointer to t.MaxFPS's value
+step_word	67dacc049ceee8585b1583336c565b43	f9434d29	ldr x9, [x9, #0x698] (pointer to t.MaxFPS's value)
+step_word	67dacc049ceee8585b1583336c565b43	bd400120	ldr s0, [x9] (t.MaxFPS)
 step_word	67dacc049ceee8585b1583336c565b43	52a83e09	movz w9, #0x41f0, lsl #16 (30.0f)
 step_word	67dacc049ceee8585b1583336c565b43	1e270121	fmov s1, w9
 step_word	67dacc049ceee8585b1583336c565b43	1e211800	fdiv s0, s0, s1
