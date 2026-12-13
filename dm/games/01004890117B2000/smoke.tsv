@@ -1,7 +1,8 @@
 # Android boot smoke route for A Short Hike (01004890117B2000, 1.9.211 / v524288).
 # Fresh save through ~14s unskippable splash logos, title screen, and opening dialogue into Hawk Peak gameplay.
+# Frame steps halved by peanuts/scripts/smoke_halve.py: written on a phone against the doubled frame count before GitHub issue #2462 was fixed.
 android_save	new
-android_keys	f900:A,f1200:A,f1500:A,f1800:A
+android_keys	f450:A,f600:A,f750:A,f900:A
 android_secs	90
 android_reach	2400@60
 android_window	50	30
