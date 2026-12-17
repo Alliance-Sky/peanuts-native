@@ -2121,7 +2121,15 @@ static void maps_tick(int *line_due) {
     uint8_t *gb; size_t gs; void svc_guest_range(uint8_t **base, size_t *size); svc_guest_range(&gb, &gs);
     pthread_rwlock_rdlock(&g_rw);
     int nseg = g_nsg;
-    if (nseg > g_ms_cap) { int c = nseg + nseg / 2 + 64; g_ms_lo = realloc(g_ms_lo, (size_t)c * 8); g_ms_hi = realloc(g_ms_hi, (size_t)c * 8); g_ms_pc = realloc(g_ms_pc, (size_t)c * sizeof *g_ms_pc); g_ms_fa = realloc(g_ms_fa, (size_t)c * sizeof *g_ms_fa); g_ms_cap = c; }
+    if (nseg > g_ms_cap) {
+        int c = nseg + nseg / 2 + 64;
+        uint64_t *nlo = realloc(g_ms_lo, (size_t)c * 8); if (nlo) g_ms_lo = nlo;
+        uint64_t *nhi = realloc(g_ms_hi, (size_t)c * 8); if (nhi) g_ms_hi = nhi;
+        int *npc = realloc(g_ms_pc, (size_t)c * sizeof *g_ms_pc); if (npc) g_ms_pc = npc;
+        int *nfa = realloc(g_ms_fa, (size_t)c * sizeof *g_ms_fa); if (nfa) g_ms_fa = nfa;
+        if (!nlo || !nhi || !npc || !nfa) { pthread_rwlock_unlock(&g_rw); return; }
+        g_ms_cap = c;
+    }
     for (int i = 0; i < nseg; i++) { g_ms_lo[i] = g_sg[i].lo; g_ms_hi[i] = g_sg[i].hi; g_ms_fa[i] = g_sg[i].fd_alias; }
     pthread_rwlock_unlock(&g_rw);
     int hist_pct = VKA_ENV("DM_VK_MAPS_HIST", 40);
