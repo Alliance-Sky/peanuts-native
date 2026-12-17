@@ -71,17 +71,67 @@ const char *profile_rt_load(const char *path) {
     return NULL;
 }
 
-// The switches profile_rt_env_overrides reads: each a profile key whose default is on for every game, with DM_<KEY> to turn it back off (or on) for one run
+// The switches profile_rt_env_overrides reads: each a profile key overridable via DM_<KEY> for one run without editing game.tsv or rebuilding
 static const struct { const char *env; uint32_t *field; } env_keys[] = {
-    {"DM_AVC_LOW_LATENCY", &g_profile.avc_low_latency},   // movie_avc_android.c open_codec
-    {"DM_RENDER_COND", &g_profile.render_cond},           // hle_nvn.c, vka_exec.c, nvn_mtl.m: conditional rendering evaluated at replay
+    {"DM_AVC_LOW_LATENCY", &g_profile.avc_low_latency},         // movie_avc_android.c open_codec
+    {"DM_RENDER_COND", &g_profile.render_cond},                 // hle_nvn.c, vka_exec.c, nvn_mtl.m: conditional rendering evaluated at replay
+    {"DM_TEX_DIRTY_UPLOAD", &g_profile.tex_dirty_upload},       // hle_nvn.c, vka_tex.c: dirty-page CPU texture upload tracking
+    {"DM_TEX_FLUSH_UPLOAD", &g_profile.tex_flush_upload},       // hle_nvn.c, vka_tex.c: flush-marked CPU texture upload tracking
+    {"DM_PERF_BOOST", &g_profile.perf_boost},                   // hle_oe.c: force Boost performance mode in Handheld mode
+    {"DM_SWKBD_WORD_GUARD", &g_profile.ikb_word_guard},         // hle_swkbd.c: inline keyboard user-word guard
+    {"DM_PUSH_DESC_QCOM_OLD_OFF", &g_profile.push_desc_qcom_old_off}, // vka_pso.c: disable push descriptors on older Qualcomm drivers
+    {"DM_SB_GW", &g_profile.sb_gw},                             // vka_draw.c: storage-buffer GPU-write tracking
 };
+static const struct { const char *env; uint32_t *field; uint32_t max_val; } env_u32_keys[] = {
+    {"DM_MOVIE_NV12_COLORSPACE", &g_profile.movie_nv12_colorspace, 4u},      // hle_movie.c: 0 auto, 1..4 BT.601/709 limited/full
+    {"DM_VK_BASELINE", &g_profile.baseline, 99999999u},                      // vka_ctl.c: vka_dgates default epoch
+};
+static const struct { const char *env; uint64_t *field; uint64_t max_mb; } env_mb_keys[] = {
+    {"DM_STDALLOC_CAP_MB", &g_profile.stdalloc_cap, 65536ull},               // hle_svc.c: StandardAllocator virtual address cap (MiB)
+    {"DM_SYS_RESOURCE_MB", &g_profile.sys_resource, 4096ull},                // hle_svc.c: SysResTotal (MiB; 0 disables VA memory)
+};
+static int parse_u64_strict(const char *s, int base, uint64_t *out) {
+    if (!s || !*s || s[0] == '-' || s[0] == '+' || s[0] == ' ') return 0;
+    char *end = NULL; unsigned long long v = strtoull(s, &end, base);
+    if (end == s || *end) return 0;
+    *out = (uint64_t)v; return 1;
+}
 void profile_rt_env_overrides(char *msg, size_t n) {
     size_t k = 0; if (n) msg[0] = 0;
     for (size_t i = 0; i < sizeof env_keys / sizeof env_keys[0]; i++) {
         const char *e = getenv(env_keys[i].env); if (!e || (strcmp(e, "0") && strcmp(e, "1"))) continue;
         *env_keys[i].field = (uint32_t)(e[0] - '0');
         if (k < n) { int w = snprintf(msg + k, n - k, "%s%s=%s", k ? " " : "", env_keys[i].env, e); if (w > 0) k += (size_t)w; }
+    }
+    for (size_t i = 0; i < sizeof env_u32_keys / sizeof env_u32_keys[0]; i++) {
+        const char *e = getenv(env_u32_keys[i].env); uint64_t v = 0;
+        if (!parse_u64_strict(e, 10, &v) || v > env_u32_keys[i].max_val) continue;
+        *env_u32_keys[i].field = (uint32_t)v;
+        if (k < n) { int w = snprintf(msg + k, n - k, "%s%s=%s", k ? " " : "", env_u32_keys[i].env, e); if (w > 0) k += (size_t)w; }
+    }
+    for (size_t i = 0; i < sizeof env_mb_keys / sizeof env_mb_keys[0]; i++) {
+        const char *e = getenv(env_mb_keys[i].env); uint64_t mb = 0;
+        if (!parse_u64_strict(e, 10, &mb) || mb > env_mb_keys[i].max_mb) continue;
+        *env_mb_keys[i].field = mb << 20;
+        if (k < n) { int w = snprintf(msg + k, n - k, "%s%s=%s", k ? " " : "", env_mb_keys[i].env, e); if (w > 0) k += (size_t)w; }
+    }
+    {   // DM_NVN_SHADER_KEY_SKIP=<off>,<len> (dec or 0x hex; bounded to hle_nvn.c's 0x880 control header buffer)
+        const char *e = getenv("DM_NVN_SHADER_KEY_SKIP");
+        if (e && *e) {
+            char *c = strchr(e, ',');
+            if (c && c > e && c[1]) {
+                char a[32]; size_t al = (size_t)(c - e);
+                if (al < sizeof a) {
+                    memcpy(a, e, al); a[al] = 0;
+                    uint64_t off = 0, len = 0;
+                    if (parse_u64_strict(a, 0, &off) && parse_u64_strict(c + 1, 0, &len) && off <= 0x880ull && len <= 0x880ull - off) {
+                        g_profile.shader_key_skip_off = off;
+                        g_profile.shader_key_skip_len = len;
+                        if (k < n) { int w = snprintf(msg + k, n - k, "%sDM_NVN_SHADER_KEY_SKIP=%s", k ? " " : "", e); if (w > 0) k += (size_t)w; }
+                    }
+                }
+            }
+        }
     }
 }
 

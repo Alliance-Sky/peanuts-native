@@ -30,6 +30,40 @@ int main(int argc, char **argv) {
     if (err) { fprintf(stderr, "profile_rt_load: %s\n", err); return 2; }
     one("DM_AVC_LOW_LATENCY", &g_profile.avc_low_latency);
     one("DM_RENDER_COND", &g_profile.render_cond);
+    one("DM_TEX_DIRTY_UPLOAD", &g_profile.tex_dirty_upload);
+    one("DM_TEX_FLUSH_UPLOAD", &g_profile.tex_flush_upload);
+    one("DM_PERF_BOOST", &g_profile.perf_boost);
+    one("DM_SWKBD_WORD_GUARD", &g_profile.ikb_word_guard);
+    one("DM_PUSH_DESC_QCOM_OLD_OFF", &g_profile.push_desc_qcom_old_off);
+    one("DM_SB_GW", &g_profile.sb_gw);
+    {
+        char m[256];
+        setenv("DM_MOVIE_NV12_COLORSPACE", "3", 1); profile_rt_env_overrides(m, sizeof m);
+        CHECK(g_profile.movie_nv12_colorspace == 3 && strstr(m, "DM_MOVIE_NV12_COLORSPACE=3"), "colorspace=3");
+        setenv("DM_MOVIE_NV12_COLORSPACE", "9", 1); profile_rt_env_overrides(m, sizeof m);
+        CHECK(g_profile.movie_nv12_colorspace == 3, "colorspace=9 ignored");
+        unsetenv("DM_MOVIE_NV12_COLORSPACE");
+
+        setenv("DM_VK_BASELINE", "20260401", 1); profile_rt_env_overrides(m, sizeof m);
+        CHECK(g_profile.baseline == 20260401u && strstr(m, "DM_VK_BASELINE=20260401"), "baseline=20260401");
+        unsetenv("DM_VK_BASELINE");
+
+        setenv("DM_STDALLOC_CAP_MB", "1024", 1); profile_rt_env_overrides(m, sizeof m);
+        CHECK(g_profile.stdalloc_cap == (1024ull << 20) && strstr(m, "DM_STDALLOC_CAP_MB=1024"), "stdalloc_cap=1024");
+        unsetenv("DM_STDALLOC_CAP_MB");
+
+        setenv("DM_SYS_RESOURCE_MB", "0", 1); profile_rt_env_overrides(m, sizeof m);
+        CHECK(g_profile.sys_resource == 0 && strstr(m, "DM_SYS_RESOURCE_MB=0"), "sys_resource=0");
+        setenv("DM_SYS_RESOURCE_MB", "32", 1); profile_rt_env_overrides(m, sizeof m);
+        CHECK(g_profile.sys_resource == (32ull << 20), "sys_resource=32");
+        unsetenv("DM_SYS_RESOURCE_MB");
+
+        setenv("DM_NVN_SHADER_KEY_SKIP", "0x30,4", 1); profile_rt_env_overrides(m, sizeof m);
+        CHECK(g_profile.shader_key_skip_off == 0x30 && g_profile.shader_key_skip_len == 4 && strstr(m, "DM_NVN_SHADER_KEY_SKIP=0x30,4"), "shader_key_skip=0x30,4");
+        setenv("DM_NVN_SHADER_KEY_SKIP", "0x900,4", 1); profile_rt_env_overrides(m, sizeof m);
+        CHECK(g_profile.shader_key_skip_off == 0x30 && g_profile.shader_key_skip_len == 4, "shader_key_skip out-of-range ignored");
+        unsetenv("DM_NVN_SHADER_KEY_SKIP");
+    }
     char msg[8]; setenv("DM_AVC_LOW_LATENCY", "0", 1); profile_rt_env_overrides(msg, sizeof msg);   // a short buffer stays terminated
     CHECK(memchr(msg, 0, sizeof msg) != NULL, "a short message buffer is terminated");
     printf("env_override: %s\n", fails ? "FAILED" : "ok");
