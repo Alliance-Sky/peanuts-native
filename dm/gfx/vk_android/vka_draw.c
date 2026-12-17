@@ -2081,31 +2081,36 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
     return 1;
 }
 // Each stage's bindings, walked once a draw or dispatch (walk_all): the images first used are made from them (make_images), then set 0 is written from them (bind_sets)
-static struct { int n[VKA_NSTAGE], pool[VKA_NSTAGE], has_rw_img; uint32_t st_img, st_tmask; char why[VKA_NSTAGE][200]; vka_res r[VKA_NSTAGE][VKA_DESC_MAX]; } g_wk;   // PEANUTS: VKA_DESC_MAX; PEANUTS(upstream-candidate): has_rw_img, per-stage binding masks
+static struct { int n[VKA_NSTAGE], pool[VKA_NSTAGE], has_rw_img, has_write; uint32_t st_img, st_tmask, st_tex; char why[VKA_NSTAGE][200]; vka_res r[VKA_NSTAGE][VKA_DESC_MAX]; } g_wk;   // PEANUTS: VKA_DESC_MAX; PEANUTS(upstream-candidate): has_rw_img, per-stage binding masks
 static void walk_all(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE]) {
     uint64_t t0_ = g_prof ? cntvct() : 0;
     vka_texu_elem = VKA_ENV("DM_VK_TEXU_ELEM", 1);   // see vka_bind.h (live, A/B)
     if (vka_rs_on()) memset(g_rsx, 0, sizeof g_rsx);   // PEANUTS: (rs_fetch_fix sets it for the walk's draw or dispatch)
-    g_wk.has_rw_img = 0; g_wk.st_img = 0; g_wk.st_tmask = 0;   // PEANUTS(upstream-candidate)
+    g_wk.has_rw_img = 0; g_wk.has_write = 0; g_wk.st_img = 0; g_wk.st_tmask = 0; g_wk.st_tex = 0;   // PEANUTS(upstream-candidate)
     for (int st = 0; st < VKA_NSTAGE; st++) {
         vka_shader *s = sh[st]; g_wk.n[st] = 0; g_wk.pool[st] = 0; if (!s) continue;
         g_wk.n[st] = vka_walk(&d->b, st, s->e, s->b, s->lib->h->ssbo_align, V.sb_align, rd_cb, NULL, g_wk.r[st], VKA_DESC_MAX /* PEANUTS */, &g_wk.pool[st], g_wk.why[st], sizeof g_wk.why[st]);
         // PEANUTS(upstream-candidate) begin: fast-path masks for rp_begin, tex_masks, make_images, stage_writes
         int chk_rw = !g_wk.has_rw_img && !(st == 1 && d->rast_discard);
+        int chk_wr = !g_wk.has_write && !(st == 1 && d->rast_discard);
+        if (chk_wr && g_wk.n[st] < 0) { g_wk.has_write = 1; chk_wr = 0; }
         uint32_t bit = 1u << st;
         const vka_res *r = g_wk.r[st];
         for (int i = 0; i < g_wk.n[st]; i++) {
+            if (chk_wr && ((r[i].flags & (DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC)) || r[i].what == VKA_R_GMEM_LOG)) { g_wk.has_write = 1; chk_wr = 0; }
             if (r[i].tid) {
                 uint8_t w = r[i].what;
                 if (w == VKA_R_TEX || w == VKA_R_IMG) {
+                    if (w == VKA_R_TEX) g_wk.st_tex |= bit;
                     if (r[i].desc != VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER && r[i].desc != VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER) g_wk.st_img |= bit;
                     if (!(r[i].dim & (DMSH_VK_DIM_SINT | DMSH_VK_DIM_UINT))) g_wk.st_tmask |= bit;
                     if (chk_rw && w == VKA_R_IMG && (r[i].flags & (DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC)) && r[i].tid > 0) { g_wk.has_rw_img = 1; chk_rw = 0; }
-                } else if (w == VKA_R_TBUF && !(r[i].dim & (DMSH_VK_DIM_SINT | DMSH_VK_DIM_UINT))) {
-                    g_wk.st_tmask |= bit;
+                } else if (w == VKA_R_TBUF) {
+                    g_wk.st_tex |= bit;
+                    if (!(r[i].dim & (DMSH_VK_DIM_SINT | DMSH_VK_DIM_UINT))) g_wk.st_tmask |= bit;
                 }
             }
-            if (!chk_rw && (g_wk.st_img & bit) && (g_wk.st_tmask & bit)) break;
+            if (!chk_rw && !chk_wr && (g_wk.st_img & bit) && (g_wk.st_tmask & bit) && (g_wk.st_tex & bit)) break;
         }
         // PEANUTS(upstream-candidate) end
     }
@@ -2429,8 +2434,9 @@ static int make_sampled_images(vka_shader *const sh[VKA_NSTAGE], int dry) {
 static int g_bc_sampled_ids[VKA_NSTAGE * VKA_DESC_MAX];
 static int bc_sync_sampled_ids(vka_shader *const sh[VKA_NSTAGE], int *ids) {
     int n = 0;
+    if (!g_wk.st_img) return 0;
     for (int st = 0; st < VKA_NSTAGE; st++) {
-        if (!sh[st]) continue;
+        if (!sh[st] || !(g_wk.st_img & (1u << st))) continue;
         const vka_res *r = g_wk.r[st];
         for (int i = 0; i < g_wk.n[st]; i++)
             if ((r[i].what == VKA_R_TEX || r[i].what == VKA_R_IMG) && r[i].tid
@@ -2475,14 +2481,8 @@ static uint8_t draw_img_alias_colors(vka_shader *const sh[VKA_NSTAGE], const vka
 
 // The draw writes memory: a storage buffer or image it writes, raw global stores (their write log), a geometry shader's claimed writes (from the walk, walk_all)
 static int draw_writes(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) {
-    if (sh[2] && sh[2]->gs_fx > 0) return 1;
-    for (int st = 0; st < VKA_NSTAGE; st++) {
-        if (!sh[st] || (st == 1 && d->rast_discard)) continue;
-        if (g_wk.n[st] < 0) return 1;   // PEANUTS: failed resource walk may write
-        const vka_res *r = g_wk.r[st];
-        for (int i = 0; i < g_wk.n[st]; i++) if ((r[i].flags & (DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC)) || r[i].what == VKA_R_GMEM_LOG) return 1;   // PEANUTS: read-only VKA_R_IMG does not write memory (vk_android_build.py sets DMSH_VK_BF_RW on OpImageWrite / atomics)
-    }
-    return 0;
+    (void)d;
+    return (sh[2] && sh[2]->gs_fx > 0) || g_wk.has_write;
 }
 // After a game barrier taken inside the pass (vka_rp_game_barrier): this draw needs the pass ended first when it writes memory (earlier draws of the pass may read what it
 // overwrites), reads the texture pool directly (any texture, the pass's targets among them), or samples a texture whose image the pass draws into
@@ -2491,14 +2491,16 @@ static int bar_hazard(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) {
     for (int st = 0; st < VKA_NSTAGE; st++) {
         if (!sh[st] || (st == 1 && d->rast_discard)) continue;
         if ((g_wk.pool[st] & VKA_POOL_READS) || g_wk.n[st] < 0) return 1;   // PEANUTS: pool bit only
+        if (!(g_wk.st_tex & (1u << st))) continue;
         const vka_res *r = g_wk.r[st];
         for (int i = 0; i < g_wk.n[st]; i++) if ((r[i].what == VKA_R_TEX || r[i].what == VKA_R_TBUF) && r[i].tid && vka_tex_id_in_pass_rec(r[i].tid, r[i].dim)) return 1;
     }
     return 0;
 }
 static int depth_sampled(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) {
+    if (!g_wk.st_tex) return 0;
     for (int st = 0; st < VKA_NSTAGE; st++) {
-        if (!sh[st] || (st == 1 && d->rast_discard)) continue;
+        if (!sh[st] || !(g_wk.st_tex & (1u << st)) || (st == 1 && d->rast_discard)) continue;
         const vka_res *r = g_wk.r[st];
         for (int i = 0; i < g_wk.n[st]; i++) if ((r[i].what == VKA_R_TEX || r[i].what == VKA_R_TBUF) && r[i].tid && vka_tex_id_in_pass_rec(r[i].tid, r[i].dim) == 2) return 1;
     }
