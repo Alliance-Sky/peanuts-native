@@ -206,7 +206,12 @@ void vka_rp_prog_forget(const prog_t *p, uint64_t serial) {
 }
 
 static void post(pop o) {
-    if (g_npost == g_postcap) { g_postcap = g_postcap ? g_postcap * 2 : 64; g_post = realloc(g_post, (size_t)g_postcap * sizeof *g_post); }
+    if (g_npost == g_postcap) {
+        int nc = g_postcap ? g_postcap * 2 : 64;
+        pop *np = realloc(g_post, (size_t)nc * sizeof *g_post);
+        if (!np) return;
+        g_post = np; g_postcap = nc;
+    }
     g_post[g_npost++] = o;
 }
 
@@ -769,7 +774,15 @@ static pop *carry_take(uint64_t fence, uint64_t signal, pop *ops, int *n) {
     int tot = *n, k = 0;
     for (int i = 0; i < g_ncarry; i++) if (g_carry[i].fence <= signal) tot += g_carry[i].n;
     if (tot == *n) return ops;
-    pop *all = malloc((size_t)tot * sizeof *all); int m = 0;
+    pop *all = malloc((size_t)tot * sizeof *all);
+    if (!all) {
+        for (int i = 0; i < g_ncarry; i++) {
+            if (g_carry[i].fence <= signal) free(g_carry[i].ops);
+            else g_carry[k++] = g_carry[i];
+        }
+        g_ncarry = k; free(ops); *n = 0; return NULL;
+    }
+    int m = 0;
     for (int i = 0; i < g_ncarry; i++) {
         if (g_carry[i].fence <= signal) { if (g_carry[i].n) memcpy(all + m, g_carry[i].ops, (size_t)g_carry[i].n * sizeof *all); m += g_carry[i].n; free(g_carry[i].ops); }
         else g_carry[k++] = g_carry[i];
@@ -795,7 +808,7 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
     if (g_cb && g_stat_draws > g_sub_draws0) { int vka_floor_tail_add(void); tail = vka_floor_tail_add(); post((pop){3, 0, (uint32_t)tail, 0, g_job_frame_set ? g_job_frame : g_frame}); }   // the frame's span at the end of this submission with draws (post_run)
     if (g_cb) { vka_rp_end(); oq_flush(); }   // close pass and post submission-end query flush before snapshotting g_post
     pop *ops = g_npost ? malloc((size_t)g_npost * sizeof *ops) : NULL; if (ops) memcpy(ops, g_post, (size_t)g_npost * sizeof *ops);
-    int n = g_npost; g_npost = 0;
+    int n = ops ? g_npost : 0; g_npost = 0;
     ops = carry_take(fence, signal, ops, &n);
     if (!g_cb) { if (signal) vka_fence_cpu(signal, ops, n, post_run); else free(ops); return fence; }
     vka_ub_flush();   // PEANUTS: flush outside-pass deferred inline uniform updates before submission end
