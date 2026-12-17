@@ -599,7 +599,8 @@ NVN(nvnMemoryPoolInitialize, NVNboolean, NVNmemoryPool *p, const NVNmemoryPoolBu
         nvn_dirty_add_range(o->mem, o->size); pc_add(o);
     }
     if (!o->mem && !(o->flags & 0x200)) LOG("[RED] MemoryPoolInitialize: non-virtual pool has no storage flags=%#x size=%#llx", o->flags, o->size);
-    if (getenv("DM_NVN_VLOG")) { LOG("[nvn] MemoryPool %p mem=%p size=%#llx flags=%#x", (void *)p, (void *)o->mem, (unsigned long long)o->size, o->flags); void dm_backtrace(uint64_t fp); dm_backtrace((uint64_t)__builtin_frame_address(0)); }
+    static int vlog = -1; if (vlog < 0) vlog = getenv("DM_NVN_VLOG") != NULL;
+    if (vlog) { LOG("[nvn] MemoryPool %p mem=%p size=%#llx flags=%#x", (void *)p, (void *)o->mem, (unsigned long long)o->size, o->flags); void dm_backtrace(uint64_t fp); dm_backtrace((uint64_t)__builtin_frame_address(0)); }
     OLOG("MemoryPool %p mem=%p size=%#llx flags=%#x", (void *)p, (void *)o->mem, o->size, o->flags);
     return 1;
 }
@@ -1171,7 +1172,7 @@ static prog_keys_t *pk_get(const prog_t *p, int make) {
     pthread_mutex_lock(&g_pk_mu);
     if (!g_pk) g_pk = plat_ptrmap_create();
     prog_keys_t *k = (prog_keys_t *)plat_ptrmap_get(g_pk, pk_id(p));
-    if (!k && make) { k = calloc(1, sizeof *k); plat_ptrmap_set(g_pk, pk_id(p), k); }
+    if (!k && make) { k = calloc(1, sizeof *k); if (!k) { pthread_mutex_unlock(&g_pk_mu); die("prog_keys allocation failed"); } plat_ptrmap_set(g_pk, pk_id(p), k); }
     pthread_mutex_unlock(&g_pk_mu);
     return k;
 }
@@ -1481,7 +1482,7 @@ static void cmd_new_segment(cmd_t *o, uint8_t *mem, size_t n) {
 #define HOSTSEG_CAP (1u << 30)
 uint64_t dm_nvn_frame_count(void);
 typedef struct { uint8_t *mem; size_t n; uint64_t frame; int busy; uintptr_t org_lo, org_hi; } hostseg_t;   // org: the guest range of the recording it hangs off (0 = unknown, never reclaimed; PEANUTS: except UE 4.20's age reuse in hostseg_take)
-static hostseg_t *g_hostseg; static int g_nhostseg, g_caphostseg; static uint64_t g_hostseg_bytes;
+static hostseg_t *g_hostseg; static int g_nhostseg, g_caphostseg; static uint64_t g_hostseg_bytes; static atomic_int g_has_hostseg;
 static pthread_mutex_t g_hostseg_mu = PTHREAD_MUTEX_INITIALIZER;
 static size_t hostseg_size(const cmd_t *o, int empty_pool, size_t want) {
     (void)o; if (empty_pool) return HOSTSEG_SZ;   // PEANUTS: #807, the small grants outside a recording take a room (cmdarena_grant)
@@ -1512,8 +1513,13 @@ static uint8_t *hostseg_take(const cmd_t *o, size_t n) {
             g_hostseg[i] = (hostseg_t){ g_hostseg[i].mem, n, f, 1, lo, hi }; m = g_hostseg[i].mem;
         }
     if (!m && g_hostseg_bytes + n <= HOSTSEG_CAP && (m = malloc(n))) {
-        if (g_nhostseg == g_caphostseg) { g_caphostseg = g_caphostseg ? g_caphostseg * 2 : 64; g_hostseg = realloc(g_hostseg, sizeof *g_hostseg * (size_t)g_caphostseg); }
-        g_hostseg[g_nhostseg++] = (hostseg_t){ m, n, f, 1, lo, hi }; g_hostseg_bytes += n;
+        if (g_nhostseg == g_caphostseg) {
+            int nc = g_caphostseg ? g_caphostseg * 2 : 64;
+            hostseg_t *na = realloc(g_hostseg, sizeof *g_hostseg * (size_t)nc);
+            if (!na) { free(m); m = NULL; }
+            else { g_hostseg = na; g_caphostseg = nc; }
+        }
+        if (m) { g_hostseg[g_nhostseg++] = (hostseg_t){ m, n, f, 1, lo, hi }; g_hostseg_bytes += n; atomic_store_explicit(&g_has_hostseg, 1, memory_order_release); }
     }
     unsigned t = ++total; int ns = g_nhostseg; uint64_t bytes = g_hostseg_bytes;
     pthread_mutex_unlock(&g_hostseg_mu);
@@ -1526,7 +1532,7 @@ static uint8_t *hostseg_take(const cmd_t *o, size_t n) {
 // Odyssey's rooms in the Wooded Kingdom were kept whole (240 MB in six minutes): its thread grants for a second display list before the first one ends. A room is
 // reserved whole at its grant, so a recording ended on another thread than its grant's only keeps its whole room. The counts in the log line: grants whose command buffer was initialized again since its last recording (no write
 // pointer: Odyssey's case, every grant), and rooms whose tail went back
-static __thread nvn_cmdarena t_cmdarena; static atomic_int g_cmdarena_on; static unsigned g_cmdarena_chunks, g_cmdarena_grants, g_cmdarena_fresh; static atomic_uint g_cmdarena_back;
+static __thread nvn_cmdarena t_cmdarena; static atomic_int g_cmdarena_on; static unsigned g_cmdarena_chunks; static atomic_uint g_cmdarena_grants, g_cmdarena_fresh, g_cmdarena_back;
 static uint8_t *cmdarena_room(void) {   // NULL at the cap
     int lane = nvn_cmdarena_lane_pick(&t_cmdarena);
     uint8_t *p = nvn_cmdarena_take(&t_cmdarena, lane, HOSTSEG_SMALL), *m = NULL;
@@ -1538,11 +1544,11 @@ static uint8_t *cmdarena_room(void) {   // NULL at the cap
     if (!m) return NULL;
     nvn_cmdarena_add(&t_cmdarena, lane, m, HOSTSEG_SZ); atomic_store_explicit(&g_cmdarena_on, 1, memory_order_relaxed);
     if (k == 1 || k % 64 == 0) LOG("[nvn] the game's command memory ran short, the host lends rooms of %u KB from chunks of %u KB (%u grants so far, %u from a command buffer initialized again, %u rooms' tails given back; frame %llu, %u chunks, %llu KB lent in all)",
-        HOSTSEG_SMALL >> 10, HOSTSEG_SZ >> 10, g_cmdarena_grants, g_cmdarena_fresh, atomic_load(&g_cmdarena_back), (unsigned long long)dm_nvn_frame_count(), k, (unsigned long long)(bytes >> 10));
+        HOSTSEG_SMALL >> 10, HOSTSEG_SZ >> 10, atomic_load_explicit(&g_cmdarena_grants, memory_order_relaxed), atomic_load_explicit(&g_cmdarena_fresh, memory_order_relaxed), atomic_load_explicit(&g_cmdarena_back, memory_order_relaxed), (unsigned long long)dm_nvn_frame_count(), k, (unsigned long long)(bytes >> 10));
     return nvn_cmdarena_take(&t_cmdarena, lane, HOSTSEG_SMALL);
 }
 static void cmdarena_grant(cmd_t *o) {
-    pthread_mutex_lock(&g_hostseg_mu); g_cmdarena_grants++; if (!o->cur) g_cmdarena_fresh++; pthread_mutex_unlock(&g_hostseg_mu);   // counts for the log line
+    atomic_fetch_add_explicit(&g_cmdarena_grants, 1, memory_order_relaxed); if (!o->cur) atomic_fetch_add_explicit(&g_cmdarena_fresh, 1, memory_order_relaxed);   // counts for the log line
     uint8_t *p = cmdarena_room();
     if (!p) die("NVN command memory: the game's pool is empty and host-lent segments reached %u MB without being reclaimed by the game's blocks", HOSTSEG_CAP >> 20);
     cmd_new_segment(o, p, HOSTSEG_SMALL);
@@ -1565,6 +1571,7 @@ static int cmdarena_reopen(cmd_t *o) {
 // PEANUTS end
 // The game gives out [lo, hi): segments whose recording's guest bytes overlap it are dead, reclaim them
 static void hostseg_release(uintptr_t lo, uintptr_t hi) {
+    if (!atomic_load_explicit(&g_has_hostseg, memory_order_acquire)) return;
     pthread_mutex_lock(&g_hostseg_mu);
     for (int i = 0; i < g_nhostseg; i++) if (g_hostseg[i].busy && g_hostseg[i].org_hi > lo && g_hostseg[i].org_lo < hi) g_hostseg[i].busy = 0;
     pthread_mutex_unlock(&g_hostseg_mu);
@@ -1614,8 +1621,7 @@ static int cmd_cb_call(cmd_t *o, uint32_t need) {   // 1: the callback called a 
     return null_call;
 }
 // Get space for one record and keep `keep` bytes after it (OP_RESERVE, 0 for the END); if not enough, call back into the game per the NVN convention to add command memory
-static uint8_t *cmd_alloc_keep(cmd_t *o, uint32_t size, uint32_t keep) {
-    size = (size + 7) & ~7u;
+static __attribute__((noinline)) void cmd_alloc_slow(cmd_t *o, uint32_t size, uint32_t keep) {
     for (int tries = 0, declined = 0; !o->cur || o->cur + size + keep > o->end; tries++) {
         // The game's callback cannot supply enough (newer-SDK games hand out small chunks sized for real-device commands, or disable the callback and manage memory themselves): continue recording in a host segment instead of aborting
         int lend = !o->cb || tries == 2 || declined;
@@ -1629,9 +1635,13 @@ static uint8_t *cmd_alloc_keep(cmd_t *o, uint32_t size, uint32_t keep) {
           if (cblog && (++ncb <= 40 || ncb % 1000 == 0)) LOG("[nvn] command memory callback #%llu cmd=%p need %u (used in this segment %ld)", (unsigned long long)ncb, (void *)o, size + keep, o->cur && o->end ? (long)(o->cur - (o->end - 1)) : -1L); }
         declined = cmd_cb_call(o, size + keep);
     }
-    if (cs_on()) { pthread_mutex_lock(&g_cs_mu); g_cs.bytes += size; g_cs.recs++; pthread_mutex_unlock(&g_cs_mu); }
+}
+static inline uint8_t *cmd_alloc_keep(cmd_t *o, uint32_t size, uint32_t keep) {
+    size = (size + 7) & ~7u;
+    if (__builtin_expect(!o->cur || o->cur + size + keep > o->end, 0)) cmd_alloc_slow(o, size, keep);
+    if (__builtin_expect(cs_on(), 0)) { pthread_mutex_lock(&g_cs_mu); g_cs.bytes += size; g_cs.recs++; pthread_mutex_unlock(&g_cs_mu); }
     uint8_t *p = o->cur; o->cur += size; o->used += size; put_hdr(p, 0, size);
-    if (o->recording == 2) { o->begin = p; o->recording = 1; }   // The recording's first record is its handle
+    if (__builtin_expect(o->recording == 2, 0)) { o->begin = p; o->recording = 1; }   // The recording's first record is its handle
     return p;
 }
 static uint8_t *cmd_alloc(cmd_t *o, uint32_t size) { return cmd_alloc_keep(o, size, OP_RESERVE); }
@@ -2057,7 +2067,7 @@ static pthread_cond_t g_susp_cv = PTHREAD_COND_INITIALIZER;
 static int g_susp, g_inflight_api;
 __thread _Atomic int dm_host_work;   // see dm.h (defined here: the graphics unit tests compile this file but not hle_thread.c)
 static void gfx_enter(void) { pthread_mutex_lock(&g_susp_mu); while (g_susp) pthread_cond_wait(&g_susp_cv, &g_susp_mu); g_inflight_api++; pthread_mutex_unlock(&g_susp_mu); dm_host_work++; }
-static void gfx_leave(void) { dm_host_work--; pthread_mutex_lock(&g_susp_mu); g_inflight_api--; pthread_cond_broadcast(&g_susp_cv); pthread_mutex_unlock(&g_susp_mu); }
+static void gfx_leave(void) { dm_host_work--; pthread_mutex_lock(&g_susp_mu); if (--g_inflight_api == 0 && g_susp) pthread_cond_broadcast(&g_susp_cv); pthread_mutex_unlock(&g_susp_mu); }
 void dm_gfx_enter(void) { gfx_enter(); }   // the same gate for the Vulkan layer's submits and presents (dm/gfx/vk)
 void dm_gfx_leave(void) { gfx_leave(); }
 __attribute__((weak)) void dm_keys_stop(void) {}   // hle_hid.c: drop the remaining DM_KEYS steps (DM_MARK_KEYS_STOP; the graphics unit tests have no scripted input)
@@ -2081,7 +2091,7 @@ NVN(nvnQueueSubmitCommands, void, NVNqueue *q, int n, const NVNcommandHandle *h)
     dm_host_mutex_lock(&g_sub_mu);
     dm_host_work++; mtl_prepare(); dm_host_work--;
     gfx_enter();
-    uint64_t t0 = now_ns(), c0 = plat_clock_ns(CLOCK_THREAD_CPUTIME_ID), i0, y0, s0 = thr_sys_ns(); thr_counts(&i0, &y0);
+    uint64_t t0 = now_ns(), c0 = plat_clock_ns(CLOCK_THREAD_CPUTIME_ID), i0, y0; thr_counts(&i0, &y0); uint64_t s0 = y0 ? thr_sys_ns() : 0;
     ((queue_t *)q)->submits++;
     mtl_queue_activate(((const queue_t *)q)->serial);
     mtl_set_queue_origin_lower_left(((const queue_t *)q)->origin_ll);
@@ -2094,11 +2104,13 @@ NVN(nvnQueueSubmitCommands, void, NVNqueue *q, int n, const NVNcommandHandle *h)
     mtl_sub_commit();
     pthread_mutex_unlock(&g_sub_mu);
     uint64_t dw = now_ns() - t0;
-    atomic_fetch_add(&g_nvn_ns, dw); atomic_fetch_add(&g_sub_wall_ns, dw);
+    atomic_fetch_add_explicit(&g_nvn_ns, dw, memory_order_relaxed); atomic_fetch_add_explicit(&g_sub_wall_ns, dw, memory_order_relaxed);
     uint64_t i1, y1; thr_counts(&i1, &y1); uint64_t dc = plat_clock_ns(CLOCK_THREAD_CPUTIME_ID) - c0, di = i1 - i0;
-    atomic_fetch_add(&g_cum_sub_cyc, y1 - y0); atomic_fetch_add(&g_cum_sub_sys_ns, thr_sys_ns() - s0); atomic_fetch_add(&g_cum_sub_wall_ns, dw);
-    atomic_fetch_add(&g_sub_cpu_ns, dc); atomic_fetch_add(&g_cum_sub_cpu_ns, dc);
-    atomic_fetch_add(&g_sub_instr, di); atomic_fetch_add(&g_cum_sub_instr, di);
+    if (y1 != y0) atomic_fetch_add_explicit(&g_cum_sub_cyc, y1 - y0, memory_order_relaxed);
+    if (y0) atomic_fetch_add_explicit(&g_cum_sub_sys_ns, thr_sys_ns() - s0, memory_order_relaxed);
+    atomic_fetch_add_explicit(&g_cum_sub_wall_ns, dw, memory_order_relaxed);
+    atomic_fetch_add_explicit(&g_sub_cpu_ns, dc, memory_order_relaxed); atomic_fetch_add_explicit(&g_cum_sub_cpu_ns, dc, memory_order_relaxed);
+    if (di) { atomic_fetch_add_explicit(&g_sub_instr, di, memory_order_relaxed); atomic_fetch_add_explicit(&g_cum_sub_instr, di, memory_order_relaxed); }
     gfx_leave();
 }
 
@@ -2157,7 +2169,7 @@ NVN(nvnWindowBuilderSetTextures, void, NVNwindowBuilder *b, int n, NVNtexture *c
     WB(b)->ntex = n; for (int i = 0; i < n; i++) WB(b)->tex[i] = t[i];
 }
 // PEANUTS: FPSLocker's interval mode changes the window state as well as presentation pacing.
-static int fpslocker_window_interval(void) { const char *e=getenv("DM_FPSLOCKER_INTERVAL"); return e && !strcmp(e,"1"); }
+static int fpslocker_window_interval(void) { static int v = -1; if (v < 0) { const char *e = getenv("DM_FPSLOCKER_INTERVAL"); v = e && !strcmp(e, "1"); } return v; }
 NVN(nvnWindowBuilderSetPresentInterval, void, NVNwindowBuilder *b, int v) { WB(b)->interval = fpslocker_window_interval()?1:v; }
 NVN(nvnWindowBuilderGetPresentInterval, int, const NVNwindowBuilder *b) { return ((const win_builder_t *)b)->interval; }   // what SetPresentInterval stored (SetDefaults: 1), which is already 1 when an FPSLocker row owns the interval, as nvnWindowGetPresentInterval answers. Professor Layton and the New World of Steam reads it back before building its window
 // PEANUTS: a window keeps the origin the device had when it was initialized, for the orientation of its presents, as a queue keeps it for its raster flip
