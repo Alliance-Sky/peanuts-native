@@ -114,16 +114,19 @@ final class Rumble {
         Map<Vibrator, Integer> send = new IdentityHashMap<>();
         long nowNs = System.nanoTime();   // PEANUTS(upstream-candidate)
         synchronized (this) {
+            boolean active = false;
             for (Map.Entry<Vibrator, Env> m : env.entrySet()) {
                 Env e = m.getValue();
                 float target = Math.max(e.peak, e.now); e.peak = 0;
                 e.out = Math.max(target, e.out * DECAY);
                 if (e.out < 0.02f) e.out = 0;
                 int amp = e.out <= 0 ? 0 : Math.max(1, Math.min(255, Math.round(255 * (float)Math.sqrt(e.out))));
+                if (e.now > 0 || e.out > 0 || amp > 0) active = true;
                 boolean renew = amp != 0 && e.amp != 0 && nowNs - e.sentAt >= RENEW_NS;   // PEANUTS(upstream-candidate)
                 if (!renew && (amp == e.amp || (amp != 0 && e.amp != 0 && Math.abs(amp - e.amp) < STEP))) continue;   // PEANUTS(upstream-candidate)
                 e.amp = amp; e.sentAt = nowNs; send.put(m.getKey(), amp);   // PEANUTS(upstream-candidate)
             }
+            if (!active && ticker != null) { ticker.shutdown(); ticker = null; }
         }
         for (Map.Entry<Vibrator, Integer> m : send.entrySet()) {
             if (m.getValue() == 0) m.getKey().cancel();
@@ -141,7 +144,7 @@ final class Rumble {
     /** The screen goes away or the game is suspended: every vibrator stops (the host sends the next change when the game rumbles again) */
     void stopAll() {
         Vibrator[] all;
-        synchronized (this) { all = byPlayer.values().toArray(new Vibrator[0]); for (Env e : env.values()) { e.now = e.peak = e.out = 0; e.amp = 0; } }
+        synchronized (this) { all = byPlayer.values().toArray(new Vibrator[0]); for (Env e : env.values()) { e.now = e.peak = e.out = 0; e.amp = 0; } if (ticker != null) { ticker.shutdown(); ticker = null; } }
         for (Vibrator v : all) if (v != null) v.cancel();
     }
 }

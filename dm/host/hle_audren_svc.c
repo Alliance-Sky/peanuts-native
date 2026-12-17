@@ -246,6 +246,7 @@ static int render_frame(ren_t *r, int16_t *out) {
 
 // ---------- the render thread ----------
 // One block per 5 ms by the clock (0.5 % fast, so the output's queue fills in the end and the output paces the thread), as hle_audren.c's render_main
+__attribute__((weak)) int dm_guest_suspended(void) { return 0; }   // hle_os.c's; standalone unit tests link this file without it
 static void *ren_tick(void *arg) {
     ren_t *r = arg;
     void *out = dm_pcmout_open(2);
@@ -254,6 +255,7 @@ static void *ren_tick(void *arg) {
     dm_pcmout_start(out);
     uint64_t next = now_ns(); int was = 0, rate_logged = 0;
     while (atomic_load(&r->open)) {
+        if (dm_guest_suspended()) { was = 0; struct timespec ts = {0, 100000000}; nanosleep(&ts, NULL); continue; }
         if (!atomic_load(&r->started)) { was = 0; struct timespec ts = {0, FRAME_NS}; nanosleep(&ts, NULL); continue; }
         if (!was) { next = now_ns(); was = 1; }
         int held = 0;
