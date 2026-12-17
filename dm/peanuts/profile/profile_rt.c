@@ -133,6 +133,32 @@ void profile_rt_env_overrides(char *msg, size_t n) {
             }
         }
     }
+    {   // DM_MEM_RESERVE_MB / DM_MEM_STACK_MB: validated together against hle_svc.c's native boundary invariant
+        const char *er = getenv("DM_MEM_RESERVE_MB"), *es = getenv("DM_MEM_STACK_MB");
+        uint64_t rmb = 0, smb = 0;
+        int hr = parse_u64_strict(er, 10, &rmb) && rmb >= 256ull && rmb <= 16384ull;
+        int hs = parse_u64_strict(es, 10, &smb) && smb >= 1ull && smb <= 4096ull;
+        if (hr || hs) {
+            uint64_t nr = hr ? (rmb << 20) : g_profile.mem_reserve;
+            uint64_t ns = hs ? (smb << 20) : g_profile.mem_stack;
+            if (nr >= 0x10000000ull && g_profile.mem_alias <= nr - 0x10000000ull && ns <= nr - 0x10000000ull - g_profile.mem_alias) {
+                if (hr) { g_profile.mem_reserve = nr; if (k < n) { int w = snprintf(msg + k, n - k, "%sDM_MEM_RESERVE_MB=%s", k ? " " : "", er); if (w > 0) k += (size_t)w; } }
+                if (hs) { g_profile.mem_stack = ns; if (k < n) { int w = snprintf(msg + k, n - k, "%sDM_MEM_STACK_MB=%s", k ? " " : "", es); if (w > 0) k += (size_t)w; } }
+            }
+        }
+    }
+    {   // DM_UE_FPS_CVAR / DM_ROMFS_SUBST: reject over-long strings rather than silently truncating
+        const char *e = getenv("DM_UE_FPS_CVAR");
+        if (e && *e && strlen(e) < sizeof g_profile.ue_fps_cvar) {
+            memcpy(g_profile.ue_fps_cvar, e, strlen(e) + 1);
+            if (k < n) { int w = snprintf(msg + k, n - k, "%sDM_UE_FPS_CVAR=%s", k ? " " : "", e); if (w > 0) k += (size_t)w; }
+        }
+        e = getenv("DM_ROMFS_SUBST");
+        if (e && *e && strlen(e) < sizeof g_profile.romfs_subst) {
+            memcpy(g_profile.romfs_subst, e, strlen(e) + 1);
+            if (k < n) { int w = snprintf(msg + k, n - k, "%sDM_ROMFS_SUBST=<set>", k ? " " : ""); if (w > 0) k += (size_t)w; }
+        }
+    }
 }
 
 const unsigned char *dm_vk_prewarm_seed; size_t dm_vk_prewarm_seed_len;

@@ -63,6 +63,22 @@ int main(int argc, char **argv) {
         setenv("DM_NVN_SHADER_KEY_SKIP", "0x900,4", 1); profile_rt_env_overrides(m, sizeof m);
         CHECK(g_profile.shader_key_skip_off == 0x30 && g_profile.shader_key_skip_len == 4, "shader_key_skip out-of-range ignored");
         unsetenv("DM_NVN_SHADER_KEY_SKIP");
+
+        uint64_t r0 = g_profile.mem_reserve, s0 = g_profile.mem_stack;
+        setenv("DM_MEM_RESERVE_MB", "6144", 1); setenv("DM_MEM_STACK_MB", "128", 1); profile_rt_env_overrides(m, sizeof m);
+        CHECK(g_profile.mem_reserve == (6144ull << 20) && g_profile.mem_stack == (128ull << 20), "mem_reserve/stack override");
+        setenv("DM_MEM_RESERVE_MB", "256", 1); profile_rt_env_overrides(m, sizeof m);
+        CHECK(g_profile.mem_reserve == (6144ull << 20), "too-small mem_reserve rejected");
+        unsetenv("DM_MEM_RESERVE_MB"); unsetenv("DM_MEM_STACK_MB");
+        g_profile.mem_reserve = r0; g_profile.mem_stack = s0;
+
+        setenv("DM_UE_FPS_CVAR", "t.MaxFPS", 1); profile_rt_env_overrides(m, sizeof m);
+        CHECK(!strcmp(g_profile.ue_fps_cvar, "t.MaxFPS") && strstr(m, "DM_UE_FPS_CVAR=t.MaxFPS"), "ue_fps_cvar");
+        unsetenv("DM_UE_FPS_CVAR");
+
+        setenv("DM_ROMFS_SUBST", "a.bin=b.bin", 1); profile_rt_env_overrides(m, sizeof m);
+        CHECK(!strcmp(g_profile.romfs_subst, "a.bin=b.bin") && strstr(m, "DM_ROMFS_SUBST=<set>"), "romfs_subst");
+        unsetenv("DM_ROMFS_SUBST");
     }
     char msg[8]; setenv("DM_AVC_LOW_LATENCY", "0", 1); profile_rt_env_overrides(msg, sizeof msg);   // a short buffer stays terminated
     CHECK(memchr(msg, 0, sizeof msg) != NULL, "a short message buffer is terminated");
