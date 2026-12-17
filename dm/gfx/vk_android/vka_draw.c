@@ -131,18 +131,53 @@ int vka_state_op(vka_dstate *d, uint32_t op, const void *a) {
         case 5: memcpy(&d->ds, b->bytes, sizeof d->ds); break;
         }
         break; }
-    case OP_BIND_VATTR: { const p_bind_vattr *b = a; d->s_vfmt = vka_stamp();
+    case OP_BIND_VATTR: { const p_bind_vattr *b = a;
         // The bind replaces the attribute state, as the Metal backend does (S.nattr = b->n): shader inputs past its count read the default attribute (0, 0, 0, 1) (vin_build).
         // Merging kept the attributes past the count from earlier binds, so such an input read another mesh's format and offset from this mesh's stream.
         if ((unsigned)b->first <= 16 && (unsigned)b->n <= 16u - (unsigned)b->first) {   // PEANUTS: bounded draw ranges
-            if (g_vattr_clear) { memset(d->attr, 0, sizeof d->attr); d->nattr = 0; }
-            memcpy(&d->attr[b->first], b->st, 4 * (size_t)b->n); if (b->first + b->n > d->nattr) d->nattr = b->first + b->n;
+            static const va_st z[16];
+            int end = b->first + b->n;
+            if (g_vattr_clear) {
+                if (d->nattr != end || memcmp(&d->attr[b->first], b->st, 4 * (size_t)b->n)
+                    || (b->first && memcmp(d->attr, z, 4 * (size_t)b->first))
+                    || (end < 16 && memcmp(&d->attr[end], z, 4 * (size_t)(16 - end)))) {
+                    memset(d->attr, 0, sizeof d->attr);
+                    memcpy(&d->attr[b->first], b->st, 4 * (size_t)b->n);
+                    d->nattr = end;
+                    d->s_vfmt = vka_stamp();
+                }
+            } else {
+                if (end > d->nattr || memcmp(&d->attr[b->first], b->st, 4 * (size_t)b->n)) {
+                    memcpy(&d->attr[b->first], b->st, 4 * (size_t)b->n);
+                    if (end > d->nattr) d->nattr = end;
+                    d->s_vfmt = vka_stamp();
+                }
+            }
         }
         break; }
-    case OP_BIND_VSTREAM: { const p_bind_vstream *b = a; d->s_vfmt = vka_stamp(); if ((unsigned)b->first <= 16 && (unsigned)b->n <= 16u - (unsigned)b->first) { memcpy(&d->stream[b->first], b->st, 8 * (size_t)b->n); if (b->first + b->n > d->nstream) d->nstream = b->first + b->n; } break; }   // PEANUTS: bounded draw ranges
-    case OP_BIND_VBUF: case OP_BIND_VBUF1: { p_bind_vbuf tmp; const p_bind_vbuf *b = vbuf_rec(op, a, &tmp); d->s_vbuf = vka_stamp(); if ((unsigned)b->first <= 16 && (unsigned)b->n <= 16u - (unsigned)b->first) memcpy(&d->vbuf[b->first], b->r, sizeof *b->r * (size_t)b->n); break; }
+    case OP_BIND_VSTREAM: { const p_bind_vstream *b = a;
+        if ((unsigned)b->first <= 16 && (unsigned)b->n <= 16u - (unsigned)b->first) {   // PEANUTS: bounded draw ranges
+            int end = b->first + b->n;
+            if (end > d->nstream || memcmp(&d->stream[b->first], b->st, 8 * (size_t)b->n)) {
+                memcpy(&d->stream[b->first], b->st, 8 * (size_t)b->n);
+                if (end > d->nstream) d->nstream = end;
+                d->s_vfmt = vka_stamp();
+            }
+        }
+        break; }
+    case OP_BIND_VBUF: case OP_BIND_VBUF1: { p_bind_vbuf tmp; const p_bind_vbuf *b = vbuf_rec(op, a, &tmp);
+        if ((unsigned)b->first <= 16 && (unsigned)b->n <= 16u - (unsigned)b->first) {
+            size_t nb = sizeof *b->r * (size_t)b->n;
+            if (nb && memcmp(&d->vbuf[b->first], b->r, nb)) { memcpy(&d->vbuf[b->first], b->r, nb); d->s_vbuf = vka_stamp(); }
+        }
+        break; }
     case OP_BIND_UBO: case OP_BIND_UBO_SMALL: { p_bind_buf tmp; const p_bind_buf *b = bind_buf_rec(op, a, &tmp); if (b->stage >= 0 && b->stage < VKA_NSTAGE && b->index >= 0 && b->index < 16) { d->ubo_dirty[b->stage] |= 1u << b->index; d->b.ubo[b->stage][b->index] = (vka_range){b->addr, b->size}; } break; }
-    case OP_BIND_SSBO: { const p_bind_buf *b = a; if (b->stage >= 0 && b->stage < VKA_NSTAGE && b->index >= 0 && b->index < 16) { d->b.ssbo[b->stage][b->index] = (vka_range){b->addr, b->size}; d->s_ssbo[b->stage] = vka_stamp(); } break; }
+    case OP_BIND_SSBO: { const p_bind_buf *b = a;
+        if (b->stage >= 0 && b->stage < VKA_NSTAGE && b->index >= 0 && b->index < 16) {
+            vka_range *slot = &d->b.ssbo[b->stage][b->index];
+            if (slot->addr != b->addr || slot->size != b->size) { *slot = (vka_range){b->addr, b->size}; d->s_ssbo[b->stage] = vka_stamp(); }
+        }
+        break; }
     case OP_BIND_TEX: case OP_BIND_TEX1: { p_bind_handles t1; const p_bind_handles *b = bind_rec(op, a, &t1);
         if (b->n < 0 || b->n > 32) { VRED_ONCE("texture bind record with count %d: overwritten after recording", b->n); break; }
         uint64_t h[32]; memcpy(h, b->h, 8 * (size_t)b->n);
@@ -152,10 +187,23 @@ int vka_state_op(vka_dstate *d, uint32_t op, const void *a) {
             else if (!plat_mem_read(b->src, w, 4 * (size_t)b->n)) for (int k = 0; k < b->n; k++) h[k] = w[k];   // one read for the run (they are in the game's heap; profile p2: 3.4 % in process_vm_readv)
             else for (int k = 0; k < b->n; k++) if (!plat_mem_read(b->src + 4u * k, &w[k], 4)) h[k] = w[k];   // a run across an unreadable page: word by word
         }
-        if (b->stage >= 0 && b->stage < VKA_NSTAGE && b->first >= 0 && b->first + b->n <= VKA_NTEX) { memcpy(&d->b.tex[b->stage][b->first], h, 8 * (size_t)b->n); d->s_tex[b->stage] = vka_stamp(); }
+        if (b->stage >= 0 && b->stage < VKA_NSTAGE && b->first >= 0 && b->first + b->n <= VKA_NTEX) {
+            size_t nb = 8 * (size_t)b->n;
+            if (nb && memcmp(&d->b.tex[b->stage][b->first], h, nb)) { memcpy(&d->b.tex[b->stage][b->first], h, nb); d->s_tex[b->stage] = vka_stamp(); }
+        }
         break; }
-    case OP_BIND_SAMP: { const p_bind_handles *b = a; if (b->stage >= 0 && b->stage < VKA_NSTAGE && b->first >= 0 && b->n >= 0 && b->first + b->n <= 128) { memcpy(&d->b.samp[b->stage][b->first], b->h, 8 * (size_t)b->n); d->s_tex[b->stage] = vka_stamp(); } break; }
-    case OP_BIND_IMG: { const p_bind_handles *b = a; if (b->stage >= 0 && b->stage < VKA_NSTAGE && b->first >= 0 && b->n >= 0 && b->first + b->n <= 32) { memcpy(&d->b.img[b->stage][b->first], b->h, 8 * (size_t)b->n); d->s_tex[b->stage] = vka_stamp(); } break; }
+    case OP_BIND_SAMP: { const p_bind_handles *b = a;
+        if (b->stage >= 0 && b->stage < VKA_NSTAGE && b->first >= 0 && b->n >= 0 && b->first + b->n <= 128) {
+            size_t nb = 8 * (size_t)b->n;
+            if (nb && memcmp(&d->b.samp[b->stage][b->first], b->h, nb)) { memcpy(&d->b.samp[b->stage][b->first], b->h, nb); d->s_tex[b->stage] = vka_stamp(); }
+        }
+        break; }
+    case OP_BIND_IMG: { const p_bind_handles *b = a;
+        if (b->stage >= 0 && b->stage < VKA_NSTAGE && b->first >= 0 && b->n >= 0 && b->first + b->n <= 32) {
+            size_t nb = 8 * (size_t)b->n;
+            if (nb && memcmp(&d->b.img[b->stage][b->first], b->h, nb)) { memcpy(&d->b.img[b->stage][b->first], b->h, nb); d->s_tex[b->stage] = vka_stamp(); }
+        }
+        break; }
     case OP_STENCIL: { const p_stencil *b = a;
         for (int f = 0; f < 2; f++) if (b->face & (1 << f)) { if (b->which == 0) d->st_vmask[f] = (uint32_t)b->value_mask; else if (b->which == 1) d->st_wmask[f] = (uint32_t)b->mask; else d->st_ref[f] = (uint32_t)b->ref; }
         break; }
@@ -166,7 +214,7 @@ int vka_state_op(vka_dstate *d, uint32_t op, const void *a) {
     case OP_VP_SWIZZLE: { const p_vp_swizzle *b = a; if (b->first >= 0 && b->first + b->n <= 16) memcpy(d->vp_sw[b->first], b->sw, 4 * (size_t)b->n); break; }
     case OP_BLEND_COLOR: memcpy(d->blend_color, ((const p_blend_color *)a)->rgba, 16); break;
     case OP_ALPHA_REF: d->alpha_ref = ((const p_alpha_ref *)a)->ref; break;
-    case OP_PUSH_CONST: { const p_push_const *b = a; if ((uint32_t)b->offset + b->size <= DMSH_PUSH_SIZE) { memcpy(d->b.push[b->compute ? 1 : 0] + b->offset, b->data, b->size); d->s_push = vka_stamp(); } break; }
+    case OP_PUSH_CONST: { const p_push_const *b = a; if ((uint32_t)b->offset <= DMSH_PUSH_SIZE && (uint32_t)b->size <= DMSH_PUSH_SIZE - (uint32_t)b->offset) { uint8_t *dst = d->b.push[b->compute ? 1 : 0] + b->offset; if (b->size && memcmp(dst, b->data, b->size)) { memcpy(dst, b->data, b->size); d->s_push = vka_stamp(); } } break; }
     case OP_TF_BIND: { const p_tf_bind *b = a; if (b->index >= 0 && b->index < 4) d->tf[b->index] = *b; break; }   // PEANUTS: kept for the captures (vka_tf.c)
     case OP_TF_STATE: { const p_tf_state *b = a; d->tf_on = b->what == 0 || b->what == 3; break; }
     case OP_PRIM_RESTART: d->restart = *(const p_prim_restart *)a; break;
