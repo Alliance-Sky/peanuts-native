@@ -284,6 +284,45 @@ int main(int argc, char **argv) {
         // Pipe in path refused
         const char *in_pipe[1] = { "bad|name.nsp" };
         CHECK(nximport_extract_exefs(out_bad, in_pipe, 1, tid, NULL, NULL) != 0 && strstr(nximport_last_error(), "'|'"), "pipe in path refused (%s)", nximport_last_error());
+        // Corrupted NCA hash layers / ExeFS / DLC refused upfront with "is damaged"
+        {
+            char bad_base[600], bad_upd[600], bad_dlc[600];
+            snprintf(bad_base, sizeof bad_base, "%s/bad_base.nsp", dir);
+            snprintf(bad_upd, sizeof bad_upd, "%s/bad_upd.nsp", dir);
+            snprintf(bad_dlc, sizeof bad_dlc, "%s/bad_dlc.nsp", dir);
+            const char *srcs[3] = { plain.base, plain.upd, dlc1.path };
+            const char *dsts[3] = { bad_base, bad_upd, bad_dlc };
+            const uint64_t flip_offs[3] = { 0x610, 0x410, 0x410 };   // base RomFS (sec 1), update ExeFS (sec 0), DLC RomFS (sec 0)
+            for (int f = 0; f < 3; f++) {
+                FILE *in = fopen(srcs[f], "rb"), *out = fopen(dsts[f], "wb");
+                CHECK(in && out, "copy fixture %d for corruption test", f);
+                if (in && out) {
+                    fseek(in, 0, SEEK_END); long sz = ftell(in); fseek(in, 0, SEEK_SET);
+                    uint8_t *buf = malloc((size_t)sz);
+                    if (buf && fread(buf, 1, (size_t)sz, in) == (size_t)sz) {
+                        NxContainer c; NxTitle *ts = NULL; int nt = 0;
+                        if (!nx_container_open(&c, srcs[f]) && !nx_container_titles(&c, &ts, &nt) && nt > 0) {
+                            char nm[48]; snprintf(nm, sizeof nm, "%s.nca", f == 2 ? ts[0].data : ts[0].program);
+                            const NxEntry *e = nx_container_find(&c, nm);
+                            if (e && e->off + flip_offs[f] < (uint64_t)sz) buf[e->off + flip_offs[f]] ^= 0xFF;
+                        }
+                        free(ts); nx_container_close(&c);
+                        fwrite(buf, 1, (size_t)sz, out);
+                    }
+                    free(buf);
+                }
+                if (in) fclose(in); if (out) fclose(out);
+            }
+            const char *in_bad_base[2] = { bad_base, plain.upd };
+            CHECK(nximport_extract_exefs(out_bad, in_bad_base, 2, tid, NULL, NULL) != 0 && strstr(nximport_last_error(), "is damaged"),
+                  "corrupted base RomFS refused (%s)", nximport_last_error());
+            const char *in_bad_upd[2] = { plain.base, bad_upd };
+            CHECK(nximport_extract_exefs(out_bad, in_bad_upd, 2, tid, NULL, NULL) != 0 && strstr(nximport_last_error(), "is damaged"),
+                  "corrupted update ExeFS refused (%s)", nximport_last_error());
+            const char *in_bad_dlc[3] = { plain.base, plain.upd, bad_dlc };
+            CHECK(nximport_extract_exefs(out_bad, in_bad_dlc, 3, tid, NULL, NULL) != 0 && strstr(nximport_last_error(), "is damaged"),
+                  "corrupted DLC RomFS refused (%s)", nximport_last_error());
+        }
     }
 
     printf("%s: %d checks, %d failed\n", fails ? "FAIL" : "PASS", checks, fails);

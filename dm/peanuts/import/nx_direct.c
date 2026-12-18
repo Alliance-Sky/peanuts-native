@@ -59,12 +59,25 @@ static int crypt_supported(const NxNca *n, int sec, int patch_ok, const char *ro
     return 0;
 }
 
-static int open_direct_nca(NxNca *n, const NxTitle *t, const char *id, const char *role) {
-    char nm[48];
+static void direct_title_what(const NxTitle *t, char *out, size_t n) {
+    const char *f = leaf_of(t->c->path);
+    if (t->kind == 0) snprintf(out, n, "%s: the base game", f);
+    else if (t->kind == 1) snprintf(out, n, "%s: the update v%u", f, t->version);
+    else snprintf(out, n, "%s: the DLC %016llx", f, (unsigned long long)t->title_id);
+}
+
+static int open_direct_nca(NxNca *n, const NxTitle *t, const char *id, uint64_t expected_size, const char *role) {
+    char nm[48], what[320];
     snprintf(nm, sizeof nm, "%s.nca", id);
     const NxEntry *e = id[0] ? nx_container_find(t->c, nm) : NULL;
     if (!e) {
         nx_err("%s: the %s NCA %s is not in the file", leaf_of(t->c->path), role, id[0] ? nm : "(none in CNMT)");
+        return -1;
+    }
+    direct_title_what(t, what, sizeof what);
+    if (expected_size && e->size != expected_size) {
+        nx_err("%s is damaged: %s is %llu bytes, its title's metadata says %llu",
+               what, e->name, (unsigned long long)e->size, (unsigned long long)expected_size);
         return -1;
     }
     if (nx_nca_open(n, t->c, e)) return -1;
@@ -73,6 +86,14 @@ static int open_direct_nca(NxNca *n, const NxTitle *t, const char *id, const cha
             nx_err("%s: the %s NCA's ticket is personalized (its title key is wrapped for one console), which cannot be read", leaf_of(t->c->path), role);
         else
             nx_err("%s: the %s NCA cannot be decrypted: %s", leaf_of(t->c->path), role, n->key_why);
+        nx_nca_close(n);
+        return -1;
+    }
+    uint64_t hs;
+    memcpy(&hs, n->hdr + 0x208, 8);
+    if (hs != e->size) {
+        nx_err("%s is damaged: %s is %llu bytes, its header says %llu",
+               what, e->name, (unsigned long long)e->size, (unsigned long long)hs);
         nx_nca_close(n);
         return -1;
     }
@@ -375,12 +396,12 @@ int nximport_extract_exefs(const char *out_dir, const char **inputs, int n_input
 
     int brom = -1, urom = -1;
     if (base) {
-        if (open_direct_nca(&base_prog, base, base->program, "base program")) goto fail;
+        if (open_direct_nca(&base_prog, base, base->program, base->program_size, "base program")) goto fail;
         has_base_prog = 1;
         brom = nx_nca_find_section(&base_prog, NX_FS_ROMFS);
     }
     if (upd) {
-        if (open_direct_nca(&upd_prog, upd, upd->program, "update program")) goto fail;
+        if (open_direct_nca(&upd_prog, upd, upd->program, upd->program_size, "update program")) goto fail;
         has_upd_prog = 1;
         urom = nx_nca_find_section(&upd_prog, NX_FS_ROMFS);
     }
@@ -389,8 +410,9 @@ int nximport_extract_exefs(const char *out_dir, const char **inputs, int n_input
     NxNca *rom_nca = NULL;
     int rom_sec = -1;
     const char *role = "base";
+    const NxTitle *rom_title = base;
     if (urom >= 0) {
-        rom_nca = &upd_prog; rom_sec = urom; role = "update";
+        rom_nca = &upd_prog; rom_sec = urom; role = "update"; rom_title = upd;
         if (upd_prog.sec[urom].crypt_type == 4) {
             if (brom < 0) {
                 // Stub base with no RomFS: only valid if update's BKTR carries all bytes itself (checked by nx_nca_set_base / reloc)
@@ -398,15 +420,23 @@ int nximport_extract_exefs(const char *out_dir, const char **inputs, int n_input
                 NX_FAIL("the update v%u patches the base game's RomFS, which the base dump lacks", upd->version);
             }
             if (!crypt_supported(&base_prog, brom, 0, "base")) goto fail;
+            char base_what[320];
+            direct_title_what(base, base_what, sizeof base_what);
+            if (nx_sec_verify(&base_prog, brom, base_what)) goto fail;
             if (nx_nca_set_base(&upd_prog, urom, &base_prog, brom)) goto fail;
         }
     } else if (brom >= 0) {
-        rom_nca = &base_prog; rom_sec = brom;
+        rom_nca = &base_prog; rom_sec = brom; rom_title = base;
         if (base_prog.sec[brom].sparse) NX_FAIL("the base dump's RomFS is sparse: the update dump must be among the files");
     } else {
         NX_FAIL("the game %s has no RomFS section", base_title_id);
     }
     if (!crypt_supported(rom_nca, rom_sec, 1, role)) goto fail;
+    {
+        char rom_what[320];
+        direct_title_what(rom_title, rom_what, sizeof rom_what);
+        if (nx_sec_verify(rom_nca, rom_sec, rom_what)) goto fail;
+    }
     if (nx_sec_prepare(rom_nca, rom_sec)) goto fail;
     {
         NxNode *rtree = nx_romfs_tree(rom_nca, rom_sec);
@@ -427,10 +457,12 @@ int nximport_extract_exefs(const char *out_dir, const char **inputs, int n_input
             for (int q = 0; q < naoc; q++) if (aocs[q].index == idx) dup = 1;
             if (dup) continue;
             NxNca dn; memset(&dn, 0, sizeof dn);
-            if (open_direct_nca(&dn, t, t->data, "add-on data")) goto fail;
+            if (open_direct_nca(&dn, t, t->data, t->data_size, "add-on data")) goto fail;
             int ds = nx_nca_find_section(&dn, NX_FS_ROMFS);
             if (ds < 0) { nx_nca_close(&dn); continue; }   // metadata-only DLC with no RomFS (unlock key)
-            if (!crypt_supported(&dn, ds, 0, "add-on") || nx_sec_prepare(&dn, ds)) { nx_nca_close(&dn); goto fail; }
+            char dlc_what[320];
+            direct_title_what(t, dlc_what, sizeof dlc_what);
+            if (!crypt_supported(&dn, ds, 0, "add-on") || nx_sec_verify(&dn, ds, dlc_what) || nx_sec_prepare(&dn, ds)) { nx_nca_close(&dn); goto fail; }
             NxNode *dt = nx_romfs_tree(&dn, ds);
             nx_nca_close(&dn);
             if (!dt) goto fail;
@@ -462,7 +494,12 @@ int nximport_extract_exefs(const char *out_dir, const char **inputs, int n_input
     if (!exe_nca || exe_sec < 0) NX_FAIL("the game %s has no ExeFS section", base_title_id);
 
     // Verify ExeFS hashes as we read it (small: tens of MB)
-    (void)nx_sec_verify(exe_nca, exe_sec, leaf_of(upd ? upd_path : base_path));
+    {
+        const NxTitle *exe_title = (exe_nca == &upd_prog) ? upd : base;
+        char exe_what[320];
+        direct_title_what(exe_title, exe_what, sizeof exe_what);
+        if (nx_sec_verify(exe_nca, exe_sec, exe_what)) goto fail;
+    }
 
     // Measure total ExeFS bytes for progress
     long long total = 0, done = 0;
@@ -675,7 +712,7 @@ NxRomfs *nximport_romfs_open(const char *spec) {
             for (int k = 0; k < r->nts[i] && !t; k++)
                 if (r->ts[i][k].kind == 2 && (int)(r->ts[i][k].title_id & 0xfff) == aoc) t = &r->ts[i][k];
         if (!t) NX_FAIL("no add-on content %d in the dump", aoc);
-        if (open_direct_nca(&r->base, t, t->data, "add-on data")) goto fail;
+        if (open_direct_nca(&r->base, t, t->data, t->data_size, "add-on data")) goto fail;
         r->has_base = 1; r->top = &r->base; r->sec = nx_nca_find_section(r->top, NX_FS_ROMFS);
         if (r->sec < 0) NX_FAIL("add-on %016llx has no RomFS", (unsigned long long)t->title_id);
         if (!crypt_supported(r->top, r->sec, 0, "add-on")) goto fail;
@@ -693,8 +730,8 @@ NxRomfs *nximport_romfs_open(const char *spec) {
         if (!base && !upd) NX_FAIL("no base or update of a game in the dump");
         int brom = -1, urom = -1;
         const char *role = "base";
-        if (base) { if (open_direct_nca(&r->base, base, base->program, "base program")) goto fail; r->has_base = 1; brom = nx_nca_find_section(&r->base, NX_FS_ROMFS); }
-        if (upd) { if (open_direct_nca(&r->upd, upd, upd->program, "update program")) goto fail; r->has_upd = 1; urom = nx_nca_find_section(&r->upd, NX_FS_ROMFS); }
+        if (base) { if (open_direct_nca(&r->base, base, base->program, base->program_size, "base program")) goto fail; r->has_base = 1; brom = nx_nca_find_section(&r->base, NX_FS_ROMFS); }
+        if (upd) { if (open_direct_nca(&r->upd, upd, upd->program, upd->program_size, "update program")) goto fail; r->has_upd = 1; urom = nx_nca_find_section(&r->upd, NX_FS_ROMFS); }
         if (urom >= 0) {
             r->top = &r->upd; r->sec = urom; role = "update";
             if (r->upd.sec[urom].crypt_type == 4) {

@@ -980,6 +980,10 @@ public final class BuildService extends Service {
                     throw new CompressedDumpFallback(why);
                 }
                 if (BuildWatch.full(why)) throw new BuildListener.Failure("Not enough free space to extract " + name + "'s code. Free up some space, then tap Retry.\n" + why, BuildListener.OUT_OF_SPACE);
+                String damaged = Compressed.failure(why, name, existed);
+                if (damaged != null) throw new BuildListener.Failure(damaged + "\n" + why, BuildListener.OTHER);
+                String missingKey = Compressed.keys(why, name, existed);
+                if (missingKey != null) throw new BuildListener.Failure(missingKey + "\n" + why, BuildListener.OTHER);
                 throw new IOException("Direct NSP/XCI setup failed: " + why);
             }
             if (r.update != null) {
