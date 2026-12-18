@@ -69,7 +69,7 @@ static int setup(void) {
     r = ioc(g_fd, PN_KGSL_SETPROPERTY, &sp);
     if (r) { PLOG("GPU clock floor beat: the constraint was refused (%d): off", r); goto fail; }
     PLOG("GPU clock floor beat: kernel context %u with KGSL_CONTEXT_PWR_CONSTRAINT, highest clock; one CP_NOP per replayed submission, at most every %d ms (PN_GPU_FLOOR_BEAT=0: off)",
-         g_ctx, env_int("PN_GPU_FLOOR_BEAT_MS", 8));
+         g_ctx, env_int("PN_GPU_FLOOR_BEAT_MS", 20));
     return 1;
 fail:
     close(g_fd); g_fd = -1;   // (closing the descriptor destroys its context and frees its memory)
