@@ -151,7 +151,7 @@ jobs:
             -PnxAppId=peanutsdev \
             -PnxLabel="Peanuts Dev" \
             -PnxVersion="${{ steps.meta.outputs.version }}" \
-            -PnxKits=bundled \
+            -PnxKits=remote \
             -PnxRequireSeeds=false \
             -PnxPackStage="$RUNNER_TEMP/pack-stage/stage" \
             --no-daemon
