@@ -76,6 +76,10 @@ static uint64_t g_nlayouts;
 
 // The layout of a set of shaders, remembered by the shaders themselves: building the bindings key (3 KB) and hashing it was a third of the replay's CPU time at 5,500 draws a frame
 typedef struct { vka_shader *sh[VKA_NSTAGE]; uint64_t compute; } skey;
+static _Atomic(void *) g_rpso_tp;
+void vka_pso_rec_thread(void) { void *none = NULL, *tp = __builtin_thread_pointer(); if (!atomic_load_explicit(&g_rpso_tp, memory_order_relaxed)) atomic_compare_exchange_strong(&g_rpso_tp, &none, tp); }
+typedef struct { uint64_t h; skey sk; vka_layout val; } lshort_rc_ent;
+static lshort_rc_ent g_rlshort[64];
 static kmap g_lshort = {.klen = sizeof(skey)};
 static int layout_slow(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout *out);
 int vka_layout_of(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout *out) {
@@ -83,16 +87,23 @@ int vka_layout_of(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout *out
     for (int st = 0; st < VKA_NSTAGE; st++) if ((st == 5) == (compute != 0)) sk.sh[st] = sh[st];
     sk.compute = compute != 0;
     uint64_t h = fnv(&sk, sizeof sk, 1469598103934665603ull);
+    int rec = __builtin_thread_pointer() == atomic_load_explicit(&g_rpso_tp, memory_order_relaxed);
+    lshort_rc_ent *re = rec ? &g_rlshort[h & 63] : NULL;
+    if (re && re->val.layout != VK_NULL_HANDLE && re->h == h && !memcmp(&re->sk, &sk, sizeof sk)) { *out = re->val; return 1; }
     pthread_mutex_lock(&g_mu);
     vka_layout *L = km_get(&g_lshort, &sk, h);
-    if (L) { *out = *L; pthread_mutex_unlock(&g_mu); return out->layout != VK_NULL_HANDLE; }
+    if (L) { *out = *L; pthread_mutex_unlock(&g_mu); if (re && out->layout != VK_NULL_HANDLE) *re = (lshort_rc_ent){h, sk, *out}; return out->layout != VK_NULL_HANDLE; }
     pthread_mutex_unlock(&g_mu);
     memset(out, 0, sizeof *out);
     int ok = layout_slow(sh, compute, out);
-    L = malloc(sizeof *L); *L = *out;
-    pthread_mutex_lock(&g_mu);
-    if (!km_get(&g_lshort, &sk, h)) km_put(&g_lshort, &sk, h, L); else free(L);
-    pthread_mutex_unlock(&g_mu);
+    L = malloc(sizeof *L);
+    if (L) {
+        *L = *out;
+        pthread_mutex_lock(&g_mu);
+        if (!km_get(&g_lshort, &sk, h)) km_put(&g_lshort, &sk, h, L); else free(L);
+        pthread_mutex_unlock(&g_mu);
+    }
+    if (re && out->layout != VK_NULL_HANDLE) *re = (lshort_rc_ent){h, sk, *out};
     return ok;
 }
 static int layout_slow(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout *out) {
@@ -2611,18 +2622,29 @@ static inline VkPipeline gval_use(gval *g) {
     if (!p && __atomic_load_n(&g->busy, __ATOMIC_ACQUIRE)) { atomic_fetch_add_explicit(&g_as_skips, 1, memory_order_relaxed); g_last_pending = 1; }   // PEANUTS: g_last_pending
     return p;
 }
+typedef struct { uint64_t h; gval *g; uint16_t len; gkey_full fk; } gfx_l2_ent;
 static gval *last_g;   // PEANUTS: at file scope (was vka_gfx_pipeline's own): vka_gfx_pipeline_now makes the entry of the last lookup
 VkPipeline vka_gfx_pipeline(vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, const vka_gkey *k) {
     static gkey_full fk, last;
+    static uint16_t last_len;
+    static gfx_l2_ent l2[64];
     // With vertex input dynamic state the key's static vertex input (va, vb: two thirds of it) stays zero: only what comes before it is hashed and compared with the
     // previous draw's key (draws in a row often share their pipeline). The entry's pipeline is read at each draw: the optimized one replaces a linked one in place
     size_t len = k->vin_static ? sizeof fk : offsetof(gkey_full, k.va);
-    memset(&fk, 0, len);   // (the rest stays zero: vin_static is the device's, the same for every key)
+    memset(&fk, 0, len);
     memcpy(fk.sh, sh, sizeof fk.sh); fk.layout = lay->layout; memcpy(&fk.k, k, len - offsetof(gkey_full, k));
-    if (last_g && !memcmp(&fk, &last, len)) return gval_use(last_g);
+    if (last_g && last_len == (uint16_t)len && !memcmp(&fk, &last, len)) return gval_use(last_g);
+    uint64_t h = fnv(&fk, len, 1469598103934665603ull);
+    gfx_l2_ent *s = &l2[h & 63];
+    if (s->g && s->h == h && s->len == (uint16_t)len && !memcmp(&fk, &s->fk, len)) {
+        memcpy(&last, &fk, len); last_len = (uint16_t)len; last_g = s->g;
+        return gval_use(s->g);
+    }
+    if (len < sizeof fk) memset((char *)&fk + len, 0, sizeof fk - len);
     int made;
-    gval *g = gfx_obtain(&fk, fnv(&fk, len, 1469598103934665603ull), len, sh, lay, k, 0, &made);
-    memcpy(&last, &fk, len); last_g = g;
+    gval *g = gfx_obtain(&fk, h, len, sh, lay, k, 0, &made);
+    memcpy(&last, &fk, len); last_len = (uint16_t)len; last_g = g;
+    if (g && !__atomic_load_n(&g->busy, __ATOMIC_ACQUIRE)) { s->h = h; s->g = g; s->len = (uint16_t)len; memcpy(&s->fk, &fk, len); }
     return gval_use(g);
 }
 // PEANUTS begin: the pipeline of the last vka_gfx_pipeline call made now, on the frame path, when that call returned none because a background thread is to make it
@@ -2740,10 +2762,15 @@ static void cs_note(vka_shader *cs, uint64_t um, uint64_t sm, uint64_t fm, uint6
 static VkPipeline cs_obtain(vka_shader *cs, const vka_layout *lay, int prewarm, int *made, uint64_t umask, uint64_t smask, uint64_t fmask, uint64_t h4mask, uint64_t h2mask, int frame) {   // PEANUTS: fmask / h4mask / h2mask (vka_spv_img_floatize)
     *made = 0;
     if (VKA_ENV("DM_VK_SKIP_NDVE", 1) && vka_is_ndve_key(cs->key)) return VK_NULL_HANDLE;
-    VkShaderModule csm = umask | smask | fmask ? vka_shader_img_module(cs, umask, smask, fmask, h4mask, h2mask) : vka_shader_cs_module(cs);   // PEANUTS: fmask / h4mask / h2mask (vka_spv_img_floatize)
-    if (!csm) return VK_NULL_HANDLE;   // (a retyped module that cannot be made: the caller takes the base pipeline)
     ckey k; memset(&k, 0, sizeof k); k.cs = cs; k.layout = lay->layout; k.umask = umask; k.smask = smask; k.fmask = fmask; k.h4mask = h4mask; k.h2mask = h2mask;   // PEANUTS: fmask / h4mask / h2mask (vka_spv_img_floatize)
     uint64_t h = fnv(&k, sizeof k, 1469598103934665603ull);
+    typedef struct { uint64_t h; ckey k; VkPipeline p; } cs_rc_ent;
+    static cs_rc_ent g_rcs[64];
+    int rec = !prewarm && __builtin_thread_pointer() == atomic_load_explicit(&g_rpso_tp, memory_order_relaxed);
+    cs_rc_ent *re = rec ? &g_rcs[h & 63] : NULL;
+    if (re && re->p != VK_NULL_HANDLE && re->h == h && !memcmp(&re->k, &k, sizeof k)) return re->p;
+    VkShaderModule csm = umask | smask | fmask ? vka_shader_img_module(cs, umask, smask, fmask, h4mask, h2mask) : vka_shader_cs_module(cs);   // PEANUTS: fmask / h4mask / h2mask (vka_spv_img_floatize)
+    if (!csm) return VK_NULL_HANDLE;   // (a retyped module that cannot be made: the caller takes the base pipeline)
     // PEANUTS: a retyped variant too (DM_VK_CS_ASYNC_RETYPE, default 1): its dispatch is skipped while it is made (vka_draw.c img_retype answers no pipeline then, not the
     // base one, which would read the integer texels as floats). Before 2026-11-21 it was made on the frame path: Hyrule Warriors: Age of Calamity's seven heavy compute
     // shaders froze its first battle for 1.3-2.4 s each on a first launch without a seed
@@ -2758,7 +2785,7 @@ static VkPipeline cs_obtain(vka_shader *cs, const vka_layout *lay, int prewarm, 
             return VK_NULL_HANDLE;
         }
         if (g->busy) busy_wait(g);
-        VkPipeline p = g->p; pthread_mutex_unlock(&g_mu); return p;
+        VkPipeline p = g->p; pthread_mutex_unlock(&g_mu); if (re && p != VK_NULL_HANDLE) *re = (cs_rc_ent){h, k, p}; return p;
     }
     g = calloc(1, sizeof *g); g->busy = 1; g->pw = (uint8_t)(prewarm != 0); g->tid = prewarm ? gettid() : 0; km_put(&g_cs, &k, h, g);
     if (g && prewarm) g->swh = t_sw_h;   // PEANUTS: the record it is made from (Smoother next start)
@@ -2779,17 +2806,17 @@ static VkPipeline cs_obtain(vka_shader *cs, const vka_layout *lay, int prewarm, 
             if (r != VK_SUCCESS) p = VK_NULL_HANDLE;
             pthread_mutex_lock(&g_mu);
             g_create_ns += dns;
-            if (p) { g_ncs++; g_made++; g_frame_made++; g_probe_hit++; g_create_ms += dns / 1e6; g->p = p; g->busy = 0; pthread_cond_broadcast(&g_busy_cv); }
+            if (p) { g_ncs++; g_made++; g_frame_made++; g_probe_hit++; g_create_ms += dns / 1e6; __atomic_store_n(&g->p, p, __ATOMIC_RELEASE); __atomic_store_n(&g->busy, 0, __ATOMIC_RELEASE); pthread_cond_broadcast(&g_busy_cv); }
             else { g_probe_miss++; g_probe_miss_ns += dns; }
             pthread_mutex_unlock(&g_mu);
-            if (p) { cs_note(cs, umask, smask, fmask, h4mask, h2mask); return p; }   // PEANUTS: a retyped one's masks
+            if (p) { cs_note(cs, umask, smask, fmask, h4mask, h2mask); if (re) *re = (cs_rc_ent){h, k, p}; return p; }   // PEANUTS: a retyped one's masks
         }
         cs_queue(g, cs, lay, csm, umask, smask, fmask, h4mask, h2mask);
         atomic_fetch_add_explicit(&g_as_skips, 1, memory_order_relaxed);
         return VK_NULL_HANDLE;
     }
     cs_build(g, cs, lay, csm, umask, smask, fmask, h4mask, h2mask, prewarm, 0);   // PEANUTS: fmask / h4mask / h2mask (vka_spv_img_floatize)
-    return __atomic_load_n(&g->p, __ATOMIC_ACQUIRE);
+    VkPipeline p = __atomic_load_n(&g->p, __ATOMIC_ACQUIRE); if (re && p != VK_NULL_HANDLE) *re = (cs_rc_ent){h, k, p}; return p;
 }
 // A new compute entry g (busy) made and published. async: a frame-path miss made on an asynchronous thread (cs_queue), its time not the frame's
 static void cs_build(gval *g, vka_shader *cs, const vka_layout *lay, VkShaderModule csm, uint64_t umask, uint64_t smask, uint64_t fmask, uint64_t h4mask, uint64_t h2mask, int prewarm, int async) {   // PEANUTS: fmask / h4mask / h2mask (vka_spv_img_floatize)
