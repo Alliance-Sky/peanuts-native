@@ -642,7 +642,8 @@ static VkImageView zrt_attach(const p_set_rt *rt, int i, vka_img *im, const vka_
     const vka_span *b = &g_zsh[k].buf;   // copy the level in for a pass that loads it or draws only part of it
     VkBufferImageCopy zc = {b->off, 0, 0, {VK_IMAGE_ASPECT_DEPTH_BIT, lv, l0, nl}, {0, 0, 0}, {mw, mh, 1}}, cc = {b->off, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, nl}, {0, 0, 0}, {mw, mh, 1}};
     vka_barrier(g_cb); vk.vkCmdCopyImageToBuffer(g_cb, im->img, VK_IMAGE_LAYOUT_GENERAL, b->buf, 1, &zc);
-    vka_barrier(g_cb); vk.vkCmdCopyBufferToImage(g_cb, b->buf, sh->img, VK_IMAGE_LAYOUT_GENERAL, 1, &cc); vka_barrier(g_cb);
+    vka_barrier_stages(g_cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+    vk.vkCmdCopyBufferToImage(g_cb, b->buf, sh->img, VK_IMAGE_LAYOUT_GENERAL, 1, &cc); vka_barrier(g_cb);
     R.bc[R.nbc].im = im; R.bc[R.nbc].sh = sh; R.bc[R.nbc].lv = lv; R.bc[R.nbc].l0 = l0; R.bc[R.nbc].nl = nl; R.bc[R.nbc].bw = mw; R.bc[R.nbc].bh = mh;
     R.bc[R.nbc].zb = b->buf; R.bc[R.nbc++].zo = b->off;
     uint64_t n = ++g_zrt_n; uint64_t vka_frame(void);
@@ -659,8 +660,10 @@ static void bcrt_flush(void) {   // the shadows' blocks into their textures (aft
         if (R.bc[k].zb) {   // PEANUTS: copy a depth texture's colour shadow back through its staging buffer (zrt_attach)
             VkBufferImageCopy cc = {R.bc[k].zo, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, R.bc[k].nl}, {0, 0, 0}, {R.bc[k].bw, R.bc[k].bh, 1}};
             VkBufferImageCopy zc = {R.bc[k].zo, 0, 0, {VK_IMAGE_ASPECT_DEPTH_BIT, R.bc[k].lv, R.bc[k].l0, R.bc[k].nl}, {0, 0, 0}, {R.bc[k].bw, R.bc[k].bh, 1}};
-            vk.vkCmdCopyImageToBuffer(g_cb, R.bc[k].sh->img, VK_IMAGE_LAYOUT_GENERAL, R.bc[k].zb, 1, &cc); vka_barrier(g_cb);
-            vk.vkCmdCopyBufferToImage(g_cb, R.bc[k].zb, R.bc[k].im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &zc); vka_barrier(g_cb);
+            vk.vkCmdCopyImageToBuffer(g_cb, R.bc[k].sh->img, VK_IMAGE_LAYOUT_GENERAL, R.bc[k].zb, 1, &cc);
+            vka_barrier_stages(g_cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+            vk.vkCmdCopyBufferToImage(g_cb, R.bc[k].zb, R.bc[k].im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &zc);
+            if (k + 1 < R.nbc) vka_barrier_stages(g_cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
             vka_img_written(R.bc[k].im); R.bc[k].zb = VK_NULL_HANDLE;
             continue;
         }
@@ -668,7 +671,7 @@ static void bcrt_flush(void) {   // the shadows' blocks into their textures (aft
         vk.vkCmdCopyImage(g_cb, R.bc[k].sh->img, VK_IMAGE_LAYOUT_GENERAL, R.bc[k].im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &rc);
         vka_img_written(R.bc[k].im);
     }
-    R.nbc = 0; vka_barrier(g_cb);
+    R.nbc = 0; vka_barrier_stages(g_cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
 }
 static void rt_range(const vka_img *im, const view_t *v, int has_v, uint32_t *lv, uint32_t *l0, uint32_t *nl) {
     *lv = has_v && v->set_levels ? v->base_level : 0;
@@ -4080,11 +4083,11 @@ static int ndsr_fsr(int tin, int tout, vka_img *a, vka_img *b, VkFormat fb, int 
     vka_barrier(g_cb);
     nf_pass(p1, va, la, rcas ? g_nf.mv : vb, rcas ? VK_IMAGE_LAYOUT_GENERAL : lb, pc, b->w, b->h);
     if (rcas) {
-        vka_barrier(g_cb);
+        vka_barrier_stages(g_cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
         memset(pc, 0, 64); pc[0] = nf_bits(exp2f(-sharp));   // FsrRcasCon's con0.x (the packed half at word 1 is for the 16-bit path)
         nf_pass(p2, g_nf.mv, VK_IMAGE_LAYOUT_GENERAL, vb, lb, pc, b->w, b->h);
     }
-    vka_barrier(g_cb);
+    vka_barrier_stages(g_cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
     static uint32_t lw, lh, lo, lk; if (a->w != lw || a->h != lh || b->w != lo || (uint32_t)(kernel << 2 | sq << 1 | rcas) != lk) {   // logged again at every size or mode change
         lw = a->w; lh = a->h; lo = b->w; lk = (uint32_t)(kernel << 2 | sq << 1 | rcas);
         VLOG("NDSR upscaler replaced by %s: %ux%u -> %ux%u, input %s, output %s (DM_VK_NDSR: 0 the game's network, 1 the stretch, 2 FSR 1, 3 nearest)",
@@ -4149,7 +4152,7 @@ static int ndsr_sgsr(int tin, int tout, vka_img *a, vka_img *b, VkFormat fb, int
     uint32_t pc[18] = {0}; for (int i = 0; i < 4; i++) pc[i] = nf_bits(vp[i]); pc[4] = b->w; pc[5] = b->h;
     vka_barrier(g_cb);
     nf_pass(*pp, va, la, vb, lb, pc, b->w, b->h);
-    vka_barrier(g_cb);
+    vka_barrier_stages(g_cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
     static uint32_t lw, lh, lo, lk; if (a->w != lw || a->h != lh || b->w != lo || (uint32_t)(sq << 1 | packed) != lk) {   // logged again at every size or mode change
         lw = a->w; lh = a->h; lo = b->w; lk = (uint32_t)(sq << 1 | packed);
         VLOG("NDSR upscaler replaced by SGSR 1: %ux%u -> %ux%u, input %s, output %s (DM_VK_NDSR: 0 the game's network, 1 the stretch, 2 FSR 1, 3 nearest, 4 SGSR 1)",
@@ -4416,7 +4419,7 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
           VkImageBlit bl = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{0, 0, 0}, {(int32_t)a->w, (int32_t)a->h, 1}},
                             {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{0, 0, 0}, {(int32_t)b->w, (int32_t)b->h, 1}}};
           vk.vkCmdBlitImage(g_cb, a->img, la, b->img, lb, 1, &bl, mode == 3 ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
-          vka_barrier(g_cb);
+          vka_barrier_stages(g_cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
           static uint32_t lw, lh, lo; if (a->w != lw || a->h != lh || b->w != lo) { lw = a->w; lh = a->h; lo = b->w; noted = 0; }   // logged again at every size change
           { static uint64_t seen[16]; int k = 0; for (; k < 16 && seen[k] && seen[k] != sh[5]->key; k++) {} if (k < 16 && !seen[k]) { seen[k] = sh[5]->key; VLOG("NDSR network %016llx replaced by a linear blit (%ux%u -> %ux%u)", (unsigned long long)sh[5]->key, a->w, a->h, b->w, b->h); } }
           if (noted++ < 1) VLOG("NDSR upscaler replaced by a linear blit: texture %d (%ux%u) -> image %d (%ux%u), layouts %d -> %d (DM_VK_NDSR=0: the network)", tin, a->w, a->h, tout, b->w, b->h, la, lb);
