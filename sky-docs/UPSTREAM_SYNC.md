@@ -22,3 +22,4 @@
 - **Group B — OOM Guards, GPU Floor/ADPF, `profile_rt` Overrides & Direct Import (7):** `83b62b2a`, `0baddc3f`, `c3bc4565`, `fefdb0fc`, `baca544e`, `25d3c544`, `d9daad62`
 - **Runtime Hardening Bundle (1):** `5b79e571` (12 upstream runtime PRs, excluding `docs/UPSTREAM_SYNC.md`)
 - **Draw-Path Perf Follow-up (2):** `9dc6323e`, `d9cc7ca9`
+- **Adapted Ports (2):** `39b06d03` (lock-free recording-thread PSO caches), `57337469` (non-prime shader compiler affinity + ADPF cap clamp)
