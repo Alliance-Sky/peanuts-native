@@ -1126,6 +1126,19 @@ static uint64_t gate_hold(int tok, uint64_t key) {
 // The background thread that makes the optimized pipelines, one after another, oldest first; each takes its linked pipeline's place in its map entry
 typedef struct opt_job { struct opt_job *next; gval *g; vka_shader *sh[VKA_NSTAGE]; vka_layout lay; vka_gkey k; } opt_job;
 static opt_job *g_opt_head, **g_opt_tail = &g_opt_head; static pthread_mutex_t g_opt_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_opt_cv = PTHREAD_COND_INITIALIZER;
+typedef struct pso_ret { struct pso_ret *next; VkPipeline p; } pso_ret;
+static pso_ret *g_pso_ret;   // under g_mu: replaced fast-linked pipelines awaiting next submission fence
+static void pso_destroy_batch(void *arg) {
+    pso_ret *r = arg;
+    while (r) { pso_ret *nx = r->next; if (r->p && V.dev && vk.vkDestroyPipeline) vk.vkDestroyPipeline(V.dev, r->p, NULL); free(r); r = nx; }
+}
+void vka_pso_retire(uint64_t fence) {
+    if (!__atomic_load_n(&g_pso_ret, __ATOMIC_RELAXED)) return;
+    pthread_mutex_lock(&g_mu);
+    pso_ret *batch = g_pso_ret; g_pso_ret = NULL;
+    pthread_mutex_unlock(&g_mu);
+    if (batch) vka_after(fence, pso_destroy_batch, batch);
+}
 static _Atomic uint64_t g_opt_waiting;   // PEANUTS: _Atomic so pf_main yields to opt_main
 static _Atomic int g_as_depth;   // PEANUTS: the asynchronous queue's depth (defined with the queue, below), for opt_main
 static void *opt_main(void *a) {
@@ -1163,7 +1176,8 @@ static void *opt_main(void *a) {
         VkPipeline p = P && pstate_fill(P, j->sh, &j->lay, &j->k) ? full_pipeline(P, j->sh, " in the background") : VK_NULL_HANDLE;
         gate_leave(tok);
         pthread_mutex_lock(&g_mu);
-        if (p) { __atomic_store_n(&j->g->p, p, __ATOMIC_RELEASE); __atomic_store_n(&j->g->linked, 0, __ATOMIC_RELEASE); g_nopt++; }   // a failure keeps the linked pipeline (logged)
+        if (p) { VkPipeline old = j->g->p; __atomic_store_n(&j->g->p, p, __ATOMIC_RELEASE); __atomic_store_n(&j->g->linked, 0, __ATOMIC_RELEASE); g_nopt++;
+                 if (old && old != p) { pso_ret *rr = malloc(sizeof *rr); if (rr) { rr->p = old; rr->next = g_pso_ret; g_pso_ret = rr; } } }   // a failure keeps the linked pipeline (logged)
         atomic_fetch_sub(&g_opt_waiting, 1);   // PEANUTS
         pthread_mutex_unlock(&g_mu);
         free(P); free(j);

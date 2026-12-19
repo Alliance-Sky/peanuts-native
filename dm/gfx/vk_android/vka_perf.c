@@ -193,9 +193,30 @@ static void *th_mgr; static int (*th_st)(void *); static float (*th_hr)(void *, 
 static void th_look(void) { void *h = dlopen("libandroid.so", RTLD_NOW); void *(*acq)(void) = h ? (void *(*)(void))dlsym(h, "AThermal_acquireManager") : NULL;
     if (acq) { th_mgr = acq(); th_st = (int (*)(void *))dlsym(h, "AThermal_getCurrentThermalStatus"); th_hr = (float (*)(void *, int))dlsym(h, "AThermal_getThermalHeadroom"); } }
 static int th_status(void) { static pthread_once_t once = PTHREAD_ONCE_INIT; pthread_once(&once, th_look); return th_mgr && th_st ? th_st(th_mgr) : -1; }   // PEANUTS: once, from any thread
+int vka_thermal_status(void) {
+    static _Atomic int cached = -1; static _Atomic uint64_t at;
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint64_t t = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec + 1, a = atomic_load_explicit(&at, memory_order_relaxed);
+    if (!a || t - a >= 1000000000ull) { atomic_store_explicit(&cached, th_status(), memory_order_relaxed); atomic_store_explicit(&at, t, memory_order_relaxed); }
+    return atomic_load_explicit(&cached, memory_order_relaxed);
+}
+float vka_thermal_headroom(void) {
+    static _Atomic int cached = -1; static _Atomic uint64_t at;
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint64_t t = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec + 1, a = atomic_load_explicit(&at, memory_order_relaxed);
+    if (!a || t - a >= 10000000000ull) {
+        (void)th_status();
+        float hr = th_mgr && th_hr ? th_hr(th_mgr, 0) : __builtin_nanf("");
+        int m = (hr == hr && hr >= 0.0f) ? (hr > 10.0f ? 10000 : (int)(hr * 1000.0f)) : -1;
+        atomic_store_explicit(&cached, m, memory_order_relaxed);
+        atomic_store_explicit(&at, t, memory_order_relaxed);
+    }
+    int c = atomic_load_explicit(&cached, memory_order_relaxed);
+    return c < 0 ? __builtin_nanf("") : (float)c * 0.001f;
+}
 static int pace_thermal(float *headroom) {   // the thermal status (-1: not available) and the headroom (NaN when the platform has none)
     int s = th_status();
-    *headroom = th_mgr && th_hr ? th_hr(th_mgr, 0) : __builtin_nanf("");
+    *headroom = vka_thermal_headroom();
     return s;
 }
 // PEANUTS: the thermal state on iOS's scale (0 nominal, 1 fair, 2 serious, 3 critical) for hle_nvn.c's thermal cap (frame rates above 30 hold 30 while serious or worse) and

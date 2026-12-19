@@ -169,8 +169,9 @@ uint64_t dm_audio_render_calls(void) { return atomic_load_explicit(&g_render_cal
 // one burst and 5 ms (aa_feeder); the callback plays from the ring, so it comes up short only when the game itself has nothing queued. A low-latency stream (a burst under 10 ms) is left
 // as it was, and DM_AUDIO_FEED=0 / 1 turns the ring off / on for any stream
 enum { FEED_RING = 8192, FEED_MIN_BURST = 480, FEED_CHUNK = 240, FEED_MAXCH = 8 };
+static _Atomic int g_aa_mute = -1;
 struct aa_out { AAudioStream *s; aout *a; int rate, ch; nx_rs rs; int16_t *scratch; uint32_t scratch_frames; _Atomic int lost;
-                int16_t *ring; uint32_t target; _Atomic uint32_t rh, rt; pthread_t ft; _Atomic int frun; int fon; };   // the ring, in frames of 48 kHz at the device's channels
+                int16_t *ring; uint32_t target; _Atomic uint32_t rh, rt; pthread_t ft; _Atomic int frun; _Atomic int fon; };   // the ring, in frames of 48 kHz at the device's channels
 static void *aa_feeder(void *p) {
     struct aa_out *o = p; aout *a = o->a; int16_t tmp[FEED_CHUNK * FEED_MAXCH];
     dm_host_helper_qos(PLAT_QOS_USER_INTERACTIVE);
@@ -191,20 +192,20 @@ static void *aa_feeder(void *p) {
     return NULL;
 }
 static void aa_feed_start(struct aa_out *o) {
-    if (!o->ring || o->fon) return;
+    if (!o->ring || atomic_load_explicit(&o->fon, memory_order_acquire)) return;
     atomic_store(&o->rh, 0); atomic_store(&o->rt, 0); atomic_store(&o->frun, 1);
     if (pthread_create(&o->ft, NULL, aa_feeder, o)) { atomic_store(&o->frun, 0); return; }
-    o->fon = 1;
+    atomic_store_explicit(&o->fon, 1, memory_order_release);
     for (int i = 0; i < 30 && atomic_load(&o->rt) < o->target; i++) usleep(1000);   // the ring is full, or the game has nothing queued, when the stream starts
 }
 static void aa_feed_stop(struct aa_out *o) {
-    if (!o->fon) return;
-    atomic_store(&o->frun, 0); pthread_join(o->ft, NULL); o->fon = 0;
+    if (!atomic_load_explicit(&o->fon, memory_order_acquire)) return;
+    atomic_store(&o->frun, 0); pthread_join(o->ft, NULL); atomic_store_explicit(&o->fon, 0, memory_order_release);
 }
 // What the callback plays: frames of the ring, then silence, counted as an underrun as pull() counts one
 static void aa_take(struct aa_out *o, uint8_t *dst, uint64_t frames) {
     aout *a = o->a;
-    if (!o->fon) { pull_device(a, dst, frames * 2 * o->ch); return; }
+    if (!atomic_load_explicit(&o->fon, memory_order_acquire)) { pull_device(a, dst, frames * 2 * o->ch); return; }
     uint32_t rh = atomic_load_explicit(&o->rh, memory_order_relaxed), rt = atomic_load_explicit(&o->rt, memory_order_acquire), n = rt - rh;
     if (n > frames) n = (uint32_t)frames;
     uint32_t pos = rh & (FEED_RING - 1), first = FEED_RING - pos; if (first > n) first = n;
@@ -241,8 +242,7 @@ static aaudio_data_callback_result_t aa_render(AAudioStream *s, void *ctx, void 
             d += (size_t)n * o->ch; left -= n;
         }
     }
-    { static int mute = -1; if (mute < 0) { const char *e = getenv("DM_AUDIO_MUTE"); mute = e && atoi(e); }
-      if (mute) memset(data, 0, (size_t)frames * fb); }
+    if (atomic_load_explicit(&g_aa_mute, memory_order_relaxed) > 0) memset(data, 0, (size_t)frames * fb);
     return AAUDIO_CALLBACK_RESULT_CONTINUE;
 }
 static void aa_error(AAudioStream *s, void *ctx, aaudio_result_t err) {
@@ -274,6 +274,7 @@ static aaudio_result_t aa_try(struct aa_out *o, int rate) {
     return r;
 }
 static aaudio_result_t aa_open(struct aa_out *o) {
+    if (atomic_load_explicit(&g_aa_mute, memory_order_relaxed) < 0) { const char *e = getenv("DM_AUDIO_MUTE"); atomic_store_explicit(&g_aa_mute, e && atoi(e) ? 1 : 0, memory_order_relaxed); }
     aa_close(o); atomic_store(&o->lost, 0);
     aaudio_result_t r = aa_try(o, RATE);
     if (r != AAUDIO_OK) { aaudio_result_t r0 = r; r = aa_try(o, 0); if (r == AAUDIO_OK) LOG("[RED] audio #%d: no 48 kHz stream (%s): resampling to the device's rate", o->a->id, AAudio_convertResultToText(r0)); }
@@ -317,7 +318,7 @@ static au_status_t au_start(au_t o) {
 // Synchronous, as AudioOutputUnitStop: when it returns no callback runs, so the silent sink can take the queue over (it has one consumer)
 static void au_stop(au_t o) {
     if (!o || !o->s) return;
-    if (AAudioStream_requestStop(o->s) != AAUDIO_OK) { atomic_store(&o->lost, 1); aa_feed_stop(o); return; }   // PEANUTS: feeder stopped, one consumer of the queue at a time
+    if (AAudioStream_requestStop(o->s) != AAUDIO_OK) { atomic_store(&o->lost, 1); aa_close(o); return; }   // PEANUTS: close stream first so callbacks stop before aa_feed_stop
     aaudio_stream_state_t st = AAudioStream_getState(o->s);
     for (int i = 0; i < 20 && st != AAUDIO_STREAM_STATE_STOPPED && st != AAUDIO_STREAM_STATE_DISCONNECTED && st != AAUDIO_STREAM_STATE_CLOSED; i++)
         if (AAudioStream_waitForStateChange(o->s, st, &st, 50000000) != AAUDIO_OK) break;
