@@ -23,3 +23,4 @@
 - **Runtime Hardening Bundle (1):** `5b79e571` (12 upstream runtime PRs, excluding `docs/UPSTREAM_SYNC.md`)
 - **Draw-Path Perf Follow-up (2):** `9dc6323e`, `d9cc7ca9`
 - **Adapted Ports (2):** `39b06d03` (lock-free recording-thread PSO caches), `57337469` (non-prime shader compiler affinity + ADPF cap clamp)
+- **NVN / Draw / PSO Hot-Path Ports (6):** `9fc02ab2` (per-list `g_syncfree`), `83458686` (`rec_raw` + `shp_bind` bounds reject), `42140499` (inline `bind_state` + clear/vattr `rec_raw`), `240c9c15` (UBO dedup + `make_images` FB check + `ub_align` bitmask), `8c1df9ef` (dispatch/mesh `getenv` cache + worker `realloc` guards), `96e03972` (hottest-first `opt_main` prioritization)
