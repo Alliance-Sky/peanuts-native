@@ -354,7 +354,7 @@ static int fsr_mid(unsigned k, uint32_t w, uint32_t h) {
     if (!r) r = vk.vkBindImageMemory(V.dev, g_fsr.mid[k], g_fsr.mem[k], 0);
     VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = g_fsr.mid[k], .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = VK_FORMAT_R8G8B8A8_UNORM, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
     if (!r) r = vk.vkCreateImageView(V.dev, &vi, NULL, &g_fsr.view[k]);
-    if (r) { VRED_ONCE("FSR: intermediate image %ux%u: %d; the picture is blitted", w, h, r); return 0; }
+    if (r) { fsr_free(k); VRED_ONCE("FSR: intermediate image %ux%u: %d; the picture is blitted", w, h, r); return 0; }
     g_fsr.mw[k] = w; g_fsr.mh[k] = h;
     return 1;
 }
@@ -948,12 +948,19 @@ static int present_one(const pq_item *it) {
     }
     // The frame's last copy done, bounded: after a GPU hang (vka_dev.c) nothing more is presented
     VkResult rb_fw = VK_SUCCESS;   // PEANUTS: the wait's result is kept for the texture readback below (it was a variable of the loop)
-    for (; !vka_hung() && (rb_fw = vk.vkWaitForFences(V.dev, 1, &g_fr[k].fence, VK_TRUE, 100000000ull)) == VK_TIMEOUT;) {}
+    if (g_fr[k].used) {
+        for (; !vka_hung() && (rb_fw = vk.vkWaitForFences(V.dev, 1, &g_fr[k].fence, VK_TRUE, 100000000ull)) == VK_TIMEOUT;) {}
+    }
     if (vka_hung()) { VRED_ONCE("GPU hang: nothing more is presented"); vka_tex_drop(im); return 0; }
     // PEANUTS: texture readback for the companion runtime (vka_readback.inc): rb is 0 unless a companion's request is queued or its copy in flight, and then this
     // present hands over the copies that rode on frame k's fence (just waited for: rb_fw says how that ended), records the queued ones below and notes their fence
     int rb = atomic_load_explicit(&vka_rb_on, memory_order_relaxed);
-    if (rb) vka_rb_poll(g_fr[k].fence, rb_fw);
+    if (g_fr[k].used) {
+        if (rb_fw == VK_ERROR_DEVICE_LOST) vka_device_lost("vkWaitForFences on a present");
+        if (rb && (rb_fw == VK_SUCCESS || rb_fw == VK_ERROR_DEVICE_LOST)) vka_rb_poll(g_fr[k].fence, rb_fw);
+        if (rb_fw != VK_SUCCESS) { vka_tex_drop(im); return 0; }
+        g_fr[k].used = 0;
+    }
     if (g_fr[k].held) { vka_tex_drop(g_fr[k].held); g_fr[k].held = NULL; }
     if (g_fsr.mid[k] && !fsr_wanted()) fsr_free(k);   // FSR switched off live: frame k's fence is signalled, so its intermediate image is no longer read
     uint32_t idx; uint64_t t0 = now_ns();
@@ -1148,8 +1155,8 @@ static int present_one(const pq_item *it) {
     }
     vka_qhold_add(0, th1 - th0); vka_qhold_add(1, now_ns() - th1);
     pthread_mutex_unlock(&V.qmu);
-    g_fr[k].held = im;
-    if (!r) vka_ctl_shot_done(g_fr[k].fence);
+    if (!r) { g_fr[k].used = 1; g_fr[k].held = im; vka_ctl_shot_done(g_fr[k].fence); }
+    else vka_tex_drop(im);
     if (rb) vka_rb_submitted(g_fr[k].fence, !r);   // PEANUTS: texture readback: the copies recorded above are done when this fence signals
     if (r == VK_ERROR_DEVICE_LOST || pr == VK_ERROR_DEVICE_LOST) vka_device_lost(r ? "the present's submission" : "vkQueuePresentKHR");
     if (r) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("present submission %d", r); return 0; }

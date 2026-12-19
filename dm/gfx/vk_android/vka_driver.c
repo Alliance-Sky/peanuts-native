@@ -63,8 +63,9 @@ void *vka_driver_open(void) {
 static int adreno_system_version(void) {   // the system driver's version (863 for 512.863), 0 when not found
     int fd = open("/vendor/lib64/libGLESv2_adreno.so", O_RDONLY | O_CLOEXEC); if (fd < 0) return 0;
     static char buf[1 << 20]; size_t keep = 0; int v = 0; ssize_t n;
-    while (!v && (n = read(fd, buf + keep, sizeof buf - keep)) > 0) {
+    while (!v && (n = read(fd, buf + keep, sizeof buf - 1 - keep)) > 0) {
         size_t len = keep + (size_t)n;
+        buf[len] = 0;
         for (size_t i = 0; i + 7 <= len && !v; i++)
             if (buf[i] == 'V' && buf[i + 1] == '@' && isdigit((unsigned char)buf[i + 2]) && isdigit((unsigned char)buf[i + 5])) v = atoi(buf + i + 2);
         keep = len < 8 ? len : 8; memmove(buf, buf + len - keep, keep);
