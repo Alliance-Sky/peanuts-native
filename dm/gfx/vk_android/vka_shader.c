@@ -329,7 +329,7 @@ void vka_shader_addr64_hook(int has_int64) {
 }
 // PEANUTS end
 VkShaderModule vka_shader_pfb_pick(VkShaderModule m, int a2c, int alpha_func) {
-    if (!m) return m;
+    if (!m || (!a2c && !alpha_func)) return m;
     VkShaderModule r = m;
     pthread_mutex_lock(&g_twmu);
     for (size_t i = 0; i < g_ntw; i++) if (g_tw[i].early == m) { if (a2c || (g_tw[i].kind == 2 && alpha_func)) r = g_tw[i].late; break; }
@@ -350,7 +350,7 @@ size_t vka_shader_drop_modules(void) {
     for (size_t i = 0; i < g_shcap; i++) {
         vka_shader *s = g_sh[i].sh;
         if (!s || s->vin || s->fout || s->img || s->tex || s->gslink || s->gs_claim || s->frz[0] || s->frz[1]) continue;
-        for (size_t v = 0; v < sizeof s->mods / sizeof *s->mods; v++) if (s->mods[v]) { vk.vkDestroyShaderModule(V.dev, s->mods[v], NULL); s->mods[v] = VK_NULL_HANDLE; n++; }
+        for (size_t v = 0; v < sizeof s->mods / sizeof *s->mods; v++) if (s->mods[v]) { vk.vkDestroyShaderModule(V.dev, s->mods[v], NULL); __atomic_store_n(&s->mods[v], VK_NULL_HANDLE, __ATOMIC_RELEASE); n++; }
     }
     pthread_mutex_unlock(&g_mu);
     return n;
@@ -364,9 +364,12 @@ static shent *sh_find(uint64_t key, const vka_shlib *L) {
 static void sh_put(uint64_t key, const vka_shlib *L, vka_shader *s) {
     if (2 * (g_shn + 1) > g_shcap) {
         size_t nc = g_shcap ? 2 * g_shcap : 1024; shent *n = calloc(nc, sizeof *n);
-        for (size_t i = 0; i < g_shcap; i++) if (g_sh[i].sh) { size_t j = hslot(g_sh[i].key, nc); while (n[j].sh) j = (j + 1) & (nc - 1); n[j] = g_sh[i]; }
-        free(g_sh); g_sh = n; g_shcap = nc;
+        if (n) {
+            for (size_t i = 0; i < g_shcap; i++) if (g_sh[i].sh) { size_t j = hslot(g_sh[i].key, nc); while (n[j].sh) j = (j + 1) & (nc - 1); n[j] = g_sh[i]; }
+            free(g_sh); g_sh = n; g_shcap = nc;
+        }
     }
+    if (!g_shcap || g_shn >= g_shcap) return;
     size_t j = hslot(key, g_shcap); while (g_sh[j].sh) j = (j + 1) & (g_shcap - 1);
     g_sh[j] = (shent){key, s, L}; g_shn++;
 }
@@ -679,8 +682,7 @@ static const csimg_ent *csimg_of(const vka_shlib *L, const dmsh_vk_entry *e) {
 // PEANUTS end
 // A library module's words. With the mesh draws drawn through compute (V.memu, vka_memu.c), a pixel shader of per-primitive inputs is only ever drawn behind the generated
 // vertex shader: every module of it is made from its words with those inputs flat (vka_memu_fs_flat), so the variants and retypes made from them are too
-static uint32_t *lib_words(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, size_t *nb, char *err, size_t errn) {
-    uint32_t *w = vka_shlib_spirv(L, m, nb, err, errn);
+static uint32_t *lib_words_take(const vka_shlib *L, const dmsh_vk_entry *e, uint32_t *w, size_t *nb) {
     const tp_ent *tp = w ? tabpool_of(L, e) : NULL;   // PEANUTS: its arrays over tables of handles read through the pool (above)
     if (tp) { size_t on = 0; int s = 0; char e2[200]; uint32_t *o = vka_spv_table_pool(w, *nb / 4, tp->t, tp->nt, DMSH_VK_SET_POOL, DMSH_VK_POOL_TEX_BINDING, vka_bindless_tex_slots() - 1, &on, &s, e2, sizeof e2);
               if (o) { free(w); w = o; *nb = on * 4; } }
@@ -721,6 +723,10 @@ static uint32_t *lib_words(const vka_shlib *L, const dmsh_vk_entry *e, const dms
     }
     return w;
 }
+static uint32_t *lib_words(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, size_t *nb, char *err, size_t errn) {
+    uint32_t *w = vka_shlib_spirv(L, m, nb, err, errn);
+    return w ? lib_words_take(L, e, w, nb) : NULL;
+}
 // Turnip/A740 intermittently interpolates the Trails SC terrain normal sideways across 16-pixel squares. // PEANUTS (PR #164)
 // In a single-sample pass centroid still uses the pixel's only covered sample. Keep the output at the same location untouched.
 static int terrain_normal_centroid(uint32_t **words, size_t *bytes) {
@@ -746,8 +752,8 @@ static int terrain_normal_centroid(uint32_t **words, size_t *bytes) {
     }
     return 0;
 }
-static VkShaderModule spv_module(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, uint64_t key, const char **why, char *err, size_t errn, uint8_t *fcomp, int variant) {
-    size_t nb = 0; uint32_t *w = lib_words(L, e, m, &nb, err, errn);
+static VkShaderModule spv_module_raw(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, uint32_t *raw, size_t raw_nb, uint64_t key, const char **why, char *err, size_t errn, uint8_t *fcomp, int variant) {
+    size_t nb = raw_nb; uint32_t *w = raw ? lib_words_take(L, e, raw, &nb) : lib_words(L, e, m, &nb, err, errn);
     if (!w) { *why = err; return VK_NULL_HANDLE; }
     if (variant == VKA_MOD_TERRAIN_NORMAL && !terrain_normal_centroid(&w, &nb)) { // PEANUTS (PR #164)
         free(w); *why = "terrain normal centroid variant could not be made"; return VK_NULL_HANDLE;
@@ -810,15 +816,15 @@ vka_shader *vka_shader_remap(vka_shader *s, uint64_t map) {
 }
 VkShaderModule vka_shader_module(vka_shader *s, int variant) {
     if (variant < 0 || variant > VKA_MOD_TERRAIN_NORMAL) return VK_NULL_HANDLE; // PEANUTS (PR #164)
-    if (s->mods[variant]) return s->mods[variant];
+    { VkShaderModule have = __atomic_load_n(&s->mods[variant], __ATOMIC_ACQUIRE); if (have) return have; }
     const dmsh_vk_module *m = vka_shlib_module(s->lib, s->e, variant == VKA_MOD_TERRAIN_NORMAL ? DMSH_VK_MOD_UINT_MIXED : variant); // PEANUTS (PR #164)
     if (!m) return VK_NULL_HANDLE;
     const char *why = NULL; char err[256];
-    VkShaderModule mod = spv_module(s->lib, s->e, m, s->key, &why, err, sizeof err, NULL, variant); // PEANUTS (PR #164)
+    VkShaderModule mod = spv_module_raw(s->lib, s->e, m, NULL, 0, s->key, &why, err, sizeof err, NULL, variant); // PEANUTS (PR #164)
     if (!mod) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("shader %016llx variant %d: %s", (unsigned long long)s->key, variant, why); return VK_NULL_HANDLE; }
     pthread_mutex_lock(&g_mu);
     if (s->mods[variant]) { pthread_mutex_unlock(&g_mu); vk.vkDestroyShaderModule(V.dev, mod, NULL); return s->mods[variant]; }
-    s->mods[variant] = mod;
+    __atomic_store_n(&s->mods[variant], mod, __ATOMIC_RELEASE);
     if (variant == VKA_MOD_TERRAIN_NORMAL) VLOG("single-sample terrain normal: centroid input on %s", V.props.deviceName); // PEANUTS (PR #164)
     pthread_mutex_unlock(&g_mu);
     return mod;
@@ -835,7 +841,7 @@ static int gs_words(vka_shader *s, uint32_t **out, size_t *on, char *err, size_t
 }
 VkShaderModule vka_shader_gs_module(vka_shader *s) {
     if (s->gs_fx <= 0) return VK_NULL_HANDLE;
-    if (s->gs_claim) return s->gs_claim;
+    { VkShaderModule have = __atomic_load_n(&s->gs_claim, __ATOMIC_ACQUIRE); if (have) return have; }
     uint32_t *o = NULL; size_t on = 0; char err[256] = ""; VkShaderModule mod = VK_NULL_HANDLE;
     if (gs_words(s, &o, &on, err, sizeof err) > 0 && o) {
         VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = on * 4, .pCode = o};
@@ -845,7 +851,7 @@ VkShaderModule vka_shader_gs_module(vka_shader *s) {
     if (!mod) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("geometry shader %016llx: module with the claim not made: %s", (unsigned long long)s->key, err); return VK_NULL_HANDLE; }
     pthread_mutex_lock(&g_mu);
     if (s->gs_claim) { pthread_mutex_unlock(&g_mu); vk.vkDestroyShaderModule(V.dev, mod, NULL); return s->gs_claim; }
-    s->gs_claim = mod;
+    __atomic_store_n(&s->gs_claim, mod, __ATOMIC_RELEASE);
     pthread_mutex_unlock(&g_mu);
     return mod;
 }
@@ -931,7 +937,8 @@ VkShaderModule vka_shader_vin_module(vka_shader *s, uint32_t umask, uint32_t sma
         VkShaderModule w = o->mod; pthread_mutex_unlock(&g_mu);
         if (own && mod != w) vk.vkDestroyShaderModule(V.dev, mod, NULL);   // (no pipeline was made from it: it never left this function)
         return w; }
-    struct vka_vinmod *v = malloc(sizeof *v); *v = (struct vka_vinmod){s->vin, umask, smask, mod}; s->vin = v;
+    struct vka_vinmod *v = malloc(sizeof *v);
+    if (v) { *v = (struct vka_vinmod){s->vin, umask, smask, mod}; s->vin = v; }
     pthread_mutex_unlock(&g_mu);
     return mod;
 }
@@ -1060,19 +1067,10 @@ int vka_shader_fout_retyped(vka_shader *s, uint32_t umask, uint32_t smask) {
 // PEANUTS begin: resolution scale (DM_RES_SCALE, vka_tex.c vka_resscale.inc): what a shader made while it is on does with the translator's scale code: rs_fetch
 // (it reads render_scale[1 + i]: vka_draw.c rs_fetch_fix brings its 2D textures to one scale), and the counts of the `res scale:` statistics line. A shader that
 // fetches or sizes an image by pixel through no helper at all (texture arrays, pool reads, other shapes) reads a scaled image at the wrong texels: the first 16 are named
-static void rs_scan(vka_shader *s, const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m) {
-    size_t nb = 0; char err[96]; uint32_t *w = vka_shlib_spirv(L, m, &nb, err, sizeof err);
-    if (!w) return;
+static unsigned rs_scan_words(vka_shader *s, const dmsh_vk_entry *e, const uint32_t *w, size_t nb) {
     uint32_t bind = UINT32_MAX;
     for (uint32_t k = 0; k < e->bind_count; k++) if (s->b[k].kind == DMSH_VK_KIND_SUPPORT && s->b[k].set == DMSH_VK_SET_DRAW) bind = s->b[k].binding;
-    unsigned fl = vkrs_spv_scan(w, nb / 4, bind, &s->rs_fb);
-    free(w);
-    s->rs_fetch = (fl & VKRS_SPV_TEX) != 0;
-    atomic_fetch_add(&vka_rs_sh[0], 1);
-    if (fl & VKRS_SPV_TEX) atomic_fetch_add(&vka_rs_sh[1], 1);
-    if ((fl & VKRS_SPV_PIXEL) && !(fl & VKRS_SPV_TEX) && atomic_fetch_add(&vka_rs_sh[2], 1) < 16)
-        VLOG("res scale: %s shader %016llx fetches from or sizes an image by pixel with no scale helper (a texture array, a pool read or a shape the translator does not scale): a scaled image it reads that way is read at the texture's coordinates",
-             stage_name(e->stage), (unsigned long long)s->key);
+    return vkrs_spv_scan(w, nb / 4, bind, &s->rs_fb);
 }
 // PEANUTS end
 static _Atomic uint64_t g_idecl;   // PEANUTS: the shaders that declare an image's format (vka_shader_make's log at 1, 2, 4, 8, ...; ctl stats: vka_shader_imgdecl_count)
@@ -1082,7 +1080,9 @@ vka_shader *vka_shader_make(const vka_shlib *L, uint64_t key) {
     shent *h = sh_find(key, L);
     if (h) { vka_shader *s = h->sh; pthread_mutex_unlock(&g_mu); return s->bad ? NULL : s; }
     pthread_mutex_unlock(&g_mu);
-    vka_shader *s = calloc(1, sizeof *s); s->key = key; s->lib = L;
+    vka_shader *s = calloc(1, sizeof *s);
+    if (!s) return NULL;
+    s->key = key; s->lib = L;
     const dmsh_vk_entry *e = vka_shlib_find(L, key);
     const char *why = NULL; char err[256] = "";
     if (!e) why = "not in the shader library";
@@ -1094,21 +1094,33 @@ vka_shader *vka_shader_make(const vka_shlib *L, uint64_t key) {
         const dmsh_vk_module *m = why ? NULL : vka_shlib_module(L, e, DMSH_VK_MOD_BASE);
         if (!why && !m) why = "no base module";
         memset(s->fcomp, 0xf, sizeof s->fcomp);
-        if (m && V.memu && (e->stage == DMSH_VK_STAGE_TS || e->stage == DMSH_VK_STAGE_MS)) {}   // drawn through compute: its converted modules are made at its first draw (vka_memu.c)
-        else if (m) s->mods[DMSH_VK_MOD_BASE] = spv_module(L, e, m, key, &why, err, sizeof err, e->stage == DMSH_VK_STAGE_FS && VKA_ENV("DM_VK_FOUT_COMPS", 1) ? s->fcomp : NULL, DMSH_VK_MOD_BASE); // PEANUTS (PR #164)
-        if (m && !why && vka_rs_on() && s->mods[DMSH_VK_MOD_BASE]) rs_scan(s, L, s->e, m);   // PEANUTS: DM_RES_SCALE: its use of the translator's scale code (above)
-        // PEANUTS: the formats its shader images declare (vka_imgdecl.h), when it has any. Not on Qualcomm's driver (512.676, Adreno 740): an R32_UINT / R32G32_UINT view
-        // puts that format in the image's format list, the driver then makes the image without UBWC, and Kirby Star Allies' G-buffer, drawn uncompressed, came out in five
-        // vertical strips (DM_VK_UBWC=0 gives the same strips with no such view); the declared format's views stay off there (peanuts-docs/reference/rendering.md)
-        // A compute shader's formats are read there too: img_retype (vka_draw.c) tells a raw access from a formatted one by them (vka_imgdecl.h vkid_float_rule)
         s->idecl_views = (uint8_t)(VKA_ENV("DM_VK_IMG_DECL", V.driver_id != VK_DRIVER_ID_QUALCOMM_PROPRIETARY) != 0);
-        if (m && !why && (s->idecl_views || e->stage == DMSH_VK_STAGE_CS)) {
-            int img = 0; for (uint32_t k = 0; k < s->e->bind_count; k++) img |= s->b[k].desc == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-            size_t nb = 0; char e3[96]; uint32_t *w = img ? vka_shlib_spirv(L, m, &nb, e3, sizeof e3) : NULL;
-            if (w) { int nd = vkid_spv_scan(w, nb / 4, &s->idecl); free(w);
-                     if (nd && s->idecl_views) { uint64_t k = atomic_fetch_add(&g_idecl, 1) + 1;   // PEANUTS: which games it changes: the count at 1, 2, 4, 8, ...
-                               if (k == 1 || !(k & (k - 1))) VLOG("shader images in their declared format: %llu shaders declare one (this one %016llx, %d image%s; DM_VK_IMG_DECL=0 off)",
-                                                                  (unsigned long long)k, (unsigned long long)key, nd, nd == 1 ? "" : "s"); } }
+        int need_img_scan = 0;
+        if (m && !why && (s->idecl_views || e->stage == DMSH_VK_STAGE_CS))
+            for (uint32_t k = 0; k < s->e->bind_count; k++) need_img_scan |= s->b[k].desc == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+        int memu_skip = V.memu && (e->stage == DMSH_VK_STAGE_TS || e->stage == DMSH_VK_STAGE_MS);
+        size_t raw_nb = 0; uint32_t *raw = (m && !memu_skip) ? vka_shlib_spirv(L, m, &raw_nb, err, sizeof err) : NULL;
+        int nd_decl = 0; unsigned rs_fl = 0; int do_rs = m && !why && vka_rs_on() && raw;
+        if (raw && need_img_scan) nd_decl = vkid_spv_scan(raw, raw_nb / 4, &s->idecl);
+        if (do_rs) rs_fl = rs_scan_words(s, s->e, raw, raw_nb);
+        if (memu_skip) {}   // drawn through compute: its converted modules are made at its first draw (vka_memu.c)
+        else if (m) s->mods[DMSH_VK_MOD_BASE] = spv_module_raw(L, e, m, raw, raw_nb, key, &why, err, sizeof err, e->stage == DMSH_VK_STAGE_FS && VKA_ENV("DM_VK_FOUT_COMPS", 1) ? s->fcomp : NULL, DMSH_VK_MOD_BASE); // PEANUTS (PR #164)
+        if (do_rs && !why && s->mods[DMSH_VK_MOD_BASE]) {
+            s->rs_fetch = (rs_fl & VKRS_SPV_TEX) != 0;
+            atomic_fetch_add(&vka_rs_sh[0], 1);
+            if (rs_fl & VKRS_SPV_TEX) atomic_fetch_add(&vka_rs_sh[1], 1);
+            if ((rs_fl & VKRS_SPV_PIXEL) && !(rs_fl & VKRS_SPV_TEX) && atomic_fetch_add(&vka_rs_sh[2], 1) < 16)
+                VLOG("res scale: %s shader %016llx fetches from or sizes an image by pixel with no scale helper (a texture array, a pool read or a shape the translator does not scale): a scaled image it reads that way is read at the texture's coordinates",
+                     stage_name(s->e->stage), (unsigned long long)s->key);
+        }
+        if (m && !why && need_img_scan && !raw) {
+            size_t nb = 0; char e3[96]; uint32_t *w = vka_shlib_spirv(L, m, &nb, e3, sizeof e3);
+            if (w) { nd_decl = vkid_spv_scan(w, nb / 4, &s->idecl); free(w); }
+        }
+        if (m && !why && nd_decl && s->idecl_views) {
+            uint64_t k = atomic_fetch_add(&g_idecl, 1) + 1;   // PEANUTS: which games it changes: the count at 1, 2, 4, 8, ...
+            if (k == 1 || !(k & (k - 1))) VLOG("shader images in their declared format: %llu shaders declare one (this one %016llx, %d image%s; DM_VK_IMG_DECL=0 off)",
+                                               (unsigned long long)k, (unsigned long long)key, nd_decl, nd_decl == 1 ? "" : "s");
         }
         if (!why && e->stage == DMSH_VK_STAGE_GS && VKA_ENV("DM_VK_GS_CLAIM", 1)) {   // memory writes: made once per primitive (vka_spv_gs_claim)
             char e2[256] = ""; s->gs_fx = gs_words(s, NULL, NULL, e2, sizeof e2);
@@ -1218,9 +1230,12 @@ static void pr_put(uint64_t s, const vka_progsh *ps) {
     prent *e = pr_find(s); if (e) { e->ps = *ps; return; }
     if (2 * (g_prn + 1) > g_prcap) {
         size_t nc = g_prcap ? 2 * g_prcap : 1024; prent *n = calloc(nc, sizeof *n);
-        for (size_t i = 0; i < g_prcap; i++) if (g_pr[i].serial && g_pr[i].serial != ~0ull) { size_t j = hslot(g_pr[i].serial, nc); while (n[j].serial) j = (j + 1) & (nc - 1); n[j] = g_pr[i]; }
-        free(g_pr); g_pr = n; g_prcap = nc; size_t live = 0; for (size_t i = 0; i < nc; i++) live += n[i].serial != 0; g_prn = live;
+        if (n) {
+            for (size_t i = 0; i < g_prcap; i++) if (g_pr[i].serial && g_pr[i].serial != ~0ull) { size_t j = hslot(g_pr[i].serial, nc); while (n[j].serial) j = (j + 1) & (nc - 1); n[j] = g_pr[i]; }
+            free(g_pr); g_pr = n; g_prcap = nc; size_t live = 0; for (size_t i = 0; i < nc; i++) live += n[i].serial != 0; g_prn = live;
+        }
     }
+    if (!g_prcap || g_prn >= g_prcap) return;
     size_t j = hslot(s, g_prcap); while (g_pr[j].serial && g_pr[j].serial != ~0ull) j = (j + 1) & (g_prcap - 1);
     if (!g_pr[j].serial) g_prn++;
     g_pr[j] = (prent){s, *ps};
