@@ -20,3 +20,4 @@
 ## Picked from `android-native/peanuts-engine` (`2026-12-20`)
 - **Group A — Vulkan / NVN / Audio Perf (12):** `6ef94379`, `39d91036`, `fd4dbf74`, `6c229a4f`, `8ece7731`, `50586adf`, `1cc4949b`, `9759ee4f`, `0c0225c1`, `dba33c85`, `aad690e2`, `ff94aaa1`
 - **Group B — OOM Guards, GPU Floor/ADPF, `profile_rt` Overrides & Direct Import (7):** `83b62b2a`, `0baddc3f`, `c3bc4565`, `fefdb0fc`, `baca544e`, `25d3c544`, `d9daad62`
+- **Runtime Hardening Bundle (1):** `5b79e571` (12 upstream runtime PRs, excluding `docs/UPSTREAM_SYNC.md`)
