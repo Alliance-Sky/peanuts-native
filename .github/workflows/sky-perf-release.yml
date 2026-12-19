@@ -1,0 +1,208 @@
+# Builds the full signed Peanuts Dev release APK (arm64-v8a) from sky-perf
+# with the native on-device packer stage and all bundled game profiles.
+name: sky-perf-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version name (defaults to peanuts/VERSION, e.g. 0.2.2.1)'
+        required: false
+        default: ''
+      tag:
+        description: 'Release tag (defaults to sky-perf-v<version>-<run_number>)'
+        required: false
+        default: ''
+      create_release:
+        description: 'Publish GitHub Release on sky-perf'
+        type: boolean
+        default: true
+      prerelease:
+        description: 'Mark GitHub Release as pre-release'
+        type: boolean
+        default: false
+  push:
+    tags:
+      - 'sky-perf-*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sky-perf-release-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release-apk:
+    name: Build & Release Peanuts Dev APK (arm64-v8a)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout sky-perf
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version and release tag
+        id: meta
+        run: |
+          VER="${{ github.event.inputs.version }}"
+          if [ -z "$VER" ]; then
+            VER="$(tr -d '[:space:]' < peanuts/VERSION)"
+          fi
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG="${GITHUB_REF_NAME}"
+            DO_RELEASE="true"
+          else
+            TAG="${{ github.event.inputs.tag }}"
+            [ -n "$TAG" ] || TAG="sky-perf-v${VER}-${{ github.run_number }}"
+            DO_RELEASE="${{ github.event.inputs.create_release }}"
+          fi
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "do_release=$DO_RELEASE" >> "$GITHUB_OUTPUT"
+          echo "Building Peanuts Dev v${VER} (tag: ${TAG}, release: ${DO_RELEASE})"
+
+      - name: Verify signing secrets are configured
+        env:
+          STORE_B64: ${{ secrets.NX_SIGN_STORE_B64 }}
+          SIGN_ALIAS: ${{ secrets.NX_SIGN_ALIAS }}
+          SIGN_PASS: ${{ secrets.NX_SIGN_PASS }}
+        run: |
+          if [ -z "$STORE_B64" ] || [ -z "$SIGN_ALIAS" ] || [ -z "$SIGN_PASS" ]; then
+            echo "::error::Missing signing secrets: set NX_SIGN_STORE_B64, NX_SIGN_ALIAS, and NX_SIGN_PASS"
+            exit 1
+          fi
+
+      - name: Install system build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq zsh ninja-build cmake curl perl zip unzip
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+          cache: pip
+          cache-dependency-path: .github/requirements/lint.txt
+
+      - name: Install Python dependencies (includes fonttools for nintendo_ext.ttf)
+        run: python -m pip install -r .github/requirements/lint.txt
+
+      - name: Install Android SDK components and NDK 28.2.13676358
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-36" \
+            "build-tools;35.0.0" \
+            "cmake;3.22.1" \
+            "ndk;28.2.13676358"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$SDK/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          printf 'sdk.dir=%s\n' "$SDK" > android/app/local.properties
+
+      - name: Restore cached on-device packer stage
+        id: pack-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/pack-stage/stage
+          key: sky-perf-pack-stage-v1-${{ hashFiles('android/ondevice/build.sh', 'peanuts/scripts/ondevice-stage.sh', 'dm/peanuts/pack_worker/**', 'dm/gfx/tools/dmsh_xlate_android/**', 'dm/third_party/zstd-zbic/**', 'dm/third_party/ooz/**', 'dm/gfx/tools/vk_android_spv_native/**', 'dm/tools/rwspin_native/**') }}
+
+      - name: Build on-device packer stage
+        if: steps.pack-cache.outputs.cache-hit != 'true'
+        run: |
+          zsh peanuts/scripts/ondevice-stage.sh "$RUNNER_TEMP/pack-stage" all
+
+      - name: Decode release keystore
+        env:
+          STORE_B64: ${{ secrets.NX_SIGN_STORE_B64 }}
+        run: |
+          printf '%s' "$STORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          chmod 600 "$RUNNER_TEMP/release.jks"
+
+      - name: Build signed Peanuts Dev release APK
+        working-directory: android/app
+        env:
+          NX_SIGN_STORE: ${{ runner.temp }}/release.jks
+          NX_SIGN_ALIAS: ${{ secrets.NX_SIGN_ALIAS }}
+          NX_SIGN_PASS: ${{ secrets.NX_SIGN_PASS }}
+        run: |
+          chmod +x gradlew
+          ./gradlew apk \
+            -PnxApp=peanuts \
+            -PnxRelease=true \
+            -PnxAppId=peanutsdev \
+            -PnxLabel="Peanuts Dev" \
+            -PnxVersion="${{ steps.meta.outputs.version }}" \
+            -PnxKits=bundled \
+            -PnxRequireSeeds=false \
+            -PnxPackStage="$RUNNER_TEMP/pack-stage/stage" \
+            --no-daemon
+
+      - name: Clean up release keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks"
+
+      - name: Verify APK signature, layout, and checksum
+        run: |
+          mkdir -p out-apk
+          SRC="android/app/out/peanuts-native-${{ steps.meta.outputs.version }}.apk"
+          DST="out-apk/peanuts-dev-${{ steps.meta.outputs.version }}.apk"
+          cp "$SRC" "$DST"
+          python3 peanuts/scripts/check-apk-holes.py "$DST"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$DST"
+          (cd out-apk && sha256sum "$(basename "$DST")" > "$(basename "$DST").sha256")
+          ls -lh out-apk/
+
+      - name: Upload Peanuts Dev APK artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: peanuts-dev-${{ steps.meta.outputs.version }}
+          path: out-apk/
+          retention-days: 30
+
+      - name: Publish GitHub Release on sky-perf
+        if: steps.meta.outputs.do_release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          VER="${{ steps.meta.outputs.version }}"
+          APK="out-apk/peanuts-dev-${VER}.apk"
+          SHA="out-apk/peanuts-dev-${VER}.apk.sha256"
+          PRE_FLAG=""
+          if [ "${{ github.event.inputs.prerelease }}" = "true" ]; then
+            PRE_FLAG="--prerelease"
+          fi
+          NOTES="Peanuts Dev release build from \`sky-perf\` (\`${GITHUB_SHA:0:8}\`).
+
+          - **App name:** Peanuts Dev
+          - **Package ID:** \`dev.nxnative.android.peanutsdev\`
+          - **Base:** Peanuts Native \`${VER}\` + \`sky-perf\` native optimizations
+          - **Signing:** Release-signed (supports in-place updates without uninstalling)"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" "$SHA" --clobber
+          else
+            gh release create "$TAG" "$APK" "$SHA" \
+              --target "$GITHUB_SHA" \
+              --title "Peanuts Dev ${VER} (${TAG})" \
+              --notes "$NOTES" \
+              $PRE_FLAG
+          fi
