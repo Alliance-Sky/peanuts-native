@@ -1042,9 +1042,11 @@ void dm_cheats_present(void) {
 
 // The fixed ~60 Hz passes when the game is not presenting (window minimized, graphics suspended or before the first
 // present): a stopped game still changes under its cheats, as on hardware where the cheat process keeps running
+__attribute__((weak)) int dm_guest_suspended(void) { return 0; }   // hle_os.c's; standalone unit tests link this file without it
 static void *cheat_tick_thread(void *arg) {
     (void)arg;
     for (;;) {
+        if (dm_guest_suspended()) { usleep(100000); continue; }   // app suspended: guest CPU stands still, avoid 60 Hz wakeups
         usleep(16667);   // ~60 Hz
         if (now_ns() - atomic_load(&g_present_ns) < 250000000ull) continue;   // presenting again: the hook applies
         cheats_pass();

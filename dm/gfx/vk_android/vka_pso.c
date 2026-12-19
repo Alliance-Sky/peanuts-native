@@ -1141,6 +1141,31 @@ void vka_pso_retire(uint64_t fence) {
 }
 static _Atomic uint64_t g_opt_waiting;   // PEANUTS: _Atomic so pf_main yields to opt_main
 static _Atomic int g_as_depth;   // PEANUTS: the asynchronous queue's depth (defined with the queue, below), for opt_main
+static pthread_mutex_t g_as_idle_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_as_idle_cv = PTHREAD_COND_INITIALIZER;
+static inline void as_depth_dec(void) {
+    if (atomic_fetch_sub(&g_as_depth, 1) == 1) {
+        pthread_mutex_lock(&g_as_idle_mu);
+        pthread_cond_broadcast(&g_as_idle_cv);
+        pthread_mutex_unlock(&g_as_idle_mu);
+    }
+}
+static void as_wait_idle(int respect_counting) {
+    if (atomic_load_explicit(&g_as_depth, memory_order_acquire) <= 0 ||
+        (respect_counting && atomic_load_explicit(&g_pw_counting, memory_order_acquire))) return;
+    pthread_mutex_lock(&g_as_idle_mu);
+    while (atomic_load(&g_as_depth) > 0 && !(respect_counting && atomic_load(&g_pw_counting))) {
+        if (atomic_load_explicit(&g_pso_paused, memory_order_relaxed)) {
+            pthread_mutex_unlock(&g_as_idle_mu);
+            pause_point();
+            pthread_mutex_lock(&g_as_idle_mu);
+            continue;
+        }
+        pthread_cond_wait(&g_as_idle_cv, &g_as_idle_mu);
+    }
+    pthread_mutex_unlock(&g_as_idle_mu);
+    pause_point();
+}
 static void *opt_main(void *a) {
     (void)a; pthread_setname_np(pthread_self(), "vk-psopt"); vka_fp_host("vk-psopt");
     // Under the game's threads, as the prewarm and asynchronous threads: nothing waits for an optimized pipeline (its linked one draws meanwhile). Before 2026-11-10 it kept
@@ -1155,7 +1180,15 @@ static void *opt_main(void *a) {
         while (!g_opt_head) pthread_cond_wait(&g_opt_cv, &g_opt_mu);
         pthread_mutex_unlock(&g_opt_mu);
         if (boot_until) { while (now_ns() < boot_until) { usleep(500000); pause_point(); } boot_until = 0; }
-        while (atomic_load(&g_as_depth) > 0) { usleep(2000); pause_point(); }   // PEANUTS: not while a draw waits for its pipeline (Turnip compiles one at a time)
+        as_wait_idle(0);   // PEANUTS: not while a draw waits for its pipeline (Turnip compiles one at a time)
+        { static _Atomic int th_hold;
+          for (;;) {
+              int ts = vka_thermal_status(); float hr = vka_thermal_headroom();
+              if (ts >= 2 || hr >= 0.75f) atomic_store_explicit(&th_hold, 1, memory_order_relaxed);
+              else if (atomic_load_explicit(&th_hold, memory_order_relaxed) && ts < 2 && !(hr >= 0.70f)) atomic_store_explicit(&th_hold, 0, memory_order_relaxed);
+              if (!atomic_load_explicit(&th_hold, memory_order_relaxed)) break;
+              usleep(1000000); pause_point(); as_wait_idle(0);
+          } }   // PEANUTS: hold speculative GPL optimization at high thermals/headroom (linked pipeline draws meanwhile)
         pthread_mutex_lock(&g_opt_mu);
         if (!g_opt_head) { pthread_mutex_unlock(&g_opt_mu); continue; }
         opt_job **best_pp = &g_opt_head;
@@ -1646,6 +1679,7 @@ static void *pw_main(void *a) {
         if (g_sw_only && mem_mb) { uint64_t av = mem_avail_mb(); if (av && av < mem_mb) { static _Atomic int once; if (!atomic_exchange(&once, 1)) VLOG("Smoother next start: the prewarm stopped at %llu MB available (DM_VK_PREWARM_MEM_MB=%u): this driver holds memory for each pipeline", (unsigned long long)av, mem_mb); break; } }   // PEANUTS: on a driver that does not prewarm, every thread stops (before the wait below, which would wait for a thread that stopped)
         if (me > 0 && mem_mb && !g_sw_only) { uint64_t t0 = 0, av; while (!atomic_load(&g_pp_skip) && (av = mem_avail_mb()) && av < mem_mb && nm < limit && atomic_load(&g_pw_next) < limit - nm) { if (!t0) t0 = now_ns(); usleep(250000); pause_point(); }   // PEANUTS: !g_sw_only
                                 if (t0) atomic_fetch_add(&g_pw_memwait_ns, now_ns() - t0); }
+        if (me > 0 && !g_sw_only) { while (!atomic_load(&g_pp_skip) && nm < limit && atomic_load(&g_pw_next) < limit - nm && (vka_thermal_status() >= 2 || vka_thermal_headroom() >= 0.80f)) { usleep(250000); pause_point(); } }
         if (g_sw_tf_n && !atomic_load(&g_pp_skip)) { uint32_t t = atomic_fetch_add(&g_sw_tf_next, 1); if (t < g_sw_tf_n) { if (!vka_pwq_worker_enter(&g_pw_quiesce, &g_pp_skip)) break; sw_tf_make(t); vka_pwq_worker_leave(&g_pw_quiesce); continue; } }   // PEANUTS: Smoother next start's capture pipelines first (sw_tf_make)
         uint32_t i = me == 0 ? atomic_fetch_add(&g_pw_next_mesh, 1) : nm;   // the mesh thread: the next mesh record while there is one
         if (i >= nm) { uint32_t q = atomic_fetch_add(&g_pw_next, 1); i = nm + q; }
@@ -1681,7 +1715,7 @@ static void *pw_main(void *a) {
         if (!bad) {   // through the gate after the frame's compiles (gate_enter), then held while another build of this shader runs (gate_hold)
             const vka_shader *pre = r.kind == VKA_PW_CS ? sh[5] : r.kind == VKA_PW_MESH ? sh[7] : sh[0];
             uint64_t key = pre ? pre->key : 0;
-            while (atomic_load(&g_as_depth) > 0 && !atomic_load(&g_pw_counting)) { usleep(2000); pause_point(); }   // PEANUTS: while the game runs, not while a draw waits for its pipeline (as pf_main, opt_main)
+            as_wait_idle(1);   // PEANUTS: while the game runs, not while a draw waits for its pipeline (as pf_main, opt_main)
             tok = gate_enter(0, gate_heavy(pre, r.kind == VKA_PW_CS ? NULL : sh[1]));
             atomic_fetch_add(&g_pw_heavywait_ns, gate_hold(tok, key));
         }
@@ -1870,7 +1904,7 @@ static void *cw_main(void *a) {
         uint64_t av; while (mem_mb && (av = mem_avail_mb()) && av < mem_mb / 2) { usleep(250000); pause_point(); }   // (half the prewarm's threshold: one thread)
         vka_shader *s7[VKA_NSTAGE] = {0}; s7[5] = it[i].sh; vka_layout lay;
         if (!vka_layout_of(s7, 1, &lay)) { bad++; continue; }
-        while (atomic_load(&g_as_depth) > 0) { usleep(2000); pause_point(); }   // PEANUTS: not while a draw or dispatch waits for its pipeline (as pf_main, opt_main)
+        as_wait_idle(0);   // PEANUTS: not while a draw or dispatch waits for its pipeline (as pf_main, opt_main)
         int tok = gate_enter(0, 0); gate_hold(tok, it[i].sh->key);
         int mk = 0; uint64_t tb = now_ns(); cs_obtain(it[i].sh, &lay, 1, &mk, 0, 0, 0, 0, 0, 0);   // PEANUTS: fmask / h4mask / h2mask (vka_spv_img_floatize)
         gate_leave(tok);
@@ -1912,7 +1946,7 @@ static void *as_main(void *a) {
         uint64_t key = pre ? pre->key : (j->sh[1] ? j->sh[1]->key : 0);
         pthread_mutex_lock(&g_mu); j->g->tid = gettid(); pthread_mutex_unlock(&g_mu);   // PEANUTS: a draw that is not skipped may wait for this build and raise this thread (vka_gfx_pipeline_now)
         if (!j->cs && gfx_fetch_link(j->g, j->len, j->sh, &j->lay, &j->k, j->t0)) {   // PEANUTS: its parts came into the cache while it was queued: linked without the gate
-            atomic_fetch_sub(&g_as_depth, 1); atomic_fetch_add(&g_as_made, 1); atomic_fetch_add(&g_as_fetched, 1); free(j); continue;
+            as_depth_dec(); atomic_fetch_add(&g_as_made, 1); atomic_fetch_add(&g_as_fetched, 1); free(j); continue;
         }
         int tok = gate_enter(1, gate_heavy(pre, j->cs ? NULL : j->sh[1]));   // the frame's: its draws (dispatches) are skipped until it is made, so it goes before the speculative ones
         gate_hold(tok, key);
@@ -1927,7 +1961,7 @@ static void *as_main(void *a) {
         if (oldest) { g_as_credit -= (int64_t)(t1 - t0); g_as_old_n++; g_as_lat_old_ns += lat; } else { g_as_credit += (int64_t)(t1 - t0); g_as_cheap_n++; g_as_lat_cheap_ns += lat; }
         if (g_as_credit > (int64_t)VKPG_FAIR_NS) g_as_credit = (int64_t)VKPG_FAIR_NS;   // (cheap time saved up while nothing was old does not buy a run of oldest picks later)
         pthread_mutex_unlock(&g_as_mu);
-        atomic_fetch_add(&g_as_ns, t1 - t0); atomic_fetch_add(&g_as_made, 1); atomic_fetch_sub(&g_as_depth, 1);
+        atomic_fetch_add(&g_as_ns, t1 - t0); atomic_fetch_add(&g_as_made, 1); as_depth_dec();
         free(j);
     }
     return NULL;
@@ -2335,6 +2369,7 @@ static void *pp_main(void *a) {
     int me = (int)(intptr_t)a; char nm[16]; snprintf(nm, sizeof nm, "vk-psoprep%d", me); pthread_setname_np(pthread_self(), nm); setpriority(PRIO_PROCESS, 0, 10); vka_fp_host("vk-psoprep");
     pso_bg_affinity(0);
     for (;;) {
+        while (me > 0 && atomic_load(&g_pp_next) < g_pp_total && !atomic_load(&g_pp_skip) && !atomic_load(&g_pg_lowmem) && (vka_thermal_status() >= 2 || vka_thermal_headroom() >= 0.75f)) usleep(250000);
         uint32_t i = atomic_fetch_add(&g_pp_next, 1);
         if (i < g_pp_total && !atomic_load(&g_pp_skip) && !atomic_load(&g_pg_lowmem) && vkpg_low_mem(mem_avail_mb(), g_pg_floor)) {
             if (!atomic_exchange(&g_pg_lowmem, 1)) VLOG("preparing shaders: MemAvailable %llu MiB, under %llu MiB (DM_VK_PSO_PREP_MIN_AVAIL_MB): stopped before program %u; the rest is prepared at the next start", (unsigned long long)mem_avail_mb(), (unsigned long long)g_pg_floor, i);
@@ -2369,7 +2404,7 @@ static void pp_prepare(void) {
     g_pp_total = (uint32_t)(g_npairs - g_pp_base_pairs) + (uint32_t)(g_nlearn - g_pp_base_learn);
     if (!g_pp_total) return;
     pg_open();
-    int nt = VKA_ENV("DM_VK_PSO_PREP_THREADS", 4); nt = nt < 1 ? 1 : nt > PP_MAXT ? PP_MAXT : nt;
+    int nt = VKA_ENV("DM_VK_PSO_PREP_THREADS", 2); nt = nt < 1 ? 1 : nt > PP_MAXT ? PP_MAXT : nt;
     uint64_t t0 = now_ns(), last = t0;
     VLOG("preparing shaders: the shader parts of %u programs (%u of the profile, %u set by the game in earlier runs) on %d threads, before the game starts", g_pp_total,
          (unsigned)(g_npairs - g_pp_base_pairs), (unsigned)(g_nlearn - g_pp_base_learn), nt);
@@ -2480,6 +2515,14 @@ static void *pf_main(void *a) {
             usleep(5000);
             pause_point();
         }
+        { static _Atomic int th_hold;
+          for (;;) {
+              int ts = vka_thermal_status(); float hr = vka_thermal_headroom();
+              if (ts >= 2 || hr >= 0.75f) atomic_store_explicit(&th_hold, 1, memory_order_relaxed);
+              else if (atomic_load_explicit(&th_hold, memory_order_relaxed) && ts < 2 && !(hr >= 0.70f)) atomic_store_explicit(&th_hold, 0, memory_order_relaxed);
+              if (!atomic_load_explicit(&th_hold, memory_order_relaxed)) break;
+              pf_drain(); usleep(1000000); pause_point();
+          } }   // PEANUTS: defer speculative prefetch at high thermals/headroom while keeping queue drained & g_learn updated
         pf_drain();
         lrec rec; int have = 0; uint32_t at = atomic_load(&g_learn_done);
         pthread_mutex_lock(&g_pl_mu);
@@ -2762,7 +2805,7 @@ VkPipeline vka_gfx_pipeline_now(vka_shader *const sh[VKA_NSTAGE], int why, long 
     as_job *j = *pp;
     if (j) { *pp = j->next; if (g_as_tail == &j->next) g_as_tail = pp; }
     pthread_mutex_unlock(&g_as_mu);
-    if (j) { atomic_fetch_sub(&g_as_depth, 1); gfx_build(g, j->len, j->sh, &j->lay, &j->k, 0, 0, j->t0); free(j); }
+    if (j) { as_depth_dec(); gfx_build(g, j->len, j->sh, &j->lay, &j->k, 0, 0, j->t0); free(j); }
     else {
         pthread_mutex_lock(&g_mu);
         if (g->busy) {
@@ -2822,7 +2865,7 @@ static void *cq_main(void *a) {
         setpriority(PRIO_PROCESS, 0, 10);
         uint64_t t1 = now_ns(), lat = t1 - j->t0, cur = atomic_load(&g_as_lat_max_ns);
         while (lat > cur && !atomic_compare_exchange_weak(&g_as_lat_max_ns, &cur, lat)) {}
-        atomic_fetch_add(&g_as_ns, t1 - t0); atomic_fetch_add(&g_as_made, 1); atomic_fetch_sub(&g_as_depth, 1);
+        atomic_fetch_add(&g_as_ns, t1 - t0); atomic_fetch_add(&g_as_made, 1); as_depth_dec();
         free(j);
     }
     return NULL;
