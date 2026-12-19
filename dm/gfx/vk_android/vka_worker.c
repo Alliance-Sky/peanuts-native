@@ -373,7 +373,26 @@ static void push(const job_t *j) {
 
 // Syncs fenced inside the submission's command lists (OP_FENCE_SYNC), given the submission's fence now: the lists are walked as exec walks them (jumps, calls). On the
 // way, each WAIT_SYNC record's sync as it stands at that point (a fence earlier in the same submission included): what the replay's wait looks at (vka_qsched.h qs_wait_sync)
+enum { SYNCFREE_N = 16384 };
+static _Atomic uintptr_t g_syncfree[SYNCFREE_N];
+static inline uint32_t syncfree_slot(uintptr_t k) {
+    uint64_t x = (uint64_t)k >> 3;
+    x ^= x >> 33; x *= 0xff51afd7ed558ccdULL; x ^= x >> 33;
+    return (uint32_t)(x & (SYNCFREE_N - 1));
+}
+void mtl_cmd_sync_note(const uint8_t *begin, int has_sync) {
+    uintptr_t k = (uintptr_t)begin;
+    if (!k) return;
+    uint32_t s = syncfree_slot(k);
+    if (!has_sync) atomic_store_explicit(&g_syncfree[s], k, memory_order_release);
+    else { uintptr_t exp = k; atomic_compare_exchange_strong_explicit(&g_syncfree[s], &exp, (uintptr_t)0, memory_order_acq_rel, memory_order_relaxed); }
+}
+static inline int syncfree_has(const uint8_t *p) {
+    uintptr_t k = (uintptr_t)p;
+    return k && atomic_load_explicit(&g_syncfree[syncfree_slot(k)], memory_order_acquire) == k;
+}
 static void fence_syncs(const uint8_t *p, uint64_t fence, int depth, job_t *j, int *cap) {
+    if (syncfree_has(p)) return;
     for (;;) {
         op_hdr h; memcpy(&h, p, sizeof h);
         const void *a = p + 8;
