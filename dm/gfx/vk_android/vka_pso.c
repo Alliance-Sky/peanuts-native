@@ -2386,6 +2386,7 @@ static void *pp_main(void *a) {
         if (pm) atomic_fetch_add(&g_pp_made, 1); else atomic_fetch_add(&g_pp_none, 1);
         uint64_t dpp = now_ns() - t0; if (pm && dpp < 3000000ull) atomic_fetch_add(&g_pp_quick, 1);   // PEANUTS: under 3 ms: found in the driver's cache (a kept cache walked again)
         atomic_fetch_add(&g_pp_ns, dpp);
+        if (me == 0 && pm && dpp >= 10000000ull && !atomic_load(&g_pp_skip) && !atomic_load(&g_pg_lowmem) && (vka_thermal_status() >= 2 || vka_thermal_headroom() >= 0.75f)) usleep(10000);   // PEANUTS: brief cool-down on heavy compiles when hot
         atomic_fetch_add(&g_pw_processed, 1);
     }
     return NULL;
