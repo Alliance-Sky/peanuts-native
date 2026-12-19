@@ -1710,12 +1710,16 @@ static int tex_peek_any(void) {
 }
 static int g_class_nlog;
 static void class_note(const vka_shader *sh, int st, const vka_res *r, int tid, int storage) {
-    static uint64_t seen[4096];
+    static uint64_t seen[4096]; static unsigned nseen;
     if (g_class_nlog >= 64) return;   // PEANUTS(upstream-candidate)
     int want = r->dim & DMSH_VK_DIM_SINT ? 2 : r->dim & DMSH_VK_DIM_UINT ? 1 : 0;
     uint64_t h = (sh->key ^ (uint64_t)st << 56 ^ (uint64_t)r->binding << 40 ^ (uint64_t)want << 38) | 1;
     uint32_t s = (uint32_t)(h * 0x9e3779b97f4a7c15ull >> 52);
     for (uint32_t n = 0; n < 4096; n++, s = (s + 1) & 4095) { if (seen[s] == h) return; if (!seen[s]) break; }
+    // The table only serves the log line below, so the search ends for good once it is three quarters full. Without an end, a game with more (shader, binding) pairs than
+    // slots filled it after some minutes, and every texture of a new pair then walked all 4,096 slots at each draw (Tears of the Kingdom after 11
+    // minutes over several areas: 60.5 -> 58.5-59.2 fps in the same place, 9.7 % of the recording thread on one load of the search)
+    if (++nseen > 3072) { g_class_nlog = 64; VLOG("class: %u shader bindings looked at, no more are", nseen); return; }
     seen[s] = h;
     int have = vka_tex_id_class_rec(tid);
     if (have == want) return;
@@ -4444,12 +4448,19 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
     // DM_VK_DISPATCH_LOG=1: one line per dispatch (its index in the submission's run of dispatches since the last log reset, key, groups, workgroup, shared memory, flags);
     // DM_VK_DISPATCH_SKIP=<from>[,<to>]: dispatches from..to (default: to the end) are recorded without their vkCmdDispatch, to find the one that writes a wrong picture
     uint64_t vka_frame(void); static unsigned long long nd; static uint64_t fr = ~0ull; static int lg; if (vka_frame() != fr) { fr = vka_frame(); lg = (int)VKA_ENV("DM_VK_DISPATCH_LOG", 0); nd = 0; }
-    unsigned long long di = nd++; const char *sk = getenv("DM_VK_DISPATCH_SKIP"); int skip = 0;
+    unsigned long long di = nd++; int skip = 0;
+    // Remember only that both diagnostics are absent. A live switch change invalidates that answer, and no getenv pointer survives the dispatch.
+    static _Atomic uint32_t empty_gen;
+    uint32_t gen = atomic_load_explicit(&vka_env_gen, memory_order_relaxed);
+    const char *sk = NULL, *sks = NULL;
+    if (atomic_load_explicit(&empty_gen, memory_order_relaxed) != gen) {
+        sk = getenv("DM_VK_DISPATCH_SKIP"); sks = getenv("DM_VK_DISPATCH_SKIP_KEY");
+        if (!sk && !sks) atomic_store_explicit(&empty_gen, gen, memory_order_relaxed);
+    }
     if (sk && *sk) { char *e; unsigned long long a = strtoull(sk, &e, 10), b = *e == ',' ? strtoull(e + 1, NULL, 10) : ~0ull; skip = di >= a && di <= b; }
     if (!skip && VKA_ENV("DM_VK_SKIP_NDVE", 1) && vka_is_ndve_key(sh[5]->key)) skip = 1;
     if (!skip && bisect_drop(sh)) skip = 1;
     // DM_VK_DISPATCH_SKIP_KEY=<hex key>[,…]: the dispatches of those compute shaders are recorded without their vkCmdDispatch (by shader instead of by index)
-    const char *sks = getenv("DM_VK_DISPATCH_SKIP_KEY");
     for (const char *p = sks; !skip && p && *p;) { char *e; unsigned long long k = strtoull(p, &e, 16); if (e == p) break; skip = k == sh[5]->key; p = *e == ',' ? e + 1 : e; }
     if (lg) VLOG("dispatch %llu: %016llx groups %d,%d,%d%s local %u,%u,%u shared %u flags %#x%s", di, (unsigned long long)sh[5]->key, dp->x, dp->y, dp->z, dp->ind ? " (indirect)" : "",
                  sh[5]->e->local[0], sh[5]->e->local[1], sh[5]->e->local[2], sh[5]->e->shared, sh[5]->e->flags, skip ? " SKIPPED" : "");
