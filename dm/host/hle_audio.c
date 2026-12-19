@@ -180,7 +180,9 @@ static void *aa_feeder(void *p) {
             uint32_t n = o->target - fill; if (n > FEED_CHUNK) n = FEED_CHUNK;
             n = (uint32_t)(pull_device_x(a, (uint8_t *)tmp, (uint64_t)n * 2 * o->ch, 0) / (2u * o->ch));   // what the game has queued, no silence
             if (!n) { usleep(1500); continue; }
-            for (uint32_t i = 0; i < n; i++) memcpy(o->ring + (size_t)((rt + i) & (FEED_RING - 1)) * o->ch, tmp + (size_t)i * o->ch, 2u * o->ch);
+            uint32_t pos = rt & (FEED_RING - 1), first = FEED_RING - pos; if (first > n) first = n;
+            memcpy(o->ring + (size_t)pos * o->ch, tmp, (size_t)first * 2u * o->ch);
+            if (n > first) memcpy(o->ring, tmp + (size_t)first * o->ch, (size_t)(n - first) * 2u * o->ch);
             atomic_store_explicit(&o->rt, rt + n, memory_order_release);
             if (fill + n < o->target) { usleep(500); continue; }   // the queue gave less than asked: look again soon
         }
@@ -205,7 +207,9 @@ static void aa_take(struct aa_out *o, uint8_t *dst, uint64_t frames) {
     if (!o->fon) { pull_device(a, dst, frames * 2 * o->ch); return; }
     uint32_t rh = atomic_load_explicit(&o->rh, memory_order_relaxed), rt = atomic_load_explicit(&o->rt, memory_order_acquire), n = rt - rh;
     if (n > frames) n = (uint32_t)frames;
-    for (uint32_t i = 0; i < n; i++) memcpy(dst + (size_t)i * 2 * o->ch, o->ring + (size_t)((rh + i) & (FEED_RING - 1)) * o->ch, 2u * o->ch);
+    uint32_t pos = rh & (FEED_RING - 1), first = FEED_RING - pos; if (first > n) first = n;
+    memcpy(dst, o->ring + (size_t)pos * o->ch, (size_t)first * 2u * o->ch);
+    if (n > first) memcpy(dst + (size_t)first * 2u * o->ch, o->ring, (size_t)(n - first) * 2u * o->ch);
     atomic_store_explicit(&o->rh, rh + n, memory_order_release);
     if (n < frames) {
         memset(dst + (size_t)n * 2 * o->ch, 0, (size_t)(frames - n) * 2 * o->ch);
