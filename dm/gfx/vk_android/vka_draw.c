@@ -1274,7 +1274,7 @@ static int ubo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
         mi = vka_ub_memo_put(&UB.q, addr, sz, oth); UB.m_span[mi] = s; UB.q.m[mi].clean = clean;
         *bi = (VkDescriptorBufferInfo){s.buf, s.off, sz}; return 1;
     }
-    if (run && !(o % V.ub_align) && !(addr % V.ub_align)) { g_ubs_place++; *bi = (VkDescriptorBufferInfo){b, o, run}; return 1; }
+    if (run && (V.ub_align <= 1 || ((V.ub_align & (V.ub_align - 1)) == 0 ? !((o | addr) & (V.ub_align - 1)) : !(o % V.ub_align) && !(addr % V.ub_align)))) { g_ubs_place++; *bi = (VkDescriptorBufferInfo){b, o, run}; return 1; }
     g_ubs_copy++;   // PEANUTS: DM_VK_UB_STATS
     vka_span s; if (!vka_scratch(size, V.ub_align, &s)) return 0;
     if (!cpu_read(addr, s.ptr, size)) { memset(s.ptr, 0, size); VRED_ONCE("uniform buffer at %#llx is not readable: it reads zeros", (unsigned long long)addr); }
@@ -2449,27 +2449,34 @@ static void rs_fetch_fix(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) 
 }
 // PEANUTS end
 // Images first used by a draw (from the walk, walk_all), or remade with storage use (vka_tex.c img_storage_upgrade): dry = only whether there is one
-static int make_images(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], int dry) {
-    int any = 0, tbuf_gw = g_wk.st_img ? vka_tex_gw_tbuf_pending(0, UINT64_MAX) : 0;   // PEANUTS: (d is read: the tables below)
+static int make_images(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], int dry, int *not_in_fb) {
+    int any = 0, nif = 1, tbuf_gw = g_wk.st_img ? vka_tex_gw_tbuf_pending(0, UINT64_MAX) : 0;   // PEANUTS: (d is read: the tables below)
     for (int st = 0; st < VKA_NSTAGE; st++) {
         if (!sh[st]) continue;
         const vka_res *r = g_wk.r[st];
+        if ((g_wk.st_tex & (1u << st)) && !(g_wk.st_img & (1u << st))) nif = 0;
         // PEANUTS begin: single-pass image preparation over stage bindings
         if (g_wk.st_img & (1u << st))
         for (int i = 0; i < g_wk.n[st]; i++) {
-            if ((r[i].what != VKA_R_TEX && r[i].what != VKA_R_IMG) || !r[i].tid || r[i].desc == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER || r[i].desc == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER) continue;
+            if (r[i].what == VKA_R_TBUF && r[i].tid) { nif = 0; continue; }
+            if ((r[i].what != VKA_R_TEX && r[i].what != VKA_R_IMG) || !r[i].tid) continue;
+            if (r[i].desc == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER || r[i].desc == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER) { if (r[i].what == VKA_R_TEX) nif = 0; continue; }
+            int ok_nif = 0;
             if (tbuf_gw && r[i].desc != VK_DESCRIPTOR_TYPE_STORAGE_IMAGE && vka_tex_id_is_buffer(r[i].tid) && tbuf_img_gpu(r[i].tid, r[i].dim)) {   // PEANUTS(upstream-candidate)
-                if (r[i].what == VKA_R_TEX && tbuf_img_make(r[i].tid, r[i].dim, dry)) { any = 1; if (dry) return 1; }
-            } else if (vka_tex_id_pending_rec(r[i].tid, r[i].dim) || (r[i].what == VKA_R_IMG && vka_tex_id_storage_pending(r[i].tid))) {
-                any = 1; if (dry) return 1;
+                if (r[i].what == VKA_R_TEX) { nif = 0; if (tbuf_img_make(r[i].tid, r[i].dim, dry)) { any = 1; if (dry) { if (not_in_fb) *not_in_fb = 0; return 1; } } }
+            } else if (vka_tex_id_pending_rec_fb(r[i].tid, r[i].dim, &ok_nif) || (r[i].what == VKA_R_IMG && vka_tex_id_storage_pending(r[i].tid))) {
+                any = 1; if (dry) { if (not_in_fb) *not_in_fb = 0; return 1; }
                 vka_tex_id_view(r[i].tid, g_cb, r[i].dim, wbf_view_of_binding(r[i].what == VKA_R_IMG, r[i].flags, DMSH_VK_BF_RW), NULL);
-            } else if (r[i].desc == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE && sh[st]->idecl_views) {   // a storage image whose list lacks the format the shader declares: remade with it here, outside the pass (vka_tex_id_decl_pending)
-                VkFormat dcl = (VkFormat)vkid_find(&sh[st]->idecl, r[i].binding), got;
-                if (dcl && !idecl_floatized(&r[i], dcl) && vka_tex_id_decl_pending(r[i].tid, dcl, !dry)) {
-                    any = 1; if (dry) return 1;
-                    VkImageView dv = vka_tex_id_view_decl_remake(r[i].tid, g_cb, r[i].dim, wbf_view_of_binding(1, r[i].flags, DMSH_VK_BF_RW), dcl, &got);
-                    static _Atomic int said; if (atomic_fetch_add(&said, 1) < 8)
-                        VLOG("shader %016llx binding %u: texture ID %d remade outside the pass for its declared VkFormat %d: %s", (unsigned long long)sh[st]->key, r[i].binding, r[i].tid, (int)dcl, dv && got == dcl ? "viewed in it" : "still not in its list");
+            } else {
+                if (r[i].what == VKA_R_TEX && !ok_nif) nif = 0;
+                if (r[i].desc == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE && sh[st]->idecl_views) {   // a storage image whose list lacks the format the shader declares: remade with it here, outside the pass (vka_tex_id_decl_pending)
+                    VkFormat dcl = (VkFormat)vkid_find(&sh[st]->idecl, r[i].binding), got;
+                    if (dcl && !idecl_floatized(&r[i], dcl) && vka_tex_id_decl_pending(r[i].tid, dcl, !dry)) {
+                        any = 1; if (dry) { if (not_in_fb) *not_in_fb = 0; return 1; }
+                        VkImageView dv = vka_tex_id_view_decl_remake(r[i].tid, g_cb, r[i].dim, wbf_view_of_binding(1, r[i].flags, DMSH_VK_BF_RW), dcl, &got);
+                        static _Atomic int said; if (atomic_fetch_add(&said, 1) < 8)
+                            VLOG("shader %016llx binding %u: texture ID %d remade outside the pass for its declared VkFormat %d: %s", (unsigned long long)sh[st]->key, r[i].binding, r[i].tid, (int)dcl, dv && got == dcl ? "viewed in it" : "still not in its list");
+                    }
                 }
             }
         }
@@ -2481,11 +2488,12 @@ static int make_images(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], in
         if ((g_wk.pool[st] & VKA_POOL_READS) && VKA_ENV("DM_VK_TABLE_PREMAKE", 1)) {
             int ids[512]; uint8_t dim = 1; int n = vka_tabpool_ids(&d->b, st, sh[st]->e, sh[st]->b, rd_cb, NULL, ids, 512, &dim);
             for (int i = 0; i < n; i++) {
-                if (vka_tex_id_premake_rec(ids[i], g_cb, dim, dry, g_tbc_sub)) { any = 1; if (dry) return 1; }   // PEANUTS: per-submission premake memo
+                if (vka_tex_id_premake_rec(ids[i], g_cb, dim, dry, g_tbc_sub)) { any = 1; if (dry) { if (not_in_fb) *not_in_fb = 0; return 1; } }   // PEANUTS: per-submission premake memo
             }
         }
         // PEANUTS end
     }
+    if (not_in_fb) *not_in_fb = nif;
     return any;
 }
 
@@ -3462,7 +3470,8 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     tex_masks(sh, k.tex_u, k.tex_s);
     vktb_memo_reset(&g_tig);   // PEANUTS: this draw's answers (tbuf_img_gpu)
     // PEANUTS begin: BC alias writes a sampled texture needs are copied before the draw (PR #824)
-    int images_pending = make_images(d, sh, 1);
+    int all_not_in_fb = 0;
+    int images_pending = make_images(d, sh, 1, &all_not_in_fb);
     if (images_pending || vka_tex_bc_sync_any_pending()) {
         if (images_pending && make_sampled_images(sh, 1)) {   // (none without images_pending: make_images' test covers these bindings)
             if (R.on) vka_rp_end();   // sampled images that need first-use work are prepared outside the pass
@@ -3470,7 +3479,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         }
         bc_sync_reads(sh, !images_pending && rp_keeps(rt, has_rt, sc, has_sc, d), "draw sampled texture");   // (images_pending: the pass ends below anyway, so its targets are copied too)
     }
-    if (images_pending) { vka_rp_end(); make_images(d, sh, 0); }
+    if (images_pending) { vka_rp_end(); make_images(d, sh, 0, NULL); }
     // PEANUTS end
     if (vka_rs_on()) rs_fetch_fix(sh, d);   // PEANUTS: DM_RES_SCALE: a shader that fetches by pixel sees its 2D textures at one scale
     if (R.on && R.bar_pending && bar_hazard(sh, d)) { g_bar_late++; vka_rp_end(); }   // the game barrier taken inside the pass is needed here: the pass ends (its full barrier) first
@@ -3482,7 +3491,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     if (same_targets && (R.df || R.sf)) {
         int ds = 0;
         if (R.rt_cont || !R.dread || R.dwrote) {   // PEANUTS: R.dwrote (vka_dfeed_split)
-            ds = depth_sampled(sh, d);
+            ds = all_not_in_fb ? 0 : depth_sampled(sh, d);
             depth_checked_pass = vka_n_rp;
         }
         // PEANUTS(upstream-candidate) end
