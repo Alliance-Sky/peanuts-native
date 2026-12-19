@@ -492,7 +492,7 @@ void vka_pso_waits(uint64_t *save_ns, uint64_t *pw_wait_ns) { if (save_ns) *save
 // ---------- Graphics pipelines ----------
 // The map's value: the pipeline (VK_NULL_HANDLE = failed, its draws skipped), whether it is a fast-linked one, and whether a thread is still making it (busy: the frame path
 // waits for that thread instead of making it a second time). p and linked change in place when the optimized pipeline replaces the linked one
-typedef struct gval { VkPipeline p; uint8_t linked, busy, pw; pid_t tid; uint64_t swh; } gval;   // pw, tid: a prewarm thread is making it (busy), that thread (busy_wait); PEANUTS: swh, the list record it was made from (sw_used)
+typedef struct gval { VkPipeline p; uint8_t linked, busy, pw; pid_t tid; uint64_t swh; uint64_t hy_draws; } gval;   // pw, tid: a prewarm thread is making it (busy), that thread (busy_wait); PEANUTS: swh, the list record it was made from (sw_used)
 typedef struct { vka_shader *sh[VKA_NSTAGE]; VkPipelineLayout layout; vka_gkey k; } gkey_full;   // (sh[5], compute, stays NULL)
 static kmap g_gfx = {.klen = sizeof(gkey_full)};
 static pthread_cond_t g_busy_cv = PTHREAD_COND_INITIALIZER;
@@ -1134,12 +1134,23 @@ static void *opt_main(void *a) {
         pause_point();
         pthread_mutex_lock(&g_opt_mu);
         while (!g_opt_head) pthread_cond_wait(&g_opt_cv, &g_opt_mu);
-        opt_job *j = g_opt_head; g_opt_head = j->next; if (!g_opt_head) g_opt_tail = &g_opt_head;
         pthread_mutex_unlock(&g_opt_mu);
         if (boot_until) { while (now_ns() < boot_until) { usleep(500000); pause_point(); } boot_until = 0; }
+        while (atomic_load(&g_as_depth) > 0) { usleep(2000); pause_point(); }   // PEANUTS: not while a draw waits for its pipeline (Turnip compiles one at a time)
+        pthread_mutex_lock(&g_opt_mu);
+        if (!g_opt_head) { pthread_mutex_unlock(&g_opt_mu); continue; }
+        opt_job **best_pp = &g_opt_head;
+        uint64_t best_d = __atomic_load_n(&(*best_pp)->g->hy_draws, __ATOMIC_RELAXED);
+        for (opt_job **pp = &(*best_pp)->next; *pp; pp = &(*pp)->next) {
+            uint64_t d = __atomic_load_n(&(*pp)->g->hy_draws, __ATOMIC_RELAXED);
+            if (d > best_d) { best_d = d; best_pp = pp; }
+        }
+        opt_job *j = *best_pp;
+        *best_pp = j->next;
+        if (!j->next) g_opt_tail = best_pp;
+        pthread_mutex_unlock(&g_opt_mu);
         const vka_shader *pre = j->sh[7] ? j->sh[7] : j->sh[0];
         uint64_t key = pre ? pre->key : (j->sh[1] ? j->sh[1]->key : 0);
-        while (atomic_load(&g_as_depth) > 0) { usleep(2000); pause_point(); }   // PEANUTS: not while a draw waits for its pipeline (Turnip compiles one at a time)
         int tok = gate_enter(0, gate_heavy(pre, j->sh[1]));   // speculative: its linked pipeline draws meanwhile
         gate_hold(tok, key);
         pstate *P = malloc(sizeof *P);
@@ -2676,7 +2687,7 @@ static int gfx_fetch_link(gval *g, size_t len, vka_shader *const sh[VKA_NSTAGE],
 static inline VkPipeline gval_use(gval *g) {
     g_last_pending = 0;   // PEANUTS
     if (!g) return VK_NULL_HANDLE;
-    if (__atomic_load_n(&g->linked, __ATOMIC_ACQUIRE)) atomic_fetch_add_explicit(&g_hy_draws, 1, memory_order_relaxed);
+    if (__atomic_load_n(&g->linked, __ATOMIC_ACQUIRE)) { atomic_fetch_add_explicit(&g_hy_draws, 1, memory_order_relaxed); __atomic_fetch_add(&g->hy_draws, 1, __ATOMIC_RELAXED); }
     VkPipeline p = __atomic_load_n(&g->p, __ATOMIC_ACQUIRE);
     if (!p && __atomic_load_n(&g->busy, __ATOMIC_ACQUIRE)) { atomic_fetch_add_explicit(&g_as_skips, 1, memory_order_relaxed); g_last_pending = 1; }   // PEANUTS: g_last_pending
     return p;
