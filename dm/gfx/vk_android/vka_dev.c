@@ -1263,8 +1263,10 @@ static int cmp_u64(const void *a, const void *b) { uint64_t x = *(const uint64_t
 static int g_kg_host;   // KGSL host DCVS: only "highest" (1) or default governor (0)   // PEANUTS: #506
 static int floor_auto(int top, uint64_t f) {
     double mtl_gpu_ms(uint64_t f);   // PEANUTS: GPU busy time for host-DCVS headroom check
+    int host_bin = !V.perf_hint && g_kg_host;
     static int cur = -1; static uint64_t last_f, changed_f;
-    if (cur < 0 || cur > top) cur = top;
+    if (cur < 0) cur = host_bin ? 0 : top;
+    if (cur > top) cur = top;
     if (f == last_f) return cur;
     last_f = f;
     uint64_t v[30], gv[30]; int n = 0, ng = 0;   // PEANUTS: collect GPU busy alongside frame span
@@ -1295,23 +1297,26 @@ static int floor_auto(int top, uint64_t f) {
     }
     int was = cur;
     g_p90_sum += p90; g_p90_n++;
-    // KGSL host DCVS accepts only 0 (governor) and 1 (highest); stepping by 25 keeps the GPU at highest through 75/50/25,   // PEANUTS: #506
-    // and jumping straight to max clock is expensive, so only boost within 1 ms of the period by default.
-    int host_bin = !V.perf_hint && g_kg_host;
+    static uint64_t hold_until, backoff = 300, lowered_f;
+    static unsigned gpu_tight;
+    static int th_rel;   // PEANUTS: thermal-headroom hysteresis latch (OEMs like OnePlus keep thermal_status=0 while headroom >= 0.85)
+    int ts = vka_thermal_status(); float hr = vka_thermal_headroom();
+    if (ts >= 3 || hr >= 0.85f) th_rel = 1;
+    else if (th_rel && ts < 3 && !(hr >= 0.75f)) th_rel = 0;
+    if (th_rel) {
+        cur = 0; lowered_f = 0; gpu_tight = 0;
+        if (cur != was) { changed_f = f; if (VKA_ENV("DM_VK_GPU_FLOOR_LOG", 0)) VLOG("GPU clock floor %d -> 0 %%: frame %llu, thermal (status %d, headroom %.2f)", was, (unsigned long long)f, ts, hr); }
+        g_floor_frames[0]++;
+        return 0;
+    }
     double hi = VKA_ENVF("DM_VK_GPU_FLOOR_HI", host_bin ? 1.0 : 2.0);
     double lo_env = VKA_ENVF("DM_VK_GPU_FLOOR_LO", -1.0), lo = lo_env >= 0.0 ? lo_env : 5.0;   // ms below the period: raise above per - hi, lower below per - lo
-    // A step down that has to be taken back within fail_win frames is not tried again for a while (300 frames, doubling up to 4,800 each time it fails again): on the Adreno
-    // 840 a floor of 75 instead of 100 added 5-15 ms to the level's span at once, and on host-DCVS the KGSL idle hysteresis + 30-frame window can take ~100-150 frames
-    // to reflect a failed drop.
-    static uint64_t hold_until, backoff = 300, lowered_f;
+    // A step down that has to be taken back within fail_win frames is not tried again for a while (300 frames, doubling up to 1,200 each time it fails again)
     int step = host_bin ? top : 25;   // PEANUTS: #506
-    // PEANUTS: on host-DCVS ("highest only") kernels, avoid latching max clock when CPU recording overlap
-    // stretches span p90 while frames still hit target FPS with GPU headroom (TotK 60 fps on Odin 3)
     double over_env = VKA_ENVF("DM_VK_GPU_FLOOR_OVER", -1.0);
     double over = over_env >= 0.0 ? over_env : (per * 0.03 < 0.5 ? per * 0.03 : 0.5);
     double gpu_lo = lo_env >= 0.0 ? lo : (lo < per * 0.20 ? lo : per * 0.20);
     double gpu_hi = per * 0.06 < 1.0 ? per * 0.06 : 1.0;
-    static unsigned gpu_tight;
     if (host_bin && cur == 0 && has_gpu && p90 > per + over && gp90 > per - gpu_hi) gpu_tight++;
     else gpu_tight = 0;
     int gpu_busy_enough = !has_gpu || gp90 >= per * 0.40;
@@ -1320,15 +1325,14 @@ static int floor_auto(int top, uint64_t f) {
         gpu_tight >= 60
     );
     int host_drop = p90 < per - lo || (has_gpu && gp90 < per - gpu_lo && (has_pres ? pres_avg <= per + over : p90 <= per + over));
+    int light = p90 < per * 0.35;
     uint64_t min_hold = (host_bin && changed_f > 0) ? 180 : 60;
     uint64_t fail_win = host_bin ? 180 : 300;
     if (host_bin ? host_raise : p90 > per - 0.5) cur = top;
-    // PEANUTS: a step down only from above 0 (cur > 0): at 0 the calm frames rewrote lowered_f every frame, so a drop never counted as held (the
-    // reset below), the backoff only doubled and each boost held the highest clock up to 4,800 frames (#606, 2026-12-08; found in #1799)
-    else if (host_bin) { if (cur > 0 && host_drop && f - changed_f >= min_hold && f >= hold_until) { cur = 0; lowered_f = f; } }
+    else if (host_bin) { if (cur > 0 && host_drop && f - changed_f >= (light ? 60 : min_hold) && (f >= hold_until || light)) { cur = 0; lowered_f = f; } }
     else if (p90 > per - hi) cur = cur + step > top ? top : cur + step;   // PEANUTS: #506
-    else if (cur > 0 && p90 < per - lo && f - changed_f >= 60 && f >= hold_until) { cur = cur - step < 0 ? 0 : cur - step; lowered_f = f; }
-    if (cur > was && lowered_f && f - lowered_f < fail_win) { hold_until = f + backoff; backoff = backoff * 2 > 4800 ? 4800 : backoff * 2; lowered_f = 0; }
+    else if (cur > 0 && p90 < per - lo && f - changed_f >= 60 && (f >= hold_until || light)) { cur = cur - step < 0 ? 0 : cur - step; lowered_f = f; }
+    if (cur > was && lowered_f && f - lowered_f < fail_win) { hold_until = f + backoff; backoff = backoff * 2 > 1200 ? 1200 : backoff * 2; lowered_f = 0; }
     if (lowered_f && f - lowered_f > 600) { backoff = 300; lowered_f = 0; }   // a step down that held
     if (cur != was) { changed_f = f; if (VKA_ENV("DM_VK_GPU_FLOOR_LOG", 0)) VLOG("GPU clock floor %d -> %d %%: frame %llu, span p90 %.1f ms of %.1f (gpu %.1f, pres %.1f)", was, cur, (unsigned long long)f, p90, per, has_gpu ? gp90 : -1.0, has_pres ? pres_avg : -1.0); }   // PEANUTS
     g_floor_frames[cur / 25 < 5 ? cur / 25 : 4]++;
