@@ -3330,9 +3330,10 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
             if (k == ns && ns < 256) { seen[ns][0] = a; seen[ns++][1] = b;
                 VLOG("mesh draw: task %016llx mesh %016llx pixel %016llx, %s %d workgroups%s", sh[6] ? (unsigned long long)sh[6]->key : 0ull, (unsigned long long)a, (unsigned long long)b,
                      dw->ind ? "indirect" : "direct", dw->count, (sh[7]->e->flags & DMSH_VK_F_MESH_PRIM) ? ", per-primitive outputs" : ""); } }
-        { const char *sk = getenv("DM_VK_DRAW_SKIP_KEY");
-          if (sk && *sk) { char hex[17]; snprintf(hex, sizeof hex, "%016llx", (unsigned long long)sh[7]->key);
-              if (strstr(sk, hex)) { g_skipped++; return; } } }
+        { static uint32_t msk_gen = ~0u; static char msk[1024];
+          uint32_t g = atomic_load_explicit(&vka_env_gen, memory_order_relaxed);
+          if (g != msk_gen) { msk_gen = g; const char *e = getenv("DM_VK_DRAW_SKIP_KEY"); snprintf(msk, sizeof msk, "%s", e ? e : ""); }
+          if (msk[0]) { char hex[17]; snprintf(hex, sizeof hex, "%016llx", (unsigned long long)sh[7]->key); if (strstr(msk, hex)) { g_skipped++; return; } } }
         { int c = mesh_cut(d, rt, has_rt, sh[7]->key, dw->ind, sh[1]);   // profile mesh_prepass_cut (a workaround)
           if (c < 0) { prepass_side(d, rt, has_rt, sc, has_sc, dw, sh); g_skipped++; return; }
           eq_relax = c == 1 || (c >= 2 && !prepass_draw(d, rt, has_rt, sc, has_sc, dw, c - 2)); }
@@ -4404,8 +4405,10 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
     p = img_retype(sh[5], &lay, p);
     if (!p) { g_skipped++; g_skip_warm++; return; }   // PEANUTS: its retyped variant is being made in the background
     {   // DM_VK_BIND_LOG=<hex key>[,…]: the binding records of those compute shaders' dispatches (the first 12 in all) (what each binding is bound to), to follow a pass's inputs and outputs
-        const char *bl = getenv("DM_VK_BIND_LOG"); static _Atomic int nb; int hit = 0;
-        for (const char *q = bl; q && *q && !hit;) { char *e; unsigned long long k = strtoull(q, &e, 16); if (e == q) break; hit = k == sh[5]->key; q = *e == ',' ? e + 1 : e; }
+        static uint32_t cs_blgen = ~0u; static uint64_t cs_blk[64]; static int cs_nblk; static _Atomic int nb; int hit = 0;
+        { uint32_t g = atomic_load_explicit(&vka_env_gen, memory_order_relaxed);
+          if (g != cs_blgen) { cs_blgen = g; cs_nblk = 0; for (const char *q = getenv("DM_VK_BIND_LOG"); q && *q && cs_nblk < 64;) { char *e; unsigned long long k = strtoull(q, &e, 16); if (e == q) break; cs_blk[cs_nblk++] = k; q = *e == ',' ? e + 1 : e; } } }
+        for (int i = 0; i < cs_nblk && !hit; i++) hit = cs_blk[i] == sh[5]->key;
         if (hit && atomic_fetch_add(&nb, 1) < 12)
             for (int i = 0; i < g_wk.n[5]; i++) { const vka_res *x = &g_wk.r[5][i]; char why[320] = "";
                 if ((x->what == VKA_R_TEX || x->what == VKA_R_IMG) && x->tid) vka_tex_id_desc(x->tid, why, sizeof why);

@@ -404,9 +404,10 @@ static void fence_syncs(const uint8_t *p, uint64_t fence, int depth, job_t *j, i
         if (h.op == OP_FENCE_SYNC) { sync_t *s; memcpy(&s, a, 8); s->fence = fence; s->fenced = 1; }
         if (h.op == OP_WAIT_SYNC && j) {
             const sync_t *s; memcpy(&s, a, 8);
-            if (j->nws == *cap) { *cap = *cap ? 2 * *cap : 8; j->ws = realloc(j->ws, (size_t)*cap * sizeof *j->ws); }
-            j->ws[j->nws++] = (qs_wsnap){p, s && s->fenced ? s->fence : 0};
-            if (!j->w0done) { j->w0done = 1; j->w0kind = 2; j->w0fence = j->ws[j->nws - 1].fence; }
+            uint64_t sf = s && s->fenced ? s->fence : 0;
+            if (j->nws == *cap) { int nc = *cap ? 2 * *cap : 8; qs_wsnap *nw = realloc(j->ws, (size_t)nc * sizeof *nw); if (nw) { j->ws = nw; *cap = nc; } }
+            if (j->nws < *cap) j->ws[j->nws++] = (qs_wsnap){p, sf};
+            if (!j->w0done) { j->w0done = 1; j->w0kind = 2; j->w0fence = sf; }
         }
         if (h.op == OP_WAIT_EVENT && j && !j->w0done) { p_wait_event w; memcpy(&w, a, sizeof w); j->w0done = 1; if (w.val) { j->w0kind = 1; j->w0word = w.val; j->w0mode = w.mode; j->w0value = w.value; } }
         if (h.op == OP_SIGNAL_EVENT && j) j->w0done = 1;   // a wait after a signal of its own: another queue may wait for that signal, so it is cut at the wait instead
@@ -429,7 +430,7 @@ void mtl_sub_begin(void) {
 void mtl_exec(const uint8_t *handle) {
     if (!g_in_sub) { uint64_t f = vka_fp_host(NULL); vka_rp_exec(handle, 0); vka_fp_back(f); return; }
     if (!handle) return;
-    if (g_cur.nh == g_cur_cap) { g_cur_cap = g_cur_cap ? 2 * g_cur_cap : 64; g_cur.h = realloc(g_cur.h, (size_t)g_cur_cap * sizeof *g_cur.h); }
+    if (g_cur.nh == g_cur_cap) { int nc = g_cur_cap ? 2 * g_cur_cap : 64; const uint8_t **nh = realloc(g_cur.h, (size_t)nc * sizeof *nh); if (!nh) return; g_cur.h = nh; g_cur_cap = nc; }
     g_cur.h[g_cur.nh++] = handle;
 }
 uint64_t mtl_sub_commit(void) {
