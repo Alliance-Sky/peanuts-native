@@ -38,8 +38,8 @@ static struct {
 } H;
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static APerformanceHintSession *g_s; static int g_state;   // 0 not tried, 1 usable, -1 not available / off
-enum { MAXT = 16 };
-static int32_t g_tid[MAXT]; static int g_nt, g_dirty;
+enum { MAXT = 16, MAXGT = 4 };
+static int32_t g_tid[MAXT], g_gtid[MAXGT]; static int g_nt, g_ngt, g_dirty, g_guest_refused, g_guest_fails;
 int64_t vka_cap_period_clamp(int64_t ns);   // PEANUTS: the active frame cap's period as the shortest (vka_dev.c, the GPU floor's rule too)
 static int64_t g_target = 16666667;
 
@@ -67,10 +67,23 @@ static int avail(void) {
     g_state = 1;
     return 1;
 }
+static int adpf_build_tids(int32_t *out) {   // g_mu held
+    int n = g_nt < MAXT ? g_nt : MAXT;
+    for (int i = 0; i < n; i++) out[i] = g_tid[i];
+    for (int i = 0; i < g_ngt && n < MAXT; i++) {
+        int dup = 0; for (int j = 0; j < n; j++) if (out[j] == g_gtid[i]) { dup = 1; break; }
+        if (!dup) out[n++] = g_gtid[i];
+    }
+    return n;
+}
 static void session_update(void) {   // g_mu held
     if (!g_dirty || !g_nt) return;
     g_dirty = 0;
-    if (g_s && H.threads && !H.threads(g_s, g_tid, (size_t)g_nt)) return;
+    if (g_s && H.threads) {
+        int32_t comb[MAXT]; int nc = adpf_build_tids(comb);
+        if (!H.threads(g_s, comb, (size_t)nc)) return;
+        if (g_ngt) { g_ngt = 0; if (!H.threads(g_s, g_tid, (size_t)g_nt)) return; }
+    }
     if (g_s && H.close) H.close(g_s);
     g_s = NULL; int pipe = 0;
     g_target = vka_cap_period_clamp(g_target);   // PEANUTS: start ADPF at the active frame cap's period (e.g. 33.33 ms at 30 fps) instead of 16.67 ms
@@ -117,6 +130,12 @@ void vka_perf_thread(int nice) {
 // replay"): DM_VK_ADPF_SPAN=100 is that A/B arm, the default stays until a phone run shows it helps
 static int span_pct(void) { int vka_floor_adpf(void); int p = VKA_ENV("DM_VK_ADPF_SPAN", -1); if (p < 0) p = vka_floor_adpf() ? 100 : 0; return p <= 0 ? 0 : p > 100 ? 100 : p; }
 static int64_t span_target(double period_s, int pct) { (void)period_s; int64_t vka_floor_period_ns(void); return vka_floor_period_ns() * pct / 100; }
+static int64_t adpf_target_ns(int64_t raw_ns) {
+    int p = VKA_ENV("DM_VK_ADPF_TARGET_PCT", 70);
+    if (p <= 0 || p >= 100 || raw_ns <= 16666667ll) return raw_ns;
+    int64_t scaled = raw_ns * p / 100;
+    return scaled < 16666667ll ? 16666667ll : scaled;
+}
 uint64_t vka_floor_span_of(uint64_t f); uint64_t vka_frame_start_ns(uint64_t f); uint64_t now_ns(void);
 static void pace_tick(double period_s);
 void vka_perf_frame(double period_s) {
@@ -150,7 +169,8 @@ void vka_perf_frame(double period_s) {
             break;
         }
     }
-    int64_t tgt = pct ? span_target(period_s, pct) : vka_cap_period_clamp(period_s > 0.004 && period_s < 0.2 ? (int64_t)(period_s * 1e9) : 16666667);   // PEANUTS: the frame cap's period for the GPU floor and ADPF (0.1.8)
+    int64_t raw_tgt = pct ? span_target(period_s, pct) : vka_cap_period_clamp(period_s > 0.004 && period_s < 0.2 ? (int64_t)(period_s * 1e9) : 16666667);   // PEANUTS: the frame cap's period for the GPU floor and ADPF (0.1.8)
+    int64_t tgt = pct ? raw_tgt : adpf_target_ns(raw_tgt);
     pthread_mutex_lock(&g_mu);
     session_update();
     if (g_s && tgt != g_target) { g_target = tgt; H.target(g_s, tgt); VLOG("ADPF target %.2f ms", tgt / 1e6); }
@@ -165,15 +185,15 @@ void vka_perf_frame(double period_s) {
         if (wd) { H.wd_start(wd, w0); H.wd_total(wd, w - w0); H.wd_cpu(wd, work > 0 ? work : 0); H.wd_gpu(wd, gpu);
                   int r = H.report2(g_s, wd); static int nl; if (r && nl++ < 3) VRED("ADPF report with GPU time: %d", r); else if (!r && !nl++) VLOG("ADPF: frames report their GPU time (%.2f ms)", gpu / 1e6); }
     } else if (g_s && work > 0) H.report(g_s, work);
-    if (g_s && H.increase && tgt > 0 && (!pct || s_total > 0)) {
+    if (g_s && H.increase && raw_tgt > 0 && (!pct || s_total > 0)) {
         static int over; static int64_t last_inc;
         int64_t span = pct ? s_total : (w0 && w > w0 ? w - w0 : 0);
         int64_t worst = span > gpu ? span : gpu;
-        over = worst > tgt * 105 / 100 ? over + 1 : 0;
+        over = worst > raw_tgt * 105 / 100 ? over + 1 : 0;
         if (over >= 3 && w - last_inc > 500000000ll) {
             last_inc = w;
-            int r = H.increase(g_s, 1, gpu > tgt * 70 / 100, "frame over its period");
-            static int ni; if (ni++ < 5) VLOG("ADPF workload increase signalled (span %.1f ms, GPU %.1f ms, target %.1f ms)%s", span / 1e6, gpu / 1e6, tgt / 1e6, r ? " refused" : "");
+            int r = H.increase(g_s, 1, gpu > raw_tgt * 70 / 100, "frame over its period");
+            static int ni; if (ni++ < 5) VLOG("ADPF workload increase signalled (span %.1f ms, GPU %.1f ms, target %.1f ms)%s", span / 1e6, gpu / 1e6, raw_tgt / 1e6, r ? " refused" : "");
         }
     }
     pthread_mutex_unlock(&g_mu);
@@ -331,7 +351,7 @@ void dm_perf_time_constraint(uint64_t period_ns, uint64_t comp_ns) {
     vka_perf_thread(-8);
     if (!avail()) return;
     pthread_mutex_lock(&g_mu);
-    int64_t c_ns = vka_cap_period_clamp((int64_t)period_ns);   // PEANUTS: the frame cap's period for the GPU floor and ADPF (0.1.8)
+    int64_t c_ns = adpf_target_ns(vka_cap_period_clamp((int64_t)period_ns));   // PEANUTS: the frame cap's period for the GPU floor and ADPF (0.1.8)
     if (!(H.report2 && span_pct()) && period_ns >= 4000000 && period_ns <= 200000000 && c_ns != g_target) { g_target = c_ns; if (g_s) H.target(g_s, g_target); }   // (with DM_VK_ADPF_SPAN vka_perf_frame sets it)
     pthread_mutex_unlock(&g_mu);
 }
@@ -397,10 +417,64 @@ static void ts_busiest(const tsnap *base, const tsnap *now, char *out, size_t n)
         o += (size_t)snprintf(out + o, n - o, "%s '%s' %.0f", k ? "," : "", nm, top[k].d / 1e6);
     }
 }
+static void adpf_guest_scan(const tsnap *prev, const tsnap *now) {
+    if (!VKA_ENV("DM_VK_ADPF_GUEST", 0)) {
+        pthread_mutex_lock(&g_mu);
+        if (g_ngt && g_s && H.threads) { g_ngt = 0; H.threads(g_s, g_tid, (size_t)g_nt); }
+        pthread_mutex_unlock(&g_mu);
+        return;
+    }
+    pthread_mutex_lock(&g_mu);
+    int can = g_s && H.threads && !g_guest_refused && g_nt > 0 && g_nt < MAXT;
+    int32_t core[MAXT]; int nc = 0;
+    if (can) { nc = g_nt; memcpy(core, g_tid, (size_t)nc * sizeof *core); }
+    pthread_mutex_unlock(&g_mu);
+    if (!can) return;
+    uint64_t dt = now->t > prev->t ? now->t - prev->t : 0;
+    if (dt < 500000000ull) return;
+    uint64_t thr = dt / 10;
+    struct { int tid; uint64_t d; } top[MAXGT] = {{0}};
+    for (int i = 0; i < now->n; i++) {
+        int tid = now->e[i].tid, is_core = 0;
+        for (int j = 0; j < nc; j++) if (core[j] == tid) { is_core = 1; break; }
+        if (is_core) continue;
+        int found = 0; uint64_t pns = 0;
+        for (int j = 0; j < prev->n; j++) if (prev->e[j].tid == tid) { pns = prev->e[j].ns; found = 1; break; }
+        if (!found || now->e[i].ns <= pns) continue;
+        uint64_t d = now->e[i].ns - pns;
+        if (d < thr) continue;
+        char path[64], nm[32] = ""; snprintf(path, sizeof path, "/proc/self/task/%d/comm", tid);
+        FILE *f = fopen(path, "re");
+        if (f) { if (!fgets(nm, sizeof nm, f)) nm[0] = 0; fclose(f); }
+        if (nm[0] != '0' || nm[1] != 'x') continue;
+        for (int k = 0; k < MAXGT; k++) if (d > top[k].d) { for (int m = MAXGT - 1; m > k; m--) top[m] = top[m - 1]; top[k].tid = tid; top[k].d = d; break; }
+    }
+    int32_t pick[MAXGT]; int npick = 0;
+    for (int k = 0; k < MAXGT && top[k].d; k++) pick[npick++] = (int32_t)top[k].tid;
+    for (int i = 1; i < npick; i++) { int32_t v = pick[i]; int j = i - 1; while (j >= 0 && pick[j] > v) { pick[j + 1] = pick[j]; j--; } pick[j + 1] = v; }
+    pthread_mutex_lock(&g_mu);
+    if (!g_s || !H.threads || g_guest_refused) { pthread_mutex_unlock(&g_mu); return; }
+    if (npick == g_ngt && (!npick || !memcmp(pick, g_gtid, (size_t)npick * sizeof *pick))) { pthread_mutex_unlock(&g_mu); return; }
+    int oldn = g_ngt;
+    g_ngt = npick;
+    if (npick) memcpy(g_gtid, pick, (size_t)npick * sizeof *pick);
+    int32_t comb[MAXT]; int ncomb = adpf_build_tids(comb);
+    int r = H.threads(g_s, comb, (size_t)ncomb);
+    if (!r) {
+        g_guest_fails = 0;
+        static int ng; if (ng++ < 8) VLOG("ADPF guest threads: %d (%d total)", g_ngt, ncomb);
+    } else {
+        g_ngt = 0;
+        if (oldn && npick) H.threads(g_s, g_tid, (size_t)g_nt);
+        if (++g_guest_fails >= 3) { g_guest_refused = 1; VLOG("ADPF guest threads refused (%d): keeping %d core threads", r, g_nt); }
+    }
+    pthread_mutex_unlock(&g_mu);
+}
 static void *ts_main(void *a) {
     (void)a; pthread_setname_np(pthread_self(), "dm-lfthreads");
-    tsnap *tmp = malloc(sizeof *tmp), *base = malloc(sizeof *base); if (!tmp || !base) return NULL;
-    uint64_t next = 0;
+    tsnap *tmp = malloc(sizeof *tmp), *base = malloc(sizeof *base), *gprev = malloc(sizeof *gprev);
+    if (!tmp || !base || !gprev) { free(tmp); free(base); free(gprev); return NULL; }
+    uint64_t next = 0, gnext = 0; int ghas = 0;
     pthread_mutex_lock(&g_tsmu);
     for (;;) {
         int q = -1; for (int i = 0; i < TS_REQ; i++) if (g_tsq[i].state == 1) { q = i; break; }
@@ -423,6 +497,10 @@ static void *ts_main(void *a) {
             if (g_tsq[q].f == fq && g_tsq[q].state == 1) { memcpy(g_tsq[q].s, b, sizeof b); g_tsq[q].state = 2; }   // (else a newer frame took the slot meanwhile: asked again)
         }
         if (ok) { g_ts[g_tsn++ % TS_RING] = *tmp; next = ts_now() + (uint64_t)ts_period_ms() * 1000000ull; }
+        if (ok && tmp->t >= gnext) {
+            if (ghas) { pthread_mutex_unlock(&g_tsmu); adpf_guest_scan(gprev, tmp); pthread_mutex_lock(&g_tsmu); }
+            *gprev = *tmp; ghas = 1; gnext = tmp->t + 5000000000ull;
+        }
     }
     return NULL;
 }
