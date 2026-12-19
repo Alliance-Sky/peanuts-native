@@ -1618,7 +1618,7 @@ static void *pw_main(void *a) {
         pause_point();
         vka_pwq_worker_yield(&g_pw_quiesce, &g_pp_skip);
         if (g_sw_only && mem_mb) { uint64_t av = mem_avail_mb(); if (av && av < mem_mb) { static _Atomic int once; if (!atomic_exchange(&once, 1)) VLOG("Smoother next start: the prewarm stopped at %llu MB available (DM_VK_PREWARM_MEM_MB=%u): this driver holds memory for each pipeline", (unsigned long long)av, mem_mb); break; } }   // PEANUTS: on a driver that does not prewarm, every thread stops (before the wait below, which would wait for a thread that stopped)
-        if (me > 0 && mem_mb && !g_sw_only) { uint64_t t0 = 0, av; while ((av = mem_avail_mb()) && av < mem_mb && nm < limit && atomic_load(&g_pw_next) < limit - nm) { if (!t0) t0 = now_ns(); usleep(250000); pause_point(); }   // PEANUTS: !g_sw_only
+        if (me > 0 && mem_mb && !g_sw_only) { uint64_t t0 = 0, av; while (!atomic_load(&g_pp_skip) && (av = mem_avail_mb()) && av < mem_mb && nm < limit && atomic_load(&g_pw_next) < limit - nm) { if (!t0) t0 = now_ns(); usleep(250000); pause_point(); }   // PEANUTS: !g_sw_only
                                 if (t0) atomic_fetch_add(&g_pw_memwait_ns, now_ns() - t0); }
         if (g_sw_tf_n && !atomic_load(&g_pp_skip)) { uint32_t t = atomic_fetch_add(&g_sw_tf_next, 1); if (t < g_sw_tf_n) { if (!vka_pwq_worker_enter(&g_pw_quiesce, &g_pp_skip)) break; sw_tf_make(t); vka_pwq_worker_leave(&g_pw_quiesce); continue; } }   // PEANUTS: Smoother next start's capture pipelines first (sw_tf_make)
         uint32_t i = me == 0 ? atomic_fetch_add(&g_pw_next_mesh, 1) : nm;   // the mesh thread: the next mesh record while there is one
@@ -1736,7 +1736,7 @@ static void pw_start(int wait) {
     if (g_sw_wait) wait = 0;   // (a cold cache too: the start waits for those, the rest is made in the background)
     if (sw_on()) VLOG("Smoother next start: %u of the list's %u pipelines are ones the runs before used, and %u transform feedback capture pipelines: made first%s%s", g_sw_hot_n - g_sw_tf_n, g_pw_load_n, g_sw_tf_n,
                       g_sw_wait ? ", before the game starts" : wait ? ", the start waits for the whole list (a cold pipeline cache)" : "", sw_only ? ", and only they (this driver does not prewarm)" : "");
-    if (!g_pw_limit && !g_sw_tf_n) { free(g_pw_offsets); g_pw_offsets = NULL; return; }
+    if (!g_pw_limit && !g_sw_tf_n) { free(g_pw_offsets); g_pw_offsets = NULL; free(g_sw_mark); g_sw_mark = NULL; return; }
     // PEANUTS end
     heavy_load();   // the shaders earlier runs found long on this driver (build_end)
     g_pw_t0 = now_ns();
@@ -1753,7 +1753,7 @@ static void pw_start(int wait) {
         atomic_store(&g_pw_start_total, (int)(wait ? g_pw_limit : g_sw_hot_n));   // PEANUTS: g_sw_hot_n
         VLOG("startup prewarm: preparing %u pipeline keys before guest entry", wait ? g_pw_limit : g_sw_hot_n);   // PEANUTS: g_sw_hot_n (the rest of the list goes on in the background)
     }
-    if (!g_pw_threads) free(g_pw_offsets);
+    if (!g_pw_threads) { free(g_pw_offsets); g_pw_offsets = NULL; free(g_sw_mark); g_sw_mark = NULL; }
     pthread_mutex_unlock(&g_pw_start_mu);
     VLOG("prewarm: %u pipeline keys made ahead on %d background threads (DM_VK_PREWARM=0 off)", g_pw_load_n, g_pw_threads);
 }

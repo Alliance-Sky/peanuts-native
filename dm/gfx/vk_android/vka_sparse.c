@@ -52,7 +52,7 @@ int vks_on(void) { static int on = -1; if (on < 0) { const char *e = getenv("DM_
 // Sparse address space (sparseAddressSpaceSize: 4095 MiB on the Adreno 840, less than Mario Kart World's arrays span at full size), taken by each image's virtual size
 int vks_va_take(uint64_t n) {
     uint64_t lim = V.props.limits.sparseAddressSpaceSize, margin = 64ull << 20;
-    pthread_mutex_lock(&g_ks); int ok = lim > margin && g_va + n <= lim - margin; if (ok) g_va += n; pthread_mutex_unlock(&g_ks); return ok;
+    pthread_mutex_lock(&g_ks); int ok = lim > margin && n <= lim - margin && g_va <= lim - margin - n; if (ok) g_va += n; pthread_mutex_unlock(&g_ks); return ok;
 }
 void vks_va_give(uint64_t n) { pthread_mutex_lock(&g_ks); g_va -= n < g_va ? n : g_va; pthread_mutex_unlock(&g_ks); }
 // The sparse timeline, made on the first call (the image path makes it at its first image): the buffer windows need it too
@@ -262,7 +262,7 @@ void vks_queue_locked(uint32_t *nw, VkSemaphore *ws, uint64_t *wv, VkPipelineSta
     if (!g_stl) { pthread_mutex_unlock(&g_ks); return; }   // no sparse image yet
     if (vka_hung()) { g_npi = g_npo = g_npb = g_nrel = 0; pthread_mutex_unlock(&g_ks); return; }   // nothing runs any more: the binds dropped (their slots are not reused either)
     if (g_npi || g_npo || g_npb) {
-        qsort(g_pi, g_npi, sizeof *g_pi, cmp_img); qsort(g_po, g_npo, sizeof *g_po, cmp_opq); qsort(g_pb, g_npb, sizeof *g_pb, cmp_pbuf);
+        if (g_npi > 1) qsort(g_pi, g_npi, sizeof *g_pi, cmp_img); if (g_npo > 1) qsort(g_po, g_npo, sizeof *g_po, cmp_opq); if (g_npb > 1) qsort(g_pb, g_npb, sizeof *g_pb, cmp_pbuf);
         { uint32_t j = 0; for (uint32_t i = 0; i < g_npi; i++) {
               const pimg *p = &g_pi[i], *q = i + 1 < g_npi ? &g_pi[i + 1] : NULL;
               if (q && q->s == p->s && q->b.subresource.arrayLayer == p->b.subresource.arrayLayer && q->b.subresource.mipLevel == p->b.subresource.mipLevel

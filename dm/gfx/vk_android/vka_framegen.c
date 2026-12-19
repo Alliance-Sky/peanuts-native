@@ -305,11 +305,12 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
       was_thr = po.throttled; }
 
     unsigned k = F.fi++ % NFG;
-    if (!F.fr[k].cb) {
-        if (!F.pool) { VkCommandPoolCreateInfo pi = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, .queueFamilyIndex = V.qf}; vk.vkCreateCommandPool(V.dev, &pi, NULL, &F.pool); }
+    if (!F.fr[k].cb || !F.fr[k].fence) {
+        if (!F.pool) { VkCommandPoolCreateInfo pi = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, .queueFamilyIndex = V.qf}; if (vk.vkCreateCommandPool(V.dev, &pi, NULL, &F.pool)) { F.pool = VK_NULL_HANDLE; F.prev_ng = 0; vka_tex_drop(im); return 0; } }
         VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = F.pool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1};
         VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, .flags = VK_FENCE_CREATE_SIGNALED_BIT};
-        vk.vkAllocateCommandBuffers(V.dev, &ai, &F.fr[k].cb); vk.vkCreateFence(V.dev, &fi, NULL, &F.fr[k].fence);
+        if (!F.fr[k].cb && vk.vkAllocateCommandBuffers(V.dev, &ai, &F.fr[k].cb)) { F.fr[k].cb = VK_NULL_HANDLE; F.prev_ng = 0; vka_tex_drop(im); return 0; }
+        if (!F.fr[k].fence && vk.vkCreateFence(V.dev, &fi, NULL, &F.fr[k].fence)) { F.fr[k].fence = VK_NULL_HANDLE; F.prev_ng = 0; vka_tex_drop(im); return 0; }
     }
     if (F.fr[k].submitted) {
         VkResult wait = vk.vkWaitForFences(V.dev, 1, &F.fr[k].fence, VK_TRUE, UINT64_MAX);
