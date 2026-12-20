@@ -11,3 +11,6 @@ Performance-focused branch based on `peanuts-native` `0.2.2.1` (`f96bf82a`), kep
 ## Files
 - `sky-docs/UPSTREAM_SYNC.md` — Upstream base commit, carried patch ledger, and sync/rebase procedure.
 - `sky-docs/AUDIT_LOG.md` — Verified commit audits, regression root causes, and `env.txt` tuning notes.
+- `sky-docs/RELEASING.md` — Peanuts Dev release workflow, in-app updates, upstream build-kit pinning, and automated plain-English release notes.
+- `sky-docs/RELEASE_NOTES.md` — Optional manual plain-English release notes override.
+- `sky-docs/gen_release_notes.py` — Automated plain-English release notes generator (`New:` / `Fix:` / `Notes:` commit trailers).
