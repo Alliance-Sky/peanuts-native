@@ -377,9 +377,11 @@ static void unref_locked(vka_img *im) {
         uintptr_t e = ((uintptr_t)im->mem + im->L.size) & ~(uintptr_t)(blk - 1);
         if (e > a) {
             int overlap = 0;
-            for (int i = 0; i < g_nlive; i++) {
-                vka_img *o = g_live[i];
-                if (!o->track || o->gpu_owned || o->pdead || !o->mem || o->vpool) continue;
+            vka_img **scan_v = g_watch_oom ? g_live : g_watch;
+            int scan_n = g_watch_oom ? g_nlive : g_nwatch;
+            for (int i = 0; i < scan_n; i++) {
+                vka_img *o = scan_v[i];
+                if (!o || !o->track || o->gpu_owned || o->pdead || !o->mem || o->vpool) continue;
                 uintptr_t oa = (uintptr_t)o->mem, oe = oa + o->L.size;
                 if (oe > a && oa < e) { overlap = 1; break; }
             }
@@ -2419,7 +2421,29 @@ void vka_tex_join_mem(uint64_t *avail, uint64_t *reserve, int *pressed) {
     int p = c.psi && ((some >= 0 && some >= c.hold) || atomic_load_explicit(&g_psi_pub, memory_order_relaxed));
     *avail = av; *reserve = vktl_reserve(total, &c, p); *pressed = p;
 }
-static void img_limit_update(uint64_t cur_frame) {   // caller holds g_tmu
+typedef struct { uint64_t mem_total, mem_avail, heap_size, heap_budget, heap_usage; double psi_some10; int valid; } img_sys_snap;
+static _Atomic uint64_t g_lim_next_frame;
+static _Atomic(PFN_vkGetPhysicalDeviceMemoryProperties2) g_gmp2;
+static void img_sys_sample(const vktl_cfg *cfg, img_sys_snap *out) {
+    *out = (img_sys_snap){.psi_some10 = -1, .valid = 1};
+    int fd = open("/proc/meminfo", O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) { char buf[2048]; ssize_t n = read(fd, buf, sizeof buf - 1); close(fd);
+                   if (n > 0) { buf[n] = 0; out->mem_total = meminfo_kb(buf, "MemTotal:") << 10; out->mem_avail = meminfo_kb(buf, "MemAvailable:") << 10; } }
+    if (cfg->psi) psi_read(&out->psi_some10, NULL);
+    uint32_t heap = V.local_type < V.memp.memoryTypeCount ? V.memp.memoryTypes[V.local_type].heapIndex : 0;
+    if (heap < V.memp.memoryHeapCount) out->heap_size = V.memp.memoryHeaps[heap].size;
+    PFN_vkGetPhysicalDeviceMemoryProperties2 gmp2 = atomic_load_explicit(&g_gmp2, memory_order_relaxed);
+    if (V.mem_budget && !gmp2) {
+        gmp2 = (PFN_vkGetPhysicalDeviceMemoryProperties2)vk.vkGetInstanceProcAddr(V.inst, "vkGetPhysicalDeviceMemoryProperties2");
+        atomic_store_explicit(&g_gmp2, gmp2, memory_order_relaxed);
+    }
+    if (V.mem_budget && gmp2 && heap < VK_MAX_MEMORY_HEAPS) {
+        VkPhysicalDeviceMemoryBudgetPropertiesEXT bp = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+        VkPhysicalDeviceMemoryProperties2 mp = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2, .pNext = &bp};
+        gmp2(V.pd, &mp); out->heap_budget = bp.heapBudget[heap]; out->heap_usage = bp.heapUsage[heap];
+    }
+}
+static void img_limit_update(uint64_t cur_frame, const img_sys_snap *snap) {   // caller holds g_tmu
     vktl_cfg cfg = img_cfg();
     int env = VKA_ENV("DM_VK_IMG_LIMIT_MB", 0);
     g_img_pinned = env > 0;
@@ -2428,20 +2452,10 @@ static void img_limit_update(uint64_t cur_frame) {   // caller holds g_tmu
     uint64_t imgs = g_img_bytes + vka_imem_zbytes();
     vktl_in in = {.img_bytes = imgs, .psi_some10 = -1};
     if (env <= 0) {
-        int fd = open("/proc/meminfo", O_RDONLY | O_CLOEXEC);
-        if (fd >= 0) { char buf[2048]; ssize_t n = read(fd, buf, sizeof buf - 1); close(fd);
-                       if (n > 0) { buf[n] = 0; in.mem_total = meminfo_kb(buf, "MemTotal:") << 10; in.mem_avail = meminfo_kb(buf, "MemAvailable:") << 10; } }
-        // Memory pressure (vktl_pressure_limit): /proc/pressure/memory, read before the limit so the reserve rule and the pressure term decide on the same state
-        if (cfg.psi) psi_read(&in.psi_some10, NULL);
-        uint32_t heap = V.local_type < V.memp.memoryTypeCount ? V.memp.memoryTypes[V.local_type].heapIndex : 0;
-        if (heap < V.memp.memoryHeapCount) in.heap_size = V.memp.memoryHeaps[heap].size;
-        static PFN_vkGetPhysicalDeviceMemoryProperties2 gmp2;
-        if (V.mem_budget && !gmp2) gmp2 = (PFN_vkGetPhysicalDeviceMemoryProperties2)vk.vkGetInstanceProcAddr(V.inst, "vkGetPhysicalDeviceMemoryProperties2");
-        if (V.mem_budget && gmp2 && heap < VK_MAX_MEMORY_HEAPS) {
-            VkPhysicalDeviceMemoryBudgetPropertiesEXT bp = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
-            VkPhysicalDeviceMemoryProperties2 mp = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2, .pNext = &bp};
-            gmp2(V.pd, &mp); in.heap_budget = bp.heapBudget[heap]; in.heap_usage = bp.heapUsage[heap];
-        }
+        img_sys_snap local;
+        const img_sys_snap *sp = (snap && snap->valid) ? snap : (img_sys_sample(&cfg, &local), &local);
+        in.mem_total = sp->mem_total; in.mem_avail = sp->mem_avail; in.psi_some10 = sp->psi_some10;
+        in.heap_size = sp->heap_size; in.heap_budget = sp->heap_budget; in.heap_usage = sp->heap_usage;
         in.ws_bytes = img_ws_bytes(cur_frame);
     }
     if (env > 0) g_psi.pressed = 0;   // (DM_VK_IMG_LIMIT_MB replaces the limit: pressure is not measured, so its state must not stay pressed: 15-frame updates, no margin)
@@ -2451,6 +2465,7 @@ static void img_limit_update(uint64_t cur_frame) {   // caller holds g_tmu
     // pressure term off there is no such state, so the gate stays shut, as the build before this rule had it
     g_psi_shrink = env <= 0 && cfg.psi == 1 && pressed && in.psi_some10 >= cfg.shrink;
     atomic_store_explicit(&g_psi_pub, pressed, memory_order_relaxed);
+    atomic_store_explicit(&g_lim_next_frame, cur_frame + (pressed ? 15 : 60), memory_order_relaxed);
     if (pressed != was) {
         static _Atomic int np;
         if (atomic_fetch_add(&np, 1) < 32) VLOG("image cache: memory pressure %.1f %% (some avg10): %s, limit %llu MiB, images %.0f MiB (working set %.0f MiB, MemAvailable %.0f MiB, reserve %.0f MiB)", in.psi_some10 < 0 ? 0 : in.psi_some10,
@@ -2471,12 +2486,12 @@ static void img_limit_update(uint64_t cur_frame) {   // caller holds g_tmu
 typedef struct { vka_img *im; uint64_t last; int gpu; } prune_ent;
 static int prune_cmp(const void *a, const void *b) { const prune_ent *x = a, *y = b; return vktl_order(x->gpu, x->last, y->gpu, y->last); }
 static void img_dead_sweep_locked(uint64_t cur_frame);   // PEANUTS: dead GPU-written images (below mtl_tex_release)
-static void vka_tex_prune_locked(void) {
+static void vka_tex_prune_locked(const img_sys_snap *snap) {
     uint64_t cur_frame = vka_frame();
     if (!cur_frame) return;
     img_dead_sweep_locked(cur_frame);   // PEANUTS: before the limit: dead render targets go whatever the cache's size
     vktl_cfg cfg = img_cfg();
-    img_limit_update(cur_frame);
+    img_limit_update(cur_frame, snap);
     int pressed = g_psi.pressed;
     uint64_t limit_bytes = g_img_lim, total_bytes = g_img_bytes + vka_imem_zbytes();
     // DM_VK_PRUNE_MS=<ms> (0, the default: all at once): the most replay-thread time a frame gives to evictions. A prune takes the cache from its limit down a sixteenth,
@@ -2737,7 +2752,7 @@ vka_img *vka_tex_get(const tex_t *t, VkCommandBuffer cb) {
         if (!im) {
             t_new = now_ns();
             linger_prune_locked();   // PEANUTS: lingering images past their frames go (linger_keep)
-            vka_tex_prune_locked();
+            vka_tex_prune_locked(NULL);
             int cw = cpuw_take(t->serial, 0), tfcw = vksm_del(&g_tfcpuw, t->serial);   // (tfcw: the follow rule's flush mark put it in g_cpuw)
             mode = first_mode(t, &f, cw, tfcw);
             tf_new = mode == ST_TRACK && g_tf_rule;   // (the rule alone tracks it: vka_tf_takes)
@@ -5466,11 +5481,17 @@ static void reup_print(void) {
 }
 int vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image retirement covers the recording submission
     bindless_init();
+    img_sys_snap sys_snap = {0};
+    { uint64_t pf = vka_frame();
+      if (pf && pf >= atomic_load_explicit(&g_lim_next_frame, memory_order_relaxed) && VKA_ENV("DM_VK_IMG_LIMIT_MB", 0) <= 0) {
+          vktl_cfg pcfg = img_cfg();
+          img_sys_sample(&pcfg, &sys_snap);
+      } }
     nvn_pool_use(1);   // the re-uploads below read guest storage: no pool is finalized (and unmapped) under them. Taken before g_tmu, as write_tex does
     pthread_mutex_lock(&g_tmu);
     g_recorded_fence = vto_retire_fence(g_recorded_fence, fence);   // PEANUTS: before draining writes or releasing the table lock; never move back on another queue
     pfb_consume_locked();   // the texture IDs read through the pool in submissions done: their images stamped used, null slots written again with their images ("Texture pool reads")
-    vka_tex_prune_locked();   // (the limit measured again every 60 frames; nothing to do under it)
+    vka_tex_prune_locked(sys_snap.valid ? &sys_snap : NULL);   // (the limit measured again every 60 frames; nothing to do under it)
     // PEANUTS: fallback for reads the draw/dispatch hook cannot see: a bindless texture-pool handle is read with
     // r[i].tid == 0, so no sampled ID names its BC alias. Drain only what is still queued from earlier
     // submissions, before this submission's commands are recorded; intra-submission ordering is unchanged.
