@@ -39,6 +39,31 @@ static VkCommandPool g_pool;
 static VkCommandBuffer g_cb;   // the submission being recorded (NULL without a device)
 VkCommandBuffer vka_rp_cb(void) { return g_cb; }
 typedef struct { int kind; uint32_t mode, v, type; uint64_t addr, q0, q1; } pop;   // kind 1 event, 2 counter report, 3 frame span, 4 report marker (DM_VK_RC_LOG), 5 counted samples-passed report, 6 occlusion queries given back unread (q0..q1: their sequence numbers)
+enum { POP_POOL_SLOTS = 32, POP_POOL_CAP = 32 };
+static pop g_pop_pool[POP_POOL_SLOTS][POP_POOL_CAP];
+static _Atomic uint32_t g_pop_mask;
+static pop *pop_alloc(int n) {
+    if (n <= 0) return NULL;
+    if (n <= POP_POOL_CAP) {
+        uint32_t m = atomic_load_explicit(&g_pop_mask, memory_order_relaxed);
+        while (m != ~0u) {
+            int s = __builtin_ctz(~m);
+            if (atomic_compare_exchange_weak_explicit(&g_pop_mask, &m, m | (1u << s), memory_order_acquire, memory_order_relaxed))
+                return g_pop_pool[s];
+        }
+    }
+    return malloc((size_t)n * sizeof(pop));
+}
+static void pop_free(pop *p) {
+    if (!p) return;
+    uintptr_t base = (uintptr_t)g_pop_pool, end = base + sizeof g_pop_pool, a = (uintptr_t)p;
+    if (a >= base && a < end) {
+        unsigned s = (unsigned)((a - base) / sizeof g_pop_pool[0]);
+        atomic_fetch_and_explicit(&g_pop_mask, ~(1u << s), memory_order_release);
+        return;
+    }
+    free(p);
+}
 static pop *g_post; static int g_npost, g_postcap;
 static uint64_t g_frame, g_stat_ops, g_stat_draws, g_stat_skipped;
 static int g_origin_ll = 1, g_queue_origin_ll = 1, g_depth_zero;
@@ -444,7 +469,7 @@ static void post_run(void *ops_, int n) {   // the completion thread, in submiss
             memcpy((void *)(uintptr_t)ops[i].addr, rec, sizeof rec);
         }
     }
-    free(ops);
+    pop_free(ops);
 }
 
 // ---------- GPU time ----------
@@ -767,27 +792,27 @@ static pop *carry_take(uint64_t fence, uint64_t signal, pop *ops, int *n) {
         // same for every report carried to one signal: a game reading the GPU time between two of them read 0 ms, Ocarina of Time's dynamic resolution with the GPU waits on)
         if (g_ncarry < NCARRY) { g_carry[g_ncarry++] = (carry_t){fence, ops, *n}; *n = 0; return NULL; }
         VRED_ONCE("completion effects of more than %d unsignalled commits: dropped (events and counter reports not written)", NCARRY);   // (vka_qsched.h keeps it to QS_DEFER_MAX)
-        free(ops); *n = 0; return NULL;
+        pop_free(ops); *n = 0; return NULL;
     }
     int tot = *n, k = 0;
     for (int i = 0; i < g_ncarry; i++) if (g_carry[i].fence <= signal) tot += g_carry[i].n;
     if (tot == *n) return ops;
-    pop *all = malloc((size_t)tot * sizeof *all);
+    pop *all = pop_alloc(tot);
     if (!all) {
         for (int i = 0; i < g_ncarry; i++) {
-            if (g_carry[i].fence <= signal) free(g_carry[i].ops);
+            if (g_carry[i].fence <= signal) pop_free(g_carry[i].ops);
             else g_carry[k++] = g_carry[i];
         }
-        g_ncarry = k; free(ops); *n = 0; return NULL;
+        g_ncarry = k; pop_free(ops); *n = 0; return NULL;
     }
     int m = 0;
     for (int i = 0; i < g_ncarry; i++) {
-        if (g_carry[i].fence <= signal) { if (g_carry[i].n) memcpy(all + m, g_carry[i].ops, (size_t)g_carry[i].n * sizeof *all); m += g_carry[i].n; free(g_carry[i].ops); }
+        if (g_carry[i].fence <= signal) { if (g_carry[i].n) memcpy(all + m, g_carry[i].ops, (size_t)g_carry[i].n * sizeof *all); m += g_carry[i].n; pop_free(g_carry[i].ops); }
         else g_carry[k++] = g_carry[i];
     }
     g_ncarry = k;
     if (*n) memcpy(all + m, ops, (size_t)*n * sizeof *all);
-    free(ops); *n = tot; return all;
+    pop_free(ops); *n = tot; return all;
 }
 static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal);
 uint64_t vka_rp_sub_commit(uint64_t reserved) { uint64_t t0 = now_ns(), f = sub_commit(reserved, 0, 0); g_t_commit += now_ns() - t0; return f; }
@@ -805,10 +830,10 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
     int tail = 0;   // counted for the tail floor (DM_VK_GPU_FLOOR_AUTO=2): given back by the span op when it completes
     if (g_cb && g_stat_draws > g_sub_draws0) { int vka_floor_tail_add(void); tail = vka_floor_tail_add(); post((pop){3, 0, (uint32_t)tail, 0, g_job_frame_set ? g_job_frame : g_frame}); }   // the frame's span at the end of this submission with draws (post_run)
     if (g_cb) { vka_rp_end(); oq_flush(); }   // close pass and post submission-end query flush before snapshotting g_post
-    pop *ops = g_npost ? malloc((size_t)g_npost * sizeof *ops) : NULL; if (ops) memcpy(ops, g_post, (size_t)g_npost * sizeof *ops);
+    pop *ops = pop_alloc(g_npost); if (ops) memcpy(ops, g_post, (size_t)g_npost * sizeof *ops);
     int n = ops ? g_npost : 0; g_npost = 0;
     ops = carry_take(fence, signal, ops, &n);
-    if (!g_cb) { if (signal) vka_fence_cpu(signal, ops, n, post_run); else free(ops); return fence; }
+    if (!g_cb) { if (signal) vka_fence_cpu(signal, ops, n, post_run); else pop_free(ops); return fence; }
     vka_ub_flush();   // PEANUTS: flush outside-pass deferred inline uniform updates before submission end
     if (VKA_ENV("DM_VK_PARTLOG", 0) && g_nx) { char zb[400]; vka_rp_zstats(zb, sizeof zb); VLOG("last part of the submission of frame %llu: %llu draws%s", (unsigned long long)g_frame, (unsigned long long)(g_stat_draws - g_chunk_d0), zb); }
     vka_disp_settle(g_cb);   // the submission's last dispatches before the steps below and the next submission's (vka_draw.c "Dispatch order")

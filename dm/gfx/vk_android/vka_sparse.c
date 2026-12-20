@@ -257,6 +257,18 @@ static int cmp_img(const void *a, const void *b) {
 }
 static int cmp_pbuf(const void *a, const void *b) { const pbuf *p = a, *q = b; CMPK((uintptr_t)p->buf, (uintptr_t)q->buf); CMPK(p->seq, q->seq); return 0; }
 static int cmp_opq(const void *a, const void *b) { const popq *p = a, *q = b; CMPK((uintptr_t)p->s, (uintptr_t)q->s); CMPK(p->seq, q->seq); return 0; }
+static int vks_ensure_cap(void **p, size_t *cap, size_t need, size_t elem) {
+    if (need <= *cap) return 1;
+    size_t c = *cap ? *cap : 16;
+    while (c < need) { if (c > SIZE_MAX / 2) { c = need; break; } c *= 2; }
+    if (c > SIZE_MAX / elem) return 0;
+    void *np = realloc(*p, c * elem);
+    if (!np) return 0;
+    *p = np; *cap = c; return 1;
+}
+static void vks_trim_cap(void **p, size_t *cap) {
+    if (*cap > 4096) { free(*p); *p = NULL; *cap = 0; }
+}
 void vks_queue_locked(uint32_t *nw, VkSemaphore *ws, uint64_t *wv, VkPipelineStageFlags *wst) {
     pthread_mutex_lock(&g_ks);
     if (!g_stl) { pthread_mutex_unlock(&g_ks); return; }   // no sparse image yet
@@ -273,10 +285,19 @@ void vks_queue_locked(uint32_t *nw, VkSemaphore *ws, uint64_t *wv, VkPipelineSta
         for (uint32_t i = 0; i < g_npi; i++) ni += !i || g_pi[i].s != g_pi[i - 1].s;
         for (uint32_t i = 0; i < g_npo; i++) no += !i || g_po[i].s != g_po[i - 1].s;
         uint32_t nbuf = 0; for (uint32_t i = 0; i < g_npb; i++) nbuf += !i || g_pb[i].buf != g_pb[i - 1].buf;
-        VkSparseBufferMemoryBindInfo *bu = calloc(nbuf + 1, sizeof *bu); VkSparseMemoryBind *bb = malloc(((size_t)g_npb + 1) * sizeof *bb);
-        VkSparseImageMemoryBindInfo *ii = calloc(ni + 1, sizeof *ii); VkSparseImageOpaqueMemoryBindInfo *oi = calloc(no + 1, sizeof *oi);
-        VkSparseImageMemoryBind *ib = malloc(((size_t)g_npi + 1) * sizeof *ib); VkSparseMemoryBind *ob = malloc(((size_t)g_npo + 1) * sizeof *ob);
-        if (ii && oi && ib && ob && bu && bb) {
+        static VkSparseBufferMemoryBindInfo *s_bu; static size_t c_bu;
+        static VkSparseMemoryBind *s_bb; static size_t c_bb;
+        static VkSparseImageMemoryBindInfo *s_ii; static size_t c_ii;
+        static VkSparseImageOpaqueMemoryBindInfo *s_oi; static size_t c_oi;
+        static VkSparseImageMemoryBind *s_ib; static size_t c_ib;
+        static VkSparseMemoryBind *s_ob; static size_t c_ob;
+        int ok = vks_ensure_cap((void **)&s_bu, &c_bu, (size_t)nbuf + 1, sizeof *s_bu)
+              && vks_ensure_cap((void **)&s_bb, &c_bb, (size_t)g_npb + 1, sizeof *s_bb)
+              && vks_ensure_cap((void **)&s_ii, &c_ii, (size_t)ni + 1, sizeof *s_ii)
+              && vks_ensure_cap((void **)&s_oi, &c_oi, (size_t)no + 1, sizeof *s_oi)
+              && vks_ensure_cap((void **)&s_ib, &c_ib, (size_t)g_npi + 1, sizeof *s_ib)
+              && vks_ensure_cap((void **)&s_ob, &c_ob, (size_t)g_npo + 1, sizeof *s_ob);
+        if (ok) {
             // Everything handed to the queue before: an empty submission signals g_sig + 1 once all of it (and the batch before, which it waits for: a timeline's values are
             // signalled in order) is done. vkQueueBindSparse does not wait for earlier submissions by itself, and replay parts and upload batches do not all signal V.tl
             uint64_t pre = g_sig + 1, n = pre + 1;
@@ -288,12 +309,12 @@ void vks_queue_locked(uint32_t *nw, VkSemaphore *ws, uint64_t *wv, VkPipelineSta
             VkResult r = vk.vkQueueSubmit(V.q, 1, &psi, VK_NULL_HANDLE);
             if (!r) {
                 g_sig = pre;
-                ni = 0; for (uint32_t i = 0; i < g_npi; i++) { ib[i] = g_pi[i].b; if (!i || g_pi[i].s != g_pi[i - 1].s) { ii[ni].image = g_pi[i].s->img; ii[ni].pBinds = &ib[i]; ni++; } ii[ni - 1].bindCount++; }
-                no = 0; for (uint32_t i = 0; i < g_npo; i++) { ob[i] = g_po[i].b; if (!i || g_po[i].s != g_po[i - 1].s) { oi[no].image = g_po[i].s->img; oi[no].pBinds = &ob[i]; no++; } oi[no - 1].bindCount++; }
-                nbuf = 0; for (uint32_t i = 0; i < g_npb; i++) { bb[i] = g_pb[i].b; if (!i || g_pb[i].buf != g_pb[i - 1].buf) { bu[nbuf].buffer = g_pb[i].buf; bu[nbuf].pBinds = &bb[i]; nbuf++; } bu[nbuf - 1].bindCount++; }
+                ni = 0; for (uint32_t i = 0; i < g_npi; i++) { s_ib[i] = g_pi[i].b; if (!i || g_pi[i].s != g_pi[i - 1].s) { s_ii[ni] = (VkSparseImageMemoryBindInfo){.image = g_pi[i].s->img, .pBinds = &s_ib[i]}; ni++; } s_ii[ni - 1].bindCount++; }
+                no = 0; for (uint32_t i = 0; i < g_npo; i++) { s_ob[i] = g_po[i].b; if (!i || g_po[i].s != g_po[i - 1].s) { s_oi[no] = (VkSparseImageOpaqueMemoryBindInfo){.image = g_po[i].s->img, .pBinds = &s_ob[i]}; no++; } s_oi[no - 1].bindCount++; }
+                nbuf = 0; for (uint32_t i = 0; i < g_npb; i++) { s_bb[i] = g_pb[i].b; if (!i || g_pb[i].buf != g_pb[i - 1].buf) { s_bu[nbuf] = (VkSparseBufferMemoryBindInfo){.buffer = g_pb[i].buf, .pBinds = &s_bb[i]}; nbuf++; } s_bu[nbuf - 1].bindCount++; }
                 VkTimelineSemaphoreSubmitInfo ti = {VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO, .waitSemaphoreValueCount = 1, .pWaitSemaphoreValues = &pre, .signalSemaphoreValueCount = 1, .pSignalSemaphoreValues = &n};
-                VkBindSparseInfo bi = {VK_STRUCTURE_TYPE_BIND_SPARSE_INFO, .pNext = &ti, .waitSemaphoreCount = 1, .pWaitSemaphores = &g_stl, .bufferBindCount = nbuf, .pBufferBinds = bu, .imageOpaqueBindCount = no, .pImageOpaqueBinds = oi,
-                                       .imageBindCount = ni, .pImageBinds = ii, .signalSemaphoreCount = 1, .pSignalSemaphores = &g_stl};
+                VkBindSparseInfo bi = {VK_STRUCTURE_TYPE_BIND_SPARSE_INFO, .pNext = &ti, .waitSemaphoreCount = 1, .pWaitSemaphores = &g_stl, .bufferBindCount = nbuf, .pBufferBinds = s_bu, .imageOpaqueBindCount = no, .pImageOpaqueBinds = s_oi,
+                                       .imageBindCount = ni, .pImageBinds = s_ii, .signalSemaphoreCount = 1, .pSignalSemaphores = &g_stl};
                 r = vk.vkQueueBindSparse(V.q, 1, &bi, VK_NULL_HANDLE);
             }
             if (r == VK_ERROR_DEVICE_LOST) vka_device_lost("a sparse bind batch");   // (it takes neither lock)
@@ -308,7 +329,8 @@ void vks_queue_locked(uint32_t *nw, VkSemaphore *ws, uint64_t *wv, VkPipelineSta
                 blocks_trim();
             }
         } else VRED_ONCE("sparse bind batch not built (no memory): the binds wait for the next submission");
-        free(ii); free(oi); free(ib); free(ob); free(bu); free(bb);
+        vks_trim_cap((void **)&s_ii, &c_ii); vks_trim_cap((void **)&s_oi, &c_oi); vks_trim_cap((void **)&s_ib, &c_ib);
+        vks_trim_cap((void **)&s_ob, &c_ob); vks_trim_cap((void **)&s_bu, &c_bu); vks_trim_cap((void **)&s_bb, &c_bb);
     }
     if (g_sval) { ws[*nw] = g_stl; wv[*nw] = g_sval; wst[*nw] = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT; (*nw)++; }
     pthread_mutex_unlock(&g_ks);

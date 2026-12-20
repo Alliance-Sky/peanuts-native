@@ -112,10 +112,22 @@ int vka_memu_vs_feeds(vka_shader *vs, vka_shader *fs) {
     if (!vs || vs->memu != 2 || !fs || !fs->e || fs->e->stage != DMSH_VK_STAGE_FS) return 1;
     vka_shader *ms = vka_shader_by_key(vs->key ^ VKA_MEMU_KEY_VS); vka_memu_sh *d = ms ? vka_memu_of(ms) : NULL;
     if (!d) return 1;
-    char err[128]; size_t nb = 0; uint64_t in = 0;
-    uint32_t *w = vka_shader_memu_words(fs, &nb, err, sizeof err);   // (the pixel shader's base words; their inputs are every module's)
-    int known = w && vka_memu_fs_input_locs(w, nb / 4, &in);
-    free(w);
+    uint64_t in = 0;
+    int8_t st = __atomic_load_n(&fs->fs_in_state, __ATOMIC_ACQUIRE);
+    int known;
+    if (st > 0) {
+        in = __atomic_load_n(&fs->fs_in_locs, __ATOMIC_RELAXED);
+        known = 1;
+    } else if (st < 0) {
+        known = 0;
+    } else {
+        char err[128]; size_t nb = 0;
+        uint32_t *w = vka_shader_memu_words(fs, &nb, err, sizeof err);   // (the pixel shader's base words; their inputs are every module's)
+        known = w && vka_memu_fs_input_locs(w, nb / 4, &in);
+        free(w);
+        if (known) __atomic_store_n(&fs->fs_in_locs, in, __ATOMIC_RELAXED);
+        __atomic_store_n(&fs->fs_in_state, (int8_t)(known ? 1 : -1), __ATOMIC_RELEASE);
+    }
     return !known || !(in & ~vka_memu_vs_locs(&d->L));
 }
 
