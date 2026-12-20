@@ -52,9 +52,9 @@ public final class Kits {
     public static final String TOOLS_GAMES = "dm/games/";
 
     /** The kits' release: fixed links on github.com, no API call (the releases API allows 60 calls an hour per address without a token) */
-    static final String BASE = "https://github.com/igawa6/peanuts-native/releases/download/" + tag(BuildConfig.VERSION_NAME) + "/";
+    static final String BASE = "https://github.com/igawa6/peanuts-native/releases/download/" + tag(BuildConfig.NX_KITS_VERSION) + "/";
     /** Its page, for a player who brings a kit file from another device */
-    public static final String PAGE = "https://github.com/igawa6/peanuts-native/releases/tag/" + tag(BuildConfig.VERSION_NAME);
+    public static final String PAGE = "https://github.com/igawa6/peanuts-native/releases/tag/" + tag(BuildConfig.NX_KITS_VERSION);
 
     /**
      * The kits release of an app version's line (kits.py tag says the same): "kits" for 0.1.x, which stays as it is, and "kits-&lt;major&gt;.&lt;minor&gt;" from 0.2.0 on,
@@ -206,7 +206,7 @@ public final class Kits {
         String t = apkTable;
         File f = new File(dir(app), INDEX);
         if (f.isFile()) {
-            try { t = overlay(apkTable, new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8), BuildConfig.VERSION_NAME, NOT_ADDED::put); }
+            try { t = overlay(apkTable, new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8), BuildConfig.NX_KITS_VERSION, NOT_ADDED::put); }
             catch (IOException e) { t = apkTable; }
         }
         return unsignedToo ? unsignedRows(app, t, apkTable, NOT_ADDED::put) : t;
@@ -386,7 +386,7 @@ public final class Kits {
     private static Map<String, Kit> fetched(Context c, Map<String, String> later) {
         File f = new File(dir(c), FETCHED);
         if (!f.isFile()) return null;
-        try { return parse(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8), BuildConfig.VERSION_NAME, later::put); } catch (IOException e) { return null; }
+        try { return parse(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8), BuildConfig.NX_KITS_VERSION, later::put); } catch (IOException e) { return null; }
     }
 
     /** The app version the releases' newer kit of the game needs when this app is older, else null (the build log's line: manifest kept the one it has) */
@@ -397,7 +397,7 @@ public final class Kits {
 
     static Map<String, Kit> baked(Context c) {
         try (InputStream in = c.getAssets().open(BAKED)) {
-            Map<String, Kit> m = parse(text(in), BuildConfig.VERSION_NAME);
+            Map<String, Kit> m = parse(text(in), BuildConfig.NX_KITS_VERSION);
             return m != null ? m : new HashMap<>();
         } catch (IOException e) {
             return new HashMap<>();
@@ -446,7 +446,7 @@ public final class Kits {
      * that kit, whatever manifest a background check brings meanwhile. A pin of another app version counts for nothing (parse).
      */
     static void pin(Context c, Kit k) throws IOException {
-        replace(new File(dir(c), "pin-" + k.titleId + ".tsv"), ("# build kits\tformat 1\tapp " + BuildConfig.VERSION_NAME + "\n" + k.titleId + "\t" + k.version + "\t" + k.file
+        replace(new File(dir(c), "pin-" + k.titleId + ".tsv"), ("# build kits\tformat 1\tapp " + BuildConfig.NX_KITS_VERSION + "\n" + k.titleId + "\t" + k.version + "\t" + k.file
                 + "\t" + k.size + "\t" + k.sha256 + (k.build.isEmpty() ? "" : "\t" + k.build + "\t" + k.play) + "\n").getBytes(StandardCharsets.UTF_8));
     }
 
@@ -454,7 +454,7 @@ public final class Kits {
         File f = new File(dir(c), "pin-" + titleId + ".tsv");
         if (!f.isFile()) return null;
         try {
-            Map<String, Kit> m = parse(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8), BuildConfig.VERSION_NAME);
+            Map<String, Kit> m = parse(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8), BuildConfig.NX_KITS_VERSION);
             return m == null ? null : m.get(titleId);
         } catch (IOException e) { return null; }
     }
@@ -642,8 +642,8 @@ public final class Kits {
         if (!remote()) return false;
         if (!allowed(c)) { log.line("build kits: downloads are not allowed (Settings › App › Build kits): nothing fetched"); return false; }
         try {
-            byte[] b = fetchSigned("kits-" + BuildConfig.VERSION_NAME + ".tsv", 1 << 20);
-            if (parse(new String(b, StandardCharsets.UTF_8), BuildConfig.VERSION_NAME) == null) log.line("build kits: the releases' manifest is not one for " + BuildConfig.VERSION_NAME + ": kept the one in hand");
+            byte[] b = fetchSigned("kits-" + BuildConfig.NX_KITS_VERSION + ".tsv", 1 << 20);
+            if (parse(new String(b, StandardCharsets.UTF_8), BuildConfig.NX_KITS_VERSION) == null) log.line("build kits: the releases' manifest is not one for " + BuildConfig.NX_KITS_VERSION + ": kept the one in hand");
             else replace(new File(dir(c), FETCHED), b);
         } catch (IOException e) {
             log.line("build kits: manifest not fetched (" + e.getMessage() + "): the one in hand");
@@ -659,13 +659,13 @@ public final class Kits {
         }
         // and this version's game index (a fix that adds a game version: Profile.all from the next start)
         try {
-            byte[] b = fetchSigned("kits-index-" + BuildConfig.VERSION_NAME + ".tsv", 4 << 20);
+            byte[] b = fetchSigned("kits-index-" + BuildConfig.NX_KITS_VERSION + ".tsv", 4 << 20);
             String text = new String(b, StandardCharsets.UTF_8);
-            if (!text.startsWith("# build kit index") || !Arrays.asList(text.split("\n")[0].split("\t")).contains("app " + BuildConfig.VERSION_NAME))
-                log.line("build kits: the releases' index is not one for " + BuildConfig.VERSION_NAME + ": kept the one in hand");
+            if (!text.startsWith("# build kit index") || !Arrays.asList(text.split("\n")[0].split("\t")).contains("app " + BuildConfig.NX_KITS_VERSION))
+                log.line("build kits: the releases' index is not one for " + BuildConfig.NX_KITS_VERSION + ": kept the one in hand");
             else {
                 replace(new File(dir(c), INDEX), b);
-                overlay(BuildConfig.NX_PROFILES, text, BuildConfig.VERSION_NAME, (id, why) -> log.line("build kits: the index does not add " + id + ": " + why));   // and why (it counts from the next start)
+                overlay(BuildConfig.NX_PROFILES, text, BuildConfig.NX_KITS_VERSION, (id, why) -> log.line("build kits: the index does not add " + id + ": " + why));   // and why (it counts from the next start)
             }
         } catch (IOException e) {
             log.line("build kits: index not fetched (" + e.getMessage() + ")");
