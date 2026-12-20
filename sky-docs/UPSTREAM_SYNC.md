@@ -8,6 +8,7 @@
 | Commit / Source | Summary | Touched Paths | Status |
 |---|---|---|---|
 | `2765cea5` (`fix/vka-tbuf-pending-fast-path`) | Fast-path whole-memory `vka_tex_gw_tbuf_pending(0, UINT64_MAX)`, skip redundant bloom rebuilds in `vka_tex_prepare`, early-return empty `vksx_clear`, bump `GW_WIDE_MAX` 16 -> 64 | `dm/gfx/vk_android/vka_tex.c`, `dm/gfx/vk_android/vka_spanix.h`, `peanuts-docs/agents/symptoms.md`, `peanuts-docs/reference/frame-rate.md` | Carried (drop once upstreamed in `igawa6`) |
+| `sky-perf` (`vka_mem` maps snapshot) | Adaptive 64 KiB/256 KiB `g_pblk_shift` (<=16 GiB vs >16 GiB AS), non-guest `prot_mark` early exit, raw `open`+`read`+inline hex `/proc/self/maps` parser (`16 KiB` static / `4 KiB` stack) | `dm/gfx/vk_android/vka_mem.c` | Fork-only |
 | `sky-docs/` init | Branch tracking and audit docs | `sky-docs/*` | Fork-only |
 
 ## Sync Procedure (with `igawa6/peanuts-native`)
