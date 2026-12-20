@@ -85,6 +85,8 @@ if (!(nxPackEngine in ['fake', 'native'])) throw new GradleException("nxPackEngi
 // leaves them out of the APK, and the app downloads each game's build kit (./gradlew nxKits) when it builds the game. A release turns it on with -PnxKits=remote
 // once the kits of its version are on its line's kits release (peanuts/scripts/release-kits.sh): an APK without its kits published could build nothing
 def nxKits = providers.gradleProperty('nxKits').getOrElse('bundled')
+// PEANUTS-DEV: keep remote build kits pinned to upstream peanuts/VERSION so fork version bumps still fetch upstream kit hotfixes
+def nxKitsVersion = providers.gradleProperty('nxKitsVersion').getOrElse(nxAppId == 'peanutsdev' && peanutsVersionFile.isFile() ? peanutsVersionFile.text.trim() : nxVersion)
 if (!(nxKits in ['bundled', 'remote'])) throw new GradleException("nxKits must be bundled or remote, not $nxKits")
 if (nxKits == 'remote' && !(nxGenericHost && nxPackEngine == 'native')) throw new GradleException('-PnxKits=remote needs the generic host and the native pack engine')
 // PEANUTS: the releases' signing key (BUILD-KITS.md, Signing): a remote app takes a fetched manifest, history or index only with its signature (Kits.signed).
@@ -501,6 +503,7 @@ android {
         buildConfigField 'String', 'NX_REWRITER', "\"$nxRewriter\""
         buildConfigField 'boolean', 'NX_GENERIC_HOST', "$nxGenericHost"   // PEANUTS: Native.java/PackService.java branch on this instead of the per-title libnxhost_<id>.so name
         buildConfigField 'String', 'NX_KITS', "\"$nxKits\""   // PEANUTS: bundled or remote (dev.peanuts.build.Kits)
+        buildConfigField 'String', 'NX_KITS_VERSION', "\"$nxKitsVersion\""   // PEANUTS-DEV: upstream manifest version for remote build kits
         buildConfigField 'String', 'NX_KITS_KEY', "\"$nxKitsKey\""   // PEANUTS: the releases' public key (Kits.signed); empty: a bundled APK that fetches no kits
         buildConfigField 'boolean', 'NX_MOD_KITS', "$nxModKits"   // PEANUTS: whether a newer mod kit may come from the releases (dev.peanuts.build.ModKits)
         externalNativeBuild {
@@ -892,14 +895,14 @@ if (nxGenericHost) {
     def kitNotes = new File(repo, 'peanuts/kits/games')
     // the game index, kits-index-<version>.tsv: each game's NX_PROFILES row as Profile.parse reads it (the same rows, real tabs and line ends), so a fix on the kits
     // release can change what the launcher knows of a game, a build row for one, without an app update. A remote APK carries it and the history as assets/kits/
-    def kitIndex = "# build kit index\tformat 1\tapp $nxVersion\n" + nxProfiles.replace('\\t', '\t').replace('\\n', '\n') + '\n'
-    def kitLine = nxVersion =~ /^(\d+)\.(\d+)/
+    def kitIndex = "# build kit index\tformat 1\tapp $nxKitsVersion\n" + nxProfiles.replace('\\t', '\t').replace('\\n', '\n') + '\n'
+    def kitLine = nxKitsVersion =~ /^(\d+)\.(\d+)/
     def kitBaselines = kitLine.find() && (kitLine.group(1).toInteger() > 0 || kitLine.group(2).toInteger() >= 2)   // the manifest's baseline column, from 0.2.0 on
     def kits = tasks.register('nxKits') {
         dependsOn genProfiles
         inputs.files(nxGames.collect { new File(repo, "dm/games/$it") })
         inputs.files(genProfiles)
-        inputs.property('version', nxVersion)
+        inputs.property('version', nxKitsVersion)
         inputs.property('commit', commit ?: 'unknown')
         inputs.files(fileTree(kitNotes), new File(repo, 'peanuts/scripts/kits.py'), new File(repo, 'peanuts/kits/first-versions.tsv'))
         inputs.property('index', kitIndex)
@@ -958,15 +961,15 @@ if (nxGenericHost) {
             // from 0.2.0 on each kit's minimum app version (kits.py min-app: the highest of the line's X.Y.0 and the first app versions, peanuts/kits/first-versions.tsv,
             // of what it holds), so an older app of the line keeps the kit it has rather than take one it cannot read (Kits.parse)
             if (kitBaselines) {
-                def ask = new ProcessBuilder(['python3', new File(repo, 'peanuts/scripts/kits.py').path, 'min-app', nxVersion, out.path]).redirectErrorStream(true).start()
+                def ask = new ProcessBuilder(['python3', new File(repo, 'peanuts/scripts/kits.py').path, 'min-app', nxKitsVersion, out.path]).redirectErrorStream(true).start()
                 def said = ask.inputStream.text
                 if (ask.waitFor() != 0) throw new GradleException("build kits' minimum app versions: $said")
                 def mins = said.readLines().findAll { it ==~ /[0-9A-F]{16}\t\d+\.\d+\.\d+(\.\d+)?/ }.collectEntries { it.split('\t') as List }
                 rows = rows.collect { r -> def g = r.split('\t')[0]; if (!mins[g]) throw new GradleException("build kits: no minimum app version of $g"); "$r\t${mins[g]}" }
             }
-            def manifest = (["# build kits\tformat 1\tapp $nxVersion\tcommit ${commit ?: 'unknown'}", '# title ID\tversion\tfile\tsize\tsha256\tbuild\tplay' + (kitBaselines ? '\tbaseline\tmin_app' : '')] + rows).join('\n') + '\n'
-            new File(out, "kits-${nxVersion}.tsv").text = manifest
-            new File(out, "kits-index-${nxVersion}.tsv").setText(kitIndex, 'UTF-8')
+            def manifest = (["# build kits\tformat 1\tapp $nxKitsVersion\tcommit ${commit ?: 'unknown'}", '# title ID\tversion\tfile\tsize\tsha256\tbuild\tplay' + (kitBaselines ? '\tbaseline\tmin_app' : '')] + rows).join('\n') + '\n'
+            new File(out, "kits-${nxKitsVersion}.tsv").text = manifest
+            new File(out, "kits-index-${nxKitsVersion}.tsv").setText(kitIndex, 'UTF-8')
             def baked = new File(kitsAssets.get().asFile, 'kits')
             project.delete(baked); baked.mkdirs()
             new File(baked, 'manifest.tsv').text = manifest
