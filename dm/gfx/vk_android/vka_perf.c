@@ -39,7 +39,7 @@ static struct {
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static APerformanceHintSession *g_s; static int g_state;   // 0 not tried, 1 usable, -1 not available / off
 enum { MAXT = 16, MAXGT = 4 };
-static int32_t g_tid[MAXT], g_gtid[MAXGT]; static int g_nt, g_ngt, g_dirty, g_guest_refused, g_guest_fails;
+static int32_t g_tid[MAXT], g_gtid[MAXGT]; static int g_nt, g_dirty, g_guest_refused, g_guest_fails; static _Atomic int g_ngt;
 int64_t vka_cap_period_clamp(int64_t ns);   // PEANUTS: the active frame cap's period as the shortest (vka_dev.c, the GPU floor's rule too)
 static int64_t g_target = 16666667;
 
@@ -70,7 +70,8 @@ static int avail(void) {
 static int adpf_build_tids(int32_t *out) {   // g_mu held
     int n = g_nt < MAXT ? g_nt : MAXT;
     for (int i = 0; i < n; i++) out[i] = g_tid[i];
-    for (int i = 0; i < g_ngt && n < MAXT; i++) {
+    int ngt = atomic_load_explicit(&g_ngt, memory_order_relaxed);
+    for (int i = 0; i < ngt && n < MAXT; i++) {
         int dup = 0; for (int j = 0; j < n; j++) if (out[j] == g_gtid[i]) { dup = 1; break; }
         if (!dup) out[n++] = g_gtid[i];
     }
@@ -82,7 +83,7 @@ static void session_update(void) {   // g_mu held
     if (g_s && H.threads) {
         int32_t comb[MAXT]; int nc = adpf_build_tids(comb);
         if (!H.threads(g_s, comb, (size_t)nc)) return;
-        if (g_ngt) { g_ngt = 0; if (!H.threads(g_s, g_tid, (size_t)g_nt)) return; }
+        if (atomic_load_explicit(&g_ngt, memory_order_relaxed)) { atomic_store_explicit(&g_ngt, 0, memory_order_relaxed); if (!H.threads(g_s, g_tid, (size_t)g_nt)) return; }
     }
     if (g_s && H.close) H.close(g_s);
     g_s = NULL; int pipe = 0;
@@ -157,21 +158,23 @@ void vka_perf_frame(double period_s) {
     int64_t gpu = 0;   // the newest frame whose GPU time is in (it comes in a few frames late)
     int64_t s_start = 0, s_total = 0;   // DM_VK_ADPF_SPAN: that frame's start (CLOCK_MONOTONIC) and its span
     int with_gpu = H.report2 && H.wd_create && H.wd_gpu && VKA_ENV("DM_VK_ADPF_GPU", 1), pct = with_gpu ? span_pct() : 0;   // (the span goes in the reports with GPU time only)
+    static __thread uint64_t reported; uint64_t rep_cand = 0;
     if (with_gpu) {
-        static __thread uint64_t reported; uint64_t f = vka_frame();
+        uint64_t f = vka_frame();
         for (uint64_t k = 2; k < 14 && k < f; k++) {
             uint64_t g = f - k; double gm = mtl_gpu_ms(g); if (!(gm > 0)) continue;
             if (!pct) { gpu = (int64_t)(gm * 1e6); break; }
             if (g <= reported) break;   // reported already: nothing newer is in
             uint64_t sp = vka_floor_span_of(g), st = vka_frame_start_ns(g), now = now_ns();
             if (!sp || !st || st > now || now - st > 2000000000ull) continue;
-            gpu = (int64_t)(gm * 1e6); s_total = (int64_t)sp; s_start = w - (int64_t)(now - st); reported = g;
+            gpu = (int64_t)(gm * 1e6); s_total = (int64_t)sp; s_start = w - (int64_t)(now - st); rep_cand = g;
             break;
         }
     }
     int64_t raw_tgt = pct ? span_target(period_s, pct) : vka_cap_period_clamp(period_s > 0.004 && period_s < 0.2 ? (int64_t)(period_s * 1e9) : 16666667);   // PEANUTS: the frame cap's period for the GPU floor and ADPF (0.1.8)
     int64_t tgt = pct ? raw_tgt : adpf_target_ns(raw_tgt);
-    pthread_mutex_lock(&g_mu);
+    if (pthread_mutex_trylock(&g_mu) != 0) return;
+    if (rep_cand) reported = rep_cand;
     session_update();
     if (g_s && tgt != g_target) { g_target = tgt; H.target(g_s, tgt); VLOG("ADPF target %.2f ms", tgt / 1e6); }
     if (g_s && pct) {
@@ -417,8 +420,9 @@ static void ts_busiest(const tsnap *base, const tsnap *now, char *out, size_t n)
 }
 static void adpf_guest_scan(const tsnap *prev, const tsnap *now) {
     if (!VKA_ENV("DM_VK_ADPF_GUEST", 0)) {
+        if (!atomic_load_explicit(&g_ngt, memory_order_relaxed)) return;
         pthread_mutex_lock(&g_mu);
-        if (g_ngt && g_s && H.threads) { g_ngt = 0; H.threads(g_s, g_tid, (size_t)g_nt); }
+        if (atomic_load_explicit(&g_ngt, memory_order_relaxed) && g_s && H.threads) { atomic_store_explicit(&g_ngt, 0, memory_order_relaxed); H.threads(g_s, g_tid, (size_t)g_nt); }
         pthread_mutex_unlock(&g_mu);
         return;
     }
@@ -452,17 +456,17 @@ static void adpf_guest_scan(const tsnap *prev, const tsnap *now) {
     for (int i = 1; i < npick; i++) { int32_t v = pick[i]; int j = i - 1; while (j >= 0 && pick[j] > v) { pick[j + 1] = pick[j]; j--; } pick[j + 1] = v; }
     pthread_mutex_lock(&g_mu);
     if (!g_s || !H.threads || g_guest_refused) { pthread_mutex_unlock(&g_mu); return; }
-    if (npick == g_ngt && (!npick || !memcmp(pick, g_gtid, (size_t)npick * sizeof *pick))) { pthread_mutex_unlock(&g_mu); return; }
-    int oldn = g_ngt;
-    g_ngt = npick;
+    int oldn = atomic_load_explicit(&g_ngt, memory_order_relaxed);
+    if (npick == oldn && (!npick || !memcmp(pick, g_gtid, (size_t)npick * sizeof *pick))) { pthread_mutex_unlock(&g_mu); return; }
+    atomic_store_explicit(&g_ngt, npick, memory_order_relaxed);
     if (npick) memcpy(g_gtid, pick, (size_t)npick * sizeof *pick);
     int32_t comb[MAXT]; int ncomb = adpf_build_tids(comb);
     int r = H.threads(g_s, comb, (size_t)ncomb);
     if (!r) {
         g_guest_fails = 0;
-        static int ng; if (ng++ < 8) VLOG("ADPF guest threads: %d (%d total)", g_ngt, ncomb);
+        static int ng; if (ng++ < 8) VLOG("ADPF guest threads: %d (%d total)", npick, ncomb);
     } else {
-        g_ngt = 0;
+        atomic_store_explicit(&g_ngt, 0, memory_order_relaxed);
         if (oldn && npick) H.threads(g_s, g_tid, (size_t)g_nt);
         if (++g_guest_fails >= 3) { g_guest_refused = 1; VLOG("ADPF guest threads refused (%d): keeping %d core threads", r, g_nt); }
     }
@@ -502,32 +506,45 @@ static void *ts_main(void *a) {
     }
     return NULL;
 }
-void mtl_frame_extra(uint64_t f, char *out, size_t n) {
+enum { FE_RING = 16 };
+typedef struct { uint64_t f; uint8_t valid; uint64_t room, sub, sc, enc, save, pw, pl, pln, plb, gv, wr, wo, nn, nns, kept, fill, skip; } fe_rec;
+static fe_rec g_fe[FE_RING];
+void mtl_frame_extra_record(uint64_t f) {
     static uint64_t proom, psub, penc, psave, ppw, ppl, pplb, ppln, pgv, pwr, pwo, pt, psc, pnn, pnns; static int init;
     static uint64_t pkept, pskip, pfill; uint64_t kept = 0, skip = 0, fill = 0; vka_pso_frame_waits(&kept, &skip, &fill);   // PEANUTS
     uint64_t nn = 0, nns = 0; vka_tex_new_stats(&nn, &nns);
     uint64_t room = 0, sub = 0, enc = vka_enc_waits(), save = 0, pw = 0, pl = 0, plb = 0, pln = 0, gv = 0, wr = 0, wo = 0, t = ts_now(), sc = vka_worker_sub_cpu(); vka_worker_waits(&room, &sub); vka_pso_waits(&save, &pw);
     vka_mem_waits(&pl, &plb, &pln, &gv, &wr, &wo);
     static int ts_on = -1; if (ts_on < 0) { ts_on = ts_period_ms() > 0; if (ts_on) { pthread_t th; if (pthread_create(&th, NULL, ts_main, NULL)) ts_on = 0; else pthread_detach(th); } }
-    if (init && n) {
-        snprintf(out, n, "game waited for the replay worker %.1f, replay recording %.1f (its CPU %.1f), replay waited for the encoder %.1f, cache save %.1f, waited for prewarm %.1f; "
-                         "pool placement %.1f ms (%llu pools, %.1f MB), give-back %.1f ms, the pool table's lock waited for: replay %.1f, others %.1f; new images %llu, %.1f ms with their first content",
-                 (room - proom) / 1e6, (sub - psub) / 1e6, (sc - psc) / 1e6, (enc - penc) / 1e6, (save - psave) / 1e6, (pw - ppw) / 1e6,
-                 (pl - ppl) / 1e6, (unsigned long long)(pln - ppln), (plb - pplb) / 1048576.0, (gv - pgv) / 1e6, (wr - pwr) / 1e6, (wo - pwo) / 1e6,
-                 (unsigned long long)(nn - pnn), (nns - pnns) / 1e6);
-        size_t o = strlen(out);   // PEANUTS: the pipelines' share the replay recording holds: kept-result draws' pipelines waited for, pipeline states filled, draws skipped
-        if (o < n) snprintf(out + o, n - o, "; kept-result pipelines waited for %.1f ms, pipeline states filled %.1f ms, skipped draws %llu",
-                            (kept - pkept) / 1e6, (fill - pfill) / 1e6, (unsigned long long)(skip - pskip));
-        if (ts_on && t - pt >= 100000000ull) {   // a long frame: the sampler names its busiest threads (read back at print time, mtl_gpu_extra)
+    fe_rec *e = &g_fe[f % FE_RING]; e->f = f; e->valid = (uint8_t)init;
+    if (init) {
+        e->room = room - proom; e->sub = sub - psub; e->sc = sc - psc; e->enc = enc - penc; e->save = save - psave; e->pw = pw - ppw;
+        e->pl = pl - ppl; e->pln = pln - ppln; e->plb = plb - pplb; e->gv = gv - pgv; e->wr = wr - pwr; e->wo = wo - pwo;
+        e->nn = nn - pnn; e->nns = nns - pnns; e->kept = kept - pkept; e->fill = fill - pfill; e->skip = skip - pskip;
+        if (ts_on && t > pt && t - pt >= 100000000ull) {   // a long frame: the sampler names its busiest threads (read back at print time, mtl_gpu_extra)
             pthread_mutex_lock(&g_tsmu);
             int q = (int)(f % TS_REQ); g_tsq[q].f = f; g_tsq[q].since = pt; g_tsq[q].state = 1; g_tsq[q].s[0] = 0;
             pthread_cond_signal(&g_tscv);
             pthread_mutex_unlock(&g_tsmu);
         }
-    } else if (n) out[0] = 0;
+    }
     proom = room; psub = sub; penc = enc; psave = save; ppw = pw; ppl = pl; pplb = plb; ppln = pln; pgv = gv; pwr = wr; pwo = wo; pt = t; psc = sc; pnn = nn; pnns = nns; init = 1;
     pkept = kept; pskip = skip; pfill = fill;   // PEANUTS
 }
+void mtl_frame_extra_fmt(uint64_t f, char *out, size_t n) {
+    if (!n) return;
+    const fe_rec *e = &g_fe[f % FE_RING];
+    if (!e->valid || e->f != f) { out[0] = 0; return; }
+    snprintf(out, n, "game waited for the replay worker %.1f, replay recording %.1f (its CPU %.1f), replay waited for the encoder %.1f, cache save %.1f, waited for prewarm %.1f; "
+                     "pool placement %.1f ms (%llu pools, %.1f MB), give-back %.1f ms, the pool table's lock waited for: replay %.1f, others %.1f; new images %llu, %.1f ms with their first content",
+             e->room / 1e6, e->sub / 1e6, e->sc / 1e6, e->enc / 1e6, e->save / 1e6, e->pw / 1e6,
+             e->pl / 1e6, (unsigned long long)e->pln, e->plb / 1048576.0, e->gv / 1e6, e->wr / 1e6, e->wo / 1e6,
+             (unsigned long long)e->nn, e->nns / 1e6);
+    size_t o = strlen(out);   // PEANUTS: the pipelines' share the replay recording holds: kept-result draws' pipelines waited for, pipeline states filled, draws skipped
+    if (o < n) snprintf(out + o, n - o, "; kept-result pipelines waited for %.1f ms, pipeline states filled %.1f ms, skipped draws %llu",
+                        e->kept / 1e6, e->fill / 1e6, (unsigned long long)e->skip);
+}
+void mtl_frame_extra(uint64_t f, char *out, size_t n) { mtl_frame_extra_record(f); mtl_frame_extra_fmt(f, out, n); }
 void mtl_gpu_extra(uint64_t f, char *out, size_t n) {
     double s = vka_gpu_span_ms(f), b = mtl_gpu_ms(f);
     if (!n) return;

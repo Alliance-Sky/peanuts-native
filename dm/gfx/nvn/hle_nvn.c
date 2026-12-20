@@ -2361,12 +2361,16 @@ __attribute__((weak)) int dm_thermal_now(void) { return -1; }   // Default (Mac)
 __attribute__((weak)) int dm_low_power_now(void) { return 0; }   // Low Power Mode (iOS front_ios.m); off on the Mac
 // Per-frame ring for the long-frame log (GPU time only arrives 8 frames late, so store first and judge later)
 #define LFN 16
-typedef struct { uint64_t f; double fr, nv, t_s, make_ms, up_mb, up_ms; unsigned pso, lib, up, rup, hy; char ex[1100]; } lf_rec;   // PEANUTS: ex 900 -> 1100 (the pipelines fields of mtl_frame_extra); hy: draws with a hybrid (pulling) pipeline; ex: where the frame's time went (lf_attr)
+typedef struct { uint64_t f; double fr, nv, t_s, make_ms, up_mb, up_ms; unsigned pso, lib, up, rup, hy;
+    uint8_t attr_ok, gw_ok; double sync_ms, acq_ms, thr_cpu_ms, proc_cpu_ms;
+    uint64_t majflt, minflt, fs_bytes, fs_read_ns, fs_open_ns, wr_faults, gw_total, gw_max, gw_sleep, gw_nat; char gwhat[96]; } lf_rec;   // PEANUTS: raw lf_attr deltas; formatted only when [longframe] fires; hy: draws with a hybrid (pulling) pipeline
 // The [longframe] line's attribution (2026-11-03): what the frame's thread waited for and what else ran, so a long frame with no new pipeline, no upload and no GPU time
 // names its cause. Generic part (lf_attr): the game's SyncWait on GPU fences, the acquire's waits (pacing, the present queue), this thread's CPU time and the process's, page
 // faults (major: read from storage or swap), the host's file reads, the dirty tracker's write faults. The backend adds its own (weak hooks below; Android: vka_perf.c), and
 // the GPU's at print time
 __attribute__((weak)) void mtl_frame_extra(uint64_t f, char *out, size_t n) { (void)f; if (n) out[0] = 0; }
+__attribute__((weak)) void mtl_frame_extra_record(uint64_t f) { (void)f; }
+__attribute__((weak)) void mtl_frame_extra_fmt(uint64_t f, char *out, size_t n) { (void)f; if (n) out[0] = 0; }
 __attribute__((weak)) void mtl_gpu_extra(uint64_t f, char *out, size_t n) { (void)f; if (n) out[0] = 0; }
 __attribute__((weak)) int dm_guest_wait_take(uint64_t *total_ns, uint64_t *max_ns, uint64_t *sleep_ns, uint64_t *native_ns, char *what, size_t n) { (void)total_ns; (void)max_ns; (void)sleep_ns; (void)native_ns; if (n) what[0] = 0; return 0; }   // (the host's hle_thread.c: this thread's guest waits)
 __attribute__((weak)) void dm_fs_time(uint64_t *open_ns, uint64_t *read_ns, uint64_t *read_bytes) { if (open_ns) *open_ns = 0; if (read_ns) *read_ns = 0; if (read_bytes) *read_bytes = 0; }   // (the host's hle_fs.c; graphics unit tests link without it)
@@ -2870,16 +2874,18 @@ NVN(nvnQueuePresentTexture, void, NVNqueue *q, NVNwindow *w, int idx) {
                 uint64_t pc = (uint64_t)(ru.ru_utime.tv_sec + ru.ru_stime.tv_sec) * 1000000000ull + (uint64_t)(ru.ru_utime.tv_usec + ru.ru_stime.tv_usec) * 1000ull;
                 uint64_t fo = 0, frd = 0, fb = 0; dm_fs_time(&fo, &frd, &fb);
                 uint64_t fa = 0, fp = 0; nvn_dirty_stats(&fa, &fp);
-                char be[640]; mtl_frame_extra(f, be, sizeof be);   // PEANUTS: 520 -> 640 (vka_perf.c adds the pipelines fields)
+                mtl_frame_extra_record(f);
                 // This thread's guest waits (hle_thread.c): a long frame whose thread neither ran nor waited on the GPU or the acquire stood here, waiting for another game thread
-                uint64_t gw = 0, gmax = 0, gsl = 0, gnat = 0; char gwhat[96] = "", gx[200] = "";
-                if (dm_guest_wait_take(&gw, &gmax, &gsl, &gnat, gwhat, sizeof gwhat))
-                    snprintf(gx, sizeof gx, "; guest waits %.1f (longest %.1f%s%s), sleeps %.1f, service waits %.1f", gw / 1e6, gmax / 1e6, gwhat[0] ? ": " : "", gwhat, gsl / 1e6, gnat / 1e6);
-                if (ainit) snprintf(r->ex, sizeof r->ex, "; waits: GPU fences %.1f, acquire %.1f; this thread's CPU %.1f, process CPU %.1f; page faults %llu major / %llu minor; files: read %.1f MB %.1f ms, opens %.1f ms; write faults %llu%s%s%s",
-                                    sync_ms, (g_acq_wait_ns + g_pq_wait_ns) / 1e6, pthread_equal(th, ath) ? (c - acpu) / 1e6 : -1.0, (pc - aproc) / 1e6,
-                                    (unsigned long long)((uint64_t)ru.ru_majflt - amaj), (unsigned long long)((uint64_t)ru.ru_minflt - amin), (fb - afb) / 1048576.0, (frd - afr) / 1e6, (fo - afo) / 1e6,
-                                    (unsigned long long)(fa - afa), gx, be[0] ? "; " : "", be);
-                else r->ex[0] = 0;
+                uint64_t gw = 0, gmax = 0, gsl = 0, gnat = 0; r->gwhat[0] = 0;
+                r->gw_ok = (uint8_t)(dm_guest_wait_take(&gw, &gmax, &gsl, &gnat, r->gwhat, sizeof r->gwhat) != 0);
+                r->gw_total = gw; r->gw_max = gmax; r->gw_sleep = gsl; r->gw_nat = gnat;
+                r->attr_ok = (uint8_t)ainit;
+                if (ainit) {
+                    r->sync_ms = sync_ms; r->acq_ms = (g_acq_wait_ns + g_pq_wait_ns) / 1e6;
+                    r->thr_cpu_ms = pthread_equal(th, ath) ? (c - acpu) / 1e6 : -1.0; r->proc_cpu_ms = (pc - aproc) / 1e6;
+                    r->majflt = (uint64_t)ru.ru_majflt - amaj; r->minflt = (uint64_t)ru.ru_minflt - amin;
+                    r->fs_bytes = fb - afb; r->fs_read_ns = frd - afr; r->fs_open_ns = fo - afo; r->wr_faults = fa - afa;
+                }
                 ath = th; acpu = c; aproc = pc; amaj = (uint64_t)ru.ru_majflt; amin = (uint64_t)ru.ru_minflt; afo = fo; afr = frd; afb = fb; afa = fa; ainit = 1;
             }
         }
@@ -2895,9 +2901,16 @@ NVN(nvnQueuePresentTexture, void, NVNqueue *q, NVNwindow *w, int idx) {
           // "Long" is relative to recent conditions: when running steadily at 30 fps (menus / windowless host) or under sustained overload, every frame is > 20 ms; those are not long frames and must not flood the log - a frame has to be 40% above the sliding mean of the last 16 frames to count
           static double ef = 16.7, eg = 8; int lf = r->fr > 20.0 && r->fr > 1.4 * ef, lg = g > 16.7 && g > 1.3 * eg;
           if (r->f == f - 8) { ef += ((r->fr < 3 * ef ? r->fr : 3 * ef) - ef) / 16; eg += ((g < 3 * eg ? g : 3 * eg) - eg) / 16; }
-          if (on && r->f == f - 8 && f - 8 > 0 && (lf || lg)) { char b[1600], gx[360]; mtl_gpu_extra(f - 8, gx, sizeof gx);
+          if (on && r->f == f - 8 && f - 8 > 0 && (lf || lg)) { char b[1600], gx[360], ex[1100] = ""; mtl_gpu_extra(f - 8, gx, sizeof gx);
+              if (r->attr_ok) {
+                  char be[640] = "", gwx[200] = ""; mtl_frame_extra_fmt(r->f, be, sizeof be);
+                  if (r->gw_ok) snprintf(gwx, sizeof gwx, "; guest waits %.1f (longest %.1f%s%s), sleeps %.1f, service waits %.1f", r->gw_total / 1e6, r->gw_max / 1e6, r->gwhat[0] ? ": " : "", r->gwhat, r->gw_sleep / 1e6, r->gw_nat / 1e6);
+                  snprintf(ex, sizeof ex, "; waits: GPU fences %.1f, acquire %.1f; this thread's CPU %.1f, process CPU %.1f; page faults %llu major / %llu minor; files: read %.1f MB %.1f ms, opens %.1f ms; write faults %llu%s%s%s",
+                           r->sync_ms, r->acq_ms, r->thr_cpu_ms, r->proc_cpu_ms, (unsigned long long)r->majflt, (unsigned long long)r->minflt,
+                           r->fs_bytes / 1048576.0, r->fs_read_ns / 1e6, r->fs_open_ns / 1e6, (unsigned long long)r->wr_faults, gwx, be[0] ? "; " : "", be);
+              }
               snprintf(b, sizeof b, "frame %llu (%.2f s) whole frame %.1f ms, submit+present %.1f ms, GPU %.1f ms%s; new pipelines %u + shader libraries %u, %.1f ms in all; texture uploads %u first + %u re-uploads, %.1f MB / %.1f ms; draws with a hybrid pipeline %u%s",
-                       (unsigned long long)r->f, r->t_s, r->fr, r->nv, g, gx, r->pso, r->lib, r->make_ms, r->up, r->rup, r->up_mb, r->up_ms, r->hy, r->ex);
+                       (unsigned long long)r->f, r->t_s, r->fr, r->nv, g, gx, r->pso, r->lib, r->make_ms, r->up, r->rup, r->up_mb, r->up_ms, r->hy, ex);
               // Visibility: during the time a long frame "comes out late", what stays on screen is the previous frame; if the previous frame was a loading screen (or this frame itself is one), all the player sees is the loading screen staying a bit longer, with no motion interrupted
               dm_longframe_note(b); } }
         uint64_t g0, g1; if (frame_rec() && mtl_gpu_span(f - 8, &g0, &g1)) { trow(f - 8, "@gpu_beg_ms", (g0 - g_t0_ns) / 1e6); trow(f - 8, "@gpu_end_ms", (g1 - g_t0_ns) / 1e6); } }

@@ -24,7 +24,22 @@ static _Atomic int gr_solid;   // pn_graph_solid: the table's bars, on pace in t
 static _Atomic int gr_bars = PN_GRAPH_BARS;   // the columns the box is split into (pn_graph_bars: the table 48, the pill fewer)
 static _Atomic int gr_corner = 1;    // the stats block's place, vka_ovl.h: 0 top left, 1 top right, 2 bottom left, 3 bottom right, 4 top centre, 6 bottom centre
 
-static int cmpf(const void *a, const void *b) { float x = *(const float *)a, y = *(const float *)b; return (x > y) - (x < y); }
+static float qsel_f(float *a, int n, int k) {
+    int lo = 0, hi = n - 1;
+    while (lo < hi) {
+        float pv = a[lo + ((hi - lo) >> 1)];
+        int i = lo, j = hi;
+        while (i <= j) {
+            while (a[i] < pv) i++;
+            while (a[j] > pv) j--;
+            if (i <= j) { float t = a[i]; a[i] = a[j]; a[j] = t; i++; j--; }
+        }
+        if (k <= j) hi = j;
+        else if (k >= i) lo = i;
+        else break;
+    }
+    return a[k];
+}
 
 static void put(uint8_t *p, uint32_t rgb, int alpha) {
     p[0] = (uint8_t)((((rgb >> 16) & 255) * alpha + 127) / 255);
@@ -46,9 +61,18 @@ void pn_graph_draw(uint8_t *px, int stride, int x, int y, int w, int h, const fl
     int m = n < WINDOW ? n : WINDOW;
     const float *all = ms + (n - m);
     memcpy(tmp, all, (size_t)m * sizeof(float));
-    qsort(tmp, (size_t)m, sizeof(float), cmpf);
-    float target = m % 2 ? tmp[m / 2] : (tmp[m / 2 - 1] + tmp[m / 2]) * 0.5f;
-    int bars = atomic_load(&gr_bars);
+    int mid = m / 2;
+    float hi_med = qsel_f(tmp, m, mid);
+    float target = hi_med;
+    if (!(m & 1)) {
+        float lo_med = tmp[0];
+        for (int i = 1; i < mid; i++) if (tmp[i] > lo_med) lo_med = tmp[i];
+        target = (lo_med + hi_med) * 0.5f;
+    }
+    int bars = atomic_load_explicit(&gr_bars, memory_order_relaxed);
+    int plain = atomic_load_explicit(&gr_plain, memory_order_relaxed);
+    int solid = atomic_load_explicit(&gr_solid, memory_order_relaxed);
+    int alpha = solid ? 255 : 217;
     int show = n < bars ? n : bars;
     float step = (float)w / bars;
     int gap = step > 3.0f ? 1 : 0;
@@ -62,11 +86,11 @@ void pn_graph_draw(uint8_t *px, int stride, int x, int y, int w, int h, const fl
         if (target > 0 && f > 0) { bucket = (int)(f / (target * 2.0f) * 8); if (bucket > 7) bucket = 7; }
         int bh = h * (bucket + 1) / 8;
         if (bh < 1) bh = 1;
-        int plain = atomic_load(&gr_plain), solid = atomic_load(&gr_solid);
         uint32_t rgb = f <= target * 1.15f ? (solid ? 0xFFD54F : plain ? 0xBDBDBD : 0x4CAF50) : f >= target * 2.0f ? 0xF44336 : solid || plain ? 0xFF9670 : 0xFFC107;   // very slow red; on pace / slow: green / yellow by default, light grey / orange (Look.BAD) on the pill (pn_graph_plain), yellow / orange on the table (pn_graph_solid)
+        uint8_t colpx[4]; put(colpx, rgb, alpha);
         for (int r = h - bh; r < h; r++) {
             uint8_t *row = px + (size_t)(y + r) * stride + (size_t)x * 4;
-            for (int c = x0; c < x1; c++) put(row + c * 4, rgb, solid ? 255 : 217);
+            for (int c = x0; c < x1; c++) memcpy(row + c * 4, colpx, 4);
         }
     }
 }
