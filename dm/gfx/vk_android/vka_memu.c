@@ -124,8 +124,8 @@ int vka_memu_vs_feeds(vka_shader *vs, vka_shader *fs) {
 // (vka_memu_retire), free again once that fence is done. Its control words are host-visible: before reuse, the most the last submission asked for is read, and an arena
 // that was too small is made again larger (to DM_VK_MESH_EMU_MB, default 256 MiB; it starts at 16 MiB)
 enum { NARENA = 6 };
-typedef struct { VkBuffer buf, ctl; VkDeviceMemory mem, cmem; volatile uint32_t *cp; uint32_t words; uint64_t fence; int used; } arena;
-static arena g_ar[NARENA]; static int g_cur = -1;
+typedef struct { VkBuffer buf, ctl; VkDeviceMemory mem, cmem; volatile uint32_t *cp; uint32_t words; uint64_t fence, last_use; int used; } arena;
+static arena g_ar[NARENA]; static int g_cur = -1; static uint64_t g_use_seq, g_trim_seq;
 static void arena_free(arena *a) {
     if (a->buf) { vk.vkDestroyBuffer(V.dev, a->buf, NULL); vk.vkFreeMemory(V.dev, a->mem, NULL); }
     a->buf = VK_NULL_HANDLE; a->mem = VK_NULL_HANDLE; a->words = 0;
@@ -169,7 +169,20 @@ int vka_memu_arena(VkCommandBuffer cb, VkBuffer *buf, VkBuffer *ctl, uint32_t *c
                                                                                     a->cp[VKA_MEMU_CTL_ASKED] / 262144.0, maxw >> 18);
         else if (a->buf) want = a->words;
         if (!a->buf && !arena_make(a, want)) { VRED_ONCE("mesh draws through compute: no arena of %.0f MiB; the mesh draws are skipped", want / 262144.0); return 0; }
-        a->used = 1; g_cur = k;
+        a->used = 1; a->last_use = ++g_use_seq; g_cur = k;
+        if (g_use_seq - g_trim_seq >= 600) {
+            int any = 0;
+            for (int i = 0; i < NARENA; i++)
+                if (i != k && g_ar[i].buf && !g_ar[i].used && g_ar[i].fence <= done && g_use_seq - g_ar[i].last_use > 600) { any = 1; break; }
+            if (any) {
+                g_trim_seq = g_use_seq;
+                uint64_t avail = 0, reserve = 0; int pressed = 0;
+                vka_tex_join_mem(&avail, &reserve, &pressed);
+                if (pressed || (avail && avail <= reserve))
+                    for (int i = 0; i < NARENA; i++)
+                        if (i != k && g_ar[i].buf && !g_ar[i].used && g_ar[i].fence <= done && g_use_seq - g_ar[i].last_use > 600) arena_free(&g_ar[i]);
+            }
+        }
         vk.vkCmdFillBuffer(cb, a->ctl, 0, 64, 0);   // (outside a pass; the batch's barrier after it)
     }
     arena *a = &g_ar[g_cur]; *buf = a->buf; *ctl = a->ctl; *cap = a->words;

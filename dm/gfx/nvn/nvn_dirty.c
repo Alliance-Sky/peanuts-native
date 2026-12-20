@@ -102,7 +102,14 @@ static int live_at(int i) { return atomic_load_explicit(&rg(i)->live, memory_ord
 // The registered range that holds all of [a, a+len) (used for a texture's tracking / protection / dirty check)
 static range_t *find_span(uintptr_t a, size_t len) {
     int n = atomic_load(&g_nr);
-    for (int i = 0; i < n; i++) { range_t *r = rg(i); if (live_at(i) && a >= r->base && a + len <= r->end) return r; }
+    for (int b = 0, rem = n; rem > 0; b++, rem -= BLK) {
+        range_t *blk = atomic_load_explicit(&g_blk[b], memory_order_acquire);
+        int m = rem < BLK ? rem : BLK;
+        for (int j = 0; j < m; j++) {
+            range_t *r = &blk[j];
+            if (atomic_load_explicit(&r->live, memory_order_acquire) && a >= r->base && a + len <= r->end) return r;
+        }
+    }
     return NULL;
 }
 // Pages p..q widened to their blocks, within the range
@@ -203,16 +210,23 @@ void nvn_dirty_fault_sites_tick(void) {
 static int on_fault(void *addr, int is_write, void *uc) {
     if (!is_write) return 0;
     uintptr_t a = (uintptr_t)addr; int ours = 0, n = atomic_load(&g_nr);
-    for (int i = 0; i < n; i++)   // Every range sharing the page must be released: releasing only one leaves the other range's state at "protected", and later writes no longer fault and are missed
-        { range_t *r = rg(i); if (live_at(i) && a >= r->base && a < r->end) {
-            uintptr_t f = (a - r->base) >> g_shift, p = f, q = f;
-            if (atomic_load(&r->state[f]) == PG_PROT) {   // (a page this range never protected releases nothing around it)
-                if (g_bmask) block_bounds(r, &p, &q);
-                fault_run(r, &p, &q);
-                release_pages(r, p, q, &g_faults);   // (the faulting page among them, in one mprotect with its run)
-                fs_note(uc, q - p + 1);   // PEANUTS: DM_DIRTY_FAULT_SITES
+    for (int b = 0, rem = n; rem > 0; b++, rem -= BLK) {   // Every range sharing the page must be released: releasing only one leaves the other range's state at "protected", and later writes no longer fault and are missed
+        range_t *blk = atomic_load_explicit(&g_blk[b], memory_order_acquire);
+        int m = rem < BLK ? rem : BLK;
+        for (int j = 0; j < m; j++) {
+            range_t *r = &blk[j];
+            if (atomic_load_explicit(&r->live, memory_order_acquire) && a >= r->base && a < r->end) {
+                uintptr_t f = (a - r->base) >> g_shift, p = f, q = f;
+                if (atomic_load(&r->state[f]) == PG_PROT) {   // (a page this range never protected releases nothing around it)
+                    if (g_bmask) block_bounds(r, &p, &q);
+                    fault_run(r, &p, &q);
+                    release_pages(r, p, q, &g_faults);   // (the faulting page among them, in one mprotect with its run)
+                    fs_note(uc, q - p + 1);   // PEANUTS: DM_DIRTY_FAULT_SITES
+                }
+                ours |= release_page(r, f, &g_faults);   // its state now: NONE (released above or by another thread) claims it; still PROT tries the page alone
             }
-            ours |= release_page(r, f, &g_faults); } }   // its state now: NONE (released above or by another thread) claims it; still PROT tries the page alone
+        }
+    }
     return ours;
 }
 // Unprotect pages p..q of a range with one mprotect per run of protected pages (a host write over a whole texture, e.g. WriteTexels, used to make one system call per 16 KB page:
@@ -245,13 +259,17 @@ static void release_pages(range_t *r, uintptr_t p, uintptr_t q, _Atomic uint64_t
 static void prep_write(void *addr, size_t len) {
     uintptr_t a = (uintptr_t)addr, e = a + len; int n = atomic_load(&g_nr);
     if (!len) return;
-    for (int i = 0; i < n; i++) {
-        range_t *r = rg(i);
-        if (!live_at(i) || e <= r->base || a >= r->end) continue;   // PEANUTS(upstream-candidate): every overlapping range, as before eeeedd52's nprot skip (#618, release_pages)
-        uintptr_t lo = a > r->base ? a : r->base, hi = e < r->end ? e : r->end;
-        uintptr_t p = (lo - r->base) >> g_shift, q = (hi - 1 - r->base) >> g_shift;
-        if (g_bmask) block_bounds(r, &p, &q);
-        release_pages(r, p, q, &g_preps);
+    for (int b = 0, rem = n; rem > 0; b++, rem -= BLK) {
+        range_t *blk = atomic_load_explicit(&g_blk[b], memory_order_acquire);
+        int m = rem < BLK ? rem : BLK;
+        for (int j = 0; j < m; j++) {
+            range_t *r = &blk[j];
+            if (!atomic_load_explicit(&r->live, memory_order_acquire) || e <= r->base || a >= r->end) continue;   // PEANUTS(upstream-candidate): every overlapping range, as before eeeedd52's nprot skip (#618, release_pages)
+            uintptr_t lo = a > r->base ? a : r->base, hi = e < r->end ? e : r->end;
+            uintptr_t p = (lo - r->base) >> g_shift, q = (hi - 1 - r->base) >> g_shift;
+            if (g_bmask) block_bounds(r, &p, &q);
+            release_pages(r, p, q, &g_preps);
+        }
     }
 }
 
@@ -288,9 +306,22 @@ void nvn_dirty_add_range(const void *mem, size_t size) {
 #endif
     atomic_fetch_add(&g_adds_total, 1);
     pthread_mutex_lock(&g_slot_mu);
+    uintptr_t base = (uintptr_t)mem & ~(g_pg - 1), end = ((uintptr_t)mem + size + g_pg - 1) & ~(g_pg - 1);
+    size_t np = (end - base) >> g_shift;
     int n = atomic_load(&g_nr);
-    int slot = -1;
-    for (int i = 0; i < n; i++) if (!live_at(i)) { slot = i; break; }
+    int slot = -1, fallback = -1; size_t best_cap = ~(size_t)0, fall_cap = ~(size_t)0;
+    for (int b = 0, rem = n; rem > 0 && best_cap != np; b++, rem -= BLK) {
+        range_t *blk = atomic_load_explicit(&g_blk[b], memory_order_acquire);
+        int m = rem < BLK ? rem : BLK;
+        for (int j = 0; j < m; j++) {
+            range_t *c = &blk[j];
+            if (atomic_load_explicit(&c->live, memory_order_acquire)) continue;
+            int idx = (b << BLK_SHIFT) + j;
+            if (c->cap >= np) { if (c->cap < best_cap) { best_cap = c->cap; slot = idx; if (best_cap == np) break; } }
+            else if (c->cap < fall_cap) { fall_cap = c->cap; fallback = idx; }
+        }
+    }
+    if (slot < 0) slot = fallback;
     if (slot < 0) {
         if (n >= MAX_RANGE) {
             int expected = 0;
@@ -305,8 +336,6 @@ void nvn_dirty_add_range(const void *mem, size_t size) {
     }
     { int lv = atomic_fetch_add(&g_live, 1) + 1, pk = atomic_load(&g_live_peak); while (lv > pk && !atomic_compare_exchange_weak(&g_live_peak, &pk, lv)) {} }
     range_t *r = rg(slot);
-    uintptr_t base = (uintptr_t)mem & ~(g_pg - 1), end = ((uintptr_t)mem + size + g_pg - 1) & ~(g_pg - 1);
-    size_t np = (end - base) >> g_shift;
     _Atomic uint8_t *state = r->state;
     _Atomic uint64_t *gen = r->gen;
     uint8_t *ever = r->ever;
