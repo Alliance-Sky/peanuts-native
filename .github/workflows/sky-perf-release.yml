@@ -21,6 +21,10 @@ on:
         description: 'Mark GitHub Release as pre-release'
         type: boolean
         default: false
+      release_notes:
+        description: 'Optional custom Markdown highlights (What'''s New / Fixed)'
+        required: false
+        default: ''
   push:
     tags:
       - 'sky-perf-*'
@@ -191,18 +195,36 @@ jobs:
           if [ "${{ github.event.inputs.prerelease }}" = "true" ]; then
             PRE_FLAG="--prerelease"
           fi
-          NOTES="Peanuts Dev release build from \`sky-perf\` (\`${GITHUB_SHA:0:8}\`).
-
-          - **App name:** Peanuts Dev
-          - **Package ID:** \`dev.nxnative.android.peanutsdev\`
-          - **Base:** Peanuts Native \`${VER}\` + \`sky-perf\` native optimizations
-          - **Signing:** Release-signed (supports in-place updates without uninstalling)"
+          PREV_TAG="$(git tag --list 'sky-perf-*' --sort=-creatordate | grep -vxF "$TAG" | head -n 1 || true)"
+          if [ -n "$PREV_TAG" ]; then
+            CHANGES="$(git log --no-merges --pretty=format:'- %s (`%h`)' "${PREV_TAG}..HEAD" | sed 's/ \[skip ci\]//g' | head -n 40)"
+            RANGE_HDR="Changes since \`${PREV_TAG}\`"
+          else
+            CHANGES="$(git log --no-merges -n 20 --pretty=format:'- %s (`%h`)' | sed 's/ \[skip ci\]//g')"
+            RANGE_HDR="Recent changes"
+          fi
+          CUSTOM_NOTES="${{ github.event.inputs.release_notes }}"
+          {
+            echo "Peanuts Dev **${VER}** (\`${GITHUB_SHA:0:8}\`) from \`sky-perf\`."
+            echo ""
+            if [ -n "$CUSTOM_NOTES" ]; then
+              echo "### Highlights"
+              echo "$CUSTOM_NOTES"
+              echo ""
+            fi
+            echo "### What's New & Fixed (${RANGE_HDR})"
+            echo "${CHANGES:-- Maintenance release}"
+            echo ""
+            echo "### Build Info"
+            echo "- **Package:** \`dev.nxnative.android.peanutsdev\` (installs in-place over Peanuts Dev; keeps saves)"
+            echo "- **Base:** Peanuts Native \`${VER}\` + \`sky-perf\` optimizations"
+          } > /tmp/release-notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK" "$SHA" --clobber
           else
             gh release create "$TAG" "$APK" "$SHA" \
               --target "$GITHUB_SHA" \
               --title "Peanuts Dev ${VER} (${TAG})" \
-              --notes "$NOTES" \
+              --notes-file /tmp/release-notes.md \
               $PRE_FLAG
           fi

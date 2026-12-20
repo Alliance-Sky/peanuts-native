@@ -153,7 +153,7 @@ final class UpdateCheck {
     // release from 0.1.3 on is tagged so. The suffix is not part of the version; "-rc1" and other words are still not releases.
     // A fourth number is a hotfix of X.Y.Z (v0.1.11.1: above 0.1.11, below 0.1.12; a missing one is 0). Every app up to 0.1.10 matches a tag whole against three
     // numbers, so it never sees such a release (nothing offered, no page opened): only apps from 0.1.11 on find hotfixes
-    private static final Pattern TAG = Pattern.compile("[vV]?(\\d{1,6})\\.(\\d{1,6})\\.(\\d{1,6})(?:\\.(\\d{1,6}))?(?:-\\d{1,4})?");
+    private static final Pattern TAG = Pattern.compile("(?:sky-perf-)?[vV]?(\\d{1,6})\\.(\\d{1,6})\\.(\\d{1,6})(?:\\.(\\d{1,6}))?(?:-\\d{1,4})?");
     private static final Pattern APP = Pattern.compile("[vV]?(\\d{1,6})\\.(\\d{1,6})\\.(\\d{1,6})(?:\\.(\\d{1,6}))?(?:[^0-9].*)?");
     private static final Pattern HEX = Pattern.compile("[0-9a-fA-F]{64}");
 
