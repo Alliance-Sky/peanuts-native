@@ -241,6 +241,20 @@ int main(int argc, char **argv) {
         g_th_status = 2;
         feed_frames(151, 190, 19.0, 15.0, 19.0, &fl);
         assert(fl == 100);
+    } else if (!strcmp(sc, "thermal_headroom_cooldown_recovery")) {
+        // 20. Sustained headroom in [0.85, 0.95) clears th_rel after 1800 frames when ts < 3, while ts >= 3 never times out.
+        g_th_hr = 0.95f;
+        feed_frames(1, 60, 19.0, 15.0, 19.0, &fl);
+        assert(fl == 0);
+        g_th_hr = 0.90f;
+        feed_frames(61, 1859, 19.0, 15.0, 19.0, &fl);
+        assert(fl == 0);
+        feed_frames(1860, 1900, 19.0, 15.0, 19.0, &fl);
+        assert(fl == 100);
+        g_th_status = 3;
+        g_th_hr = 0.80f;
+        feed_frames(1901, 3800, 19.0, 15.0, 19.0, &fl);
+        assert(fl == 0);
     } else {
         return 2;
     }
@@ -268,6 +282,7 @@ int main(int argc, char **argv) {
             'cap_change_60_30_60',
             'non_host_stepped_unchanged',
             'thermal_headroom_release_hysteresis',
+            'thermal_headroom_cooldown_recovery',
         ]
         with tempfile.TemporaryDirectory() as td:
             src, exe = Path(td) / 'floor_auto.c', Path(td) / 'floor_auto'
