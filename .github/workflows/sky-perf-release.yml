@@ -196,19 +196,15 @@ jobs:
             PRE_FLAG="--prerelease"
           fi
           CUSTOM_NOTES="${{ github.event.inputs.release_notes }}"
-          {
-            if [ -n "$CUSTOM_NOTES" ]; then
-              printf '%s\n' "$CUSTOM_NOTES"
-            elif [ -s sky-docs/RELEASE_NOTES.md ]; then
-              cat sky-docs/RELEASE_NOTES.md
-            else
-              echo "### What's New"
-              echo "- Performance and stability improvements for Peanuts Dev."
-              echo ""
+          if [ -n "$CUSTOM_NOTES" ]; then
+            {
+              printf '%s\n\n' "$CUSTOM_NOTES"
               echo "### How to Update"
-              echo "- Install directly over your existing **Peanuts Dev** app without uninstalling to keep your saves."
-            fi
-          } > /tmp/release-notes.md
+              echo "- Install directly over your existing **Peanuts Dev** app. Do **not** uninstall first, or Android will erase your saves and built games."
+            } > /tmp/release-notes.md
+          else
+            python3 sky-docs/gen_release_notes.py --tag "$TAG" --version "$VER" --out /tmp/release-notes.md
+          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK" "$SHA" --clobber
           else
