@@ -195,29 +195,19 @@ jobs:
           if [ "${{ github.event.inputs.prerelease }}" = "true" ]; then
             PRE_FLAG="--prerelease"
           fi
-          PREV_TAG="$(git tag --list 'sky-perf-*' --sort=-creatordate | grep -vxF "$TAG" | head -n 1 || true)"
-          if [ -n "$PREV_TAG" ]; then
-            CHANGES="$(git log --no-merges --pretty=format:'- %s (`%h`)' "${PREV_TAG}..HEAD" | sed 's/ \[skip ci\]//g' | head -n 40)"
-            RANGE_HDR="Changes since \`${PREV_TAG}\`"
-          else
-            CHANGES="$(git log --no-merges -n 20 --pretty=format:'- %s (`%h`)' | sed 's/ \[skip ci\]//g')"
-            RANGE_HDR="Recent changes"
-          fi
           CUSTOM_NOTES="${{ github.event.inputs.release_notes }}"
           {
-            echo "Peanuts Dev **${VER}** (\`${GITHUB_SHA:0:8}\`) from \`sky-perf\`."
-            echo ""
             if [ -n "$CUSTOM_NOTES" ]; then
-              echo "### Highlights"
-              echo "$CUSTOM_NOTES"
+              printf '%s\n' "$CUSTOM_NOTES"
+            elif [ -s sky-docs/RELEASE_NOTES.md ]; then
+              cat sky-docs/RELEASE_NOTES.md
+            else
+              echo "### What's New"
+              echo "- Performance and stability improvements for Peanuts Dev."
               echo ""
+              echo "### How to Update"
+              echo "- Install directly over your existing **Peanuts Dev** app without uninstalling to keep your saves."
             fi
-            echo "### What's New & Fixed (${RANGE_HDR})"
-            echo "${CHANGES:-- Maintenance release}"
-            echo ""
-            echo "### Build Info"
-            echo "- **Package:** \`dev.nxnative.android.peanutsdev\` (installs in-place over Peanuts Dev; keeps saves)"
-            echo "- **Base:** Peanuts Native \`${VER}\` + \`sky-perf\` optimizations"
           } > /tmp/release-notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK" "$SHA" --clobber
