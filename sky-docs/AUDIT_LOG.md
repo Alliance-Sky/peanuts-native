@@ -16,3 +16,14 @@
 ## `0.1.9` -> `0.2.1` `env.txt` Reference Notes
 - **Keep ON (net wins):** `DM_VK_TBUF_STATIC=1`, `DM_VK_IMG_FAMILY=1`, `DM_MEM_FILEBACK_RAM_GB=9`, `DM_VK_GPL_OPT=1`, `DM_VK_PSO_PREP_COVER=1`.
 - **Reload-scope corrections:** `DM_VK_TEX_LINGER_FRESH` is Restart (not Live); `DM_VK_SB_UNBOUNDED` and `DM_VK_IMG_DECL_REMAKE` are Live (not Restart).
+
+## 2026-12-20 — `sky-perf` Runtime / Audio / Pacing Audit (`401d2969`)
+- **Shipped Tier-1 fixes (`401d2969`, 9 files):**
+  - `vka_present.c`: Replaced per-frame `getenv("DM_VK_SWAP_RB")` with `VKA_ENV`, and cached `DM_VK_PICTURE_ASPECT` on `vka_env_gen` + `vka_env_str()`.
+  - `hle_audren.c` + `peanuts_audiosync.c`: Split `nanosleep` into `tv_sec`/`tv_nsec` (`>= 1 s` `EINVAL` spin fix), moved `pn_audio_follow()` outside `render_lock()`, and replaced ~243 `sqrt()` calls/window in `ws_best()` with exact signed-square ordering.
+  - `hle_audio.c`: Clamped `o->target <= FEED_RING - FEED_CHUNK` and capped `aa_feeder()` writes to `FEED_RING - fill` (keeping `want = 4 * burst` intact for Bluetooth).
+  - `hle_audren_svc.c`: Hoisted `wb_len(s, w)` out of the per-sample loop in `voice_render()` and added `#if defined(__ANDROID__)` nice `-16` in `ren_tick()`.
+  - `vka_dev.c` + `peanuts_gpufloor.c` + `hle_fpslock.c`: Moved `th_rel` thermal release above `n < 20` (skipping `qsort` while throttled), bounded `floor_auto()` history loops via local `cap_f`/`cap_pn` on `>5%` period changes, fixed `peanuts_gpufloor.c` atomics + underflow with double-checked locking, and reset `next = 0` on `lim != last_lim` for fixed-30 fps cutscenes.
+  - `vka_pso.c`: Dropped redundant `g_mu` around `g_opt_waiting` and `_Atomic pid_t tid` in `as_main()`/`cq_main()`, and replaced all 5 `malloc(sizeof *P)` sites with `static __thread pstate tls_pstate`.
+- **Confirmed traps intentionally kept untouched:**
+  - `vka_mem.c:830` (`unplace` stack copy avoids doubling slow WC reads); `hle_audren_svc.c:191` (submixes index up to `MIXBUF`); `vka_dev.c:1489` (30-frame KGSL re-send needed for GMU); `vka_present.c:1131` (single `VkQueue` requires `V.qmu` across `vkQueuePresentKHR`); `vka_tbuf.c:168` / `vka_exec.c:818` (CPU-written buffer textures & GPU->CPU visibility); `vka_tex.c:5595` (`g_gw[]` in-place compaction); `vka_worker.c:317,440` (`qs_sub->h` lifetime); `vka_exec.c:732` (`VKA_CHUNK_PASS_DEFAULT = 150`).
