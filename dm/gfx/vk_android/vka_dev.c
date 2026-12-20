@@ -1278,8 +1278,7 @@ static int floor_auto(int top, uint64_t f) {
     double mtl_gpu_ms(uint64_t f);   // PEANUTS: GPU busy time for host-DCVS headroom check
     int host_bin = !V.perf_hint && g_kg_host;
     static int cur = -1; static uint64_t last_f, changed_f;
-    if (cur < 0) cur = host_bin ? 0 : top;
-    if (cur > top) cur = top;
+    if (cur < 0 || cur > top) cur = top;
     if (f == last_f) return cur;
     last_f = f;
     int was = cur;
@@ -1331,7 +1330,7 @@ static int floor_auto(int top, uint64_t f) {
     g_p90_sum += p90; g_p90_n++;
     double hi = VKA_ENVF("DM_VK_GPU_FLOOR_HI", host_bin ? 1.0 : 2.0);
     double lo_env = VKA_ENVF("DM_VK_GPU_FLOOR_LO", -1.0), lo = lo_env >= 0.0 ? lo_env : 5.0;   // ms below the period: raise above per - hi, lower below per - lo
-    // A step down that has to be taken back within fail_win frames is not tried again for a while (300 frames, doubling up to 1,200 each time it fails again)
+    // A step down that has to be taken back within fail_win frames is not tried again for a while (300 frames, doubling up to 4,800 each time it fails again)
     int step = host_bin ? top : 25;   // PEANUTS: #506
     double over_env = VKA_ENVF("DM_VK_GPU_FLOOR_OVER", -1.0);
     double over = over_env >= 0.0 ? over_env : (per * 0.03 < 0.5 ? per * 0.03 : 0.5);
@@ -1345,14 +1344,13 @@ static int floor_auto(int top, uint64_t f) {
         gpu_tight >= 60
     );
     int host_drop = p90 < per - lo || (has_gpu && gp90 < per - gpu_lo && (has_pres ? pres_avg <= per + over : p90 <= per + over));
-    int light = p90 < per * 0.35;
     uint64_t min_hold = (host_bin && changed_f > 0) ? 180 : 60;
     uint64_t fail_win = host_bin ? 180 : 300;
     if (host_bin ? host_raise : p90 > per - 0.5) cur = top;
-    else if (host_bin) { if (cur > 0 && host_drop && f - changed_f >= (light ? 60 : min_hold) && (f >= hold_until || light)) { cur = 0; lowered_f = f; } }
+    else if (host_bin) { if (cur > 0 && host_drop && f - changed_f >= min_hold && f >= hold_until) { cur = 0; lowered_f = f; } }
     else if (p90 > per - hi) cur = cur + step > top ? top : cur + step;   // PEANUTS: #506
-    else if (cur > 0 && p90 < per - lo && f - changed_f >= 60 && (f >= hold_until || light)) { cur = cur - step < 0 ? 0 : cur - step; lowered_f = f; }
-    if (cur > was && lowered_f && f - lowered_f < fail_win) { hold_until = f + backoff; backoff = backoff * 2 > 1200 ? 1200 : backoff * 2; lowered_f = 0; }
+    else if (cur > 0 && p90 < per - lo && f - changed_f >= 60 && f >= hold_until) { cur = cur - step < 0 ? 0 : cur - step; lowered_f = f; }
+    if (cur > was && lowered_f && f - lowered_f < fail_win) { hold_until = f + backoff; backoff = backoff * 2 > 4800 ? 4800 : backoff * 2; lowered_f = 0; }
     if (lowered_f && f - lowered_f > 600) { backoff = 300; lowered_f = 0; }   // a step down that held
     if (cur != was) { changed_f = f; if (VKA_ENV("DM_VK_GPU_FLOOR_LOG", 0)) VLOG("GPU clock floor %d -> %d %%: frame %llu, span p90 %.1f ms of %.1f (gpu %.1f, pres %.1f)", was, cur, (unsigned long long)f, p90, per, has_gpu ? gp90 : -1.0, has_pres ? pres_avg : -1.0); }   // PEANUTS
     g_floor_frames[cur / 25 < 5 ? cur / 25 : 4]++;

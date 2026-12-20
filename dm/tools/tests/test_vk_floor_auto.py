@@ -32,6 +32,10 @@ int dm_fps_cap_get(void) { return g_lim; }
 int nxhost_fps_limit_get(void) { return g_lim; }
 static double g_gpu_ms = 10.0;
 double mtl_gpu_ms(uint64_t f) { (void)f; return g_gpu_ms; }
+static int g_th_status = 0;
+static float g_th_hr = 0.0f;
+static int vka_thermal_status(void) { return g_th_status; }
+static float vka_thermal_headroom(void) { return g_th_hr; }
 
 static double VKA_ENVF(const char *k, double d) {
     const char *e = getenv(k);
@@ -216,6 +220,26 @@ int main(int argc, char **argv) {
         assert(fl == 50);
         feed_frames(161, 230, 15.0, 2.0, 16.5, &fl);
         assert(fl == 100);
+    } else if (!strcmp(sc, "thermal_headroom_release_hysteresis")) {
+        // 19. Thermal headroom >= 0.85 releases floor to 0% with hysteresis down to < 0.75; NaN clears latch when ts < 3.
+        feed_frames(1, 50, 19.0, 15.0, 19.0, &fl);
+        assert(fl == 100);
+        g_th_hr = 0.85f;
+        feed_frames(51, 60, 19.0, 15.0, 19.0, &fl);
+        assert(fl == 0);
+        g_th_hr = 0.80f;
+        feed_frames(61, 100, 19.0, 15.0, 19.0, &fl);
+        assert(fl == 0);
+        g_th_hr = 0.70f;
+        feed_frames(101, 140, 19.0, 15.0, 19.0, &fl);
+        assert(fl == 100);
+        g_th_status = 3;
+        g_th_hr = __builtin_nanf("");
+        feed_frames(141, 150, 19.0, 15.0, 19.0, &fl);
+        assert(fl == 0);
+        g_th_status = 2;
+        feed_frames(151, 190, 19.0, 15.0, 19.0, &fl);
+        assert(fl == 100);
     } else {
         return 2;
     }
@@ -242,6 +266,7 @@ int main(int argc, char **argv) {
             'medium_interval_pingpong_and_backoff_reset',
             'cap_change_60_30_60',
             'non_host_stepped_unchanged',
+            'thermal_headroom_release_hysteresis',
         ]
         with tempfile.TemporaryDirectory() as td:
             src, exe = Path(td) / 'floor_auto.c', Path(td) / 'floor_auto'
