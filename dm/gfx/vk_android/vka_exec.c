@@ -278,7 +278,7 @@ static int oq_on(void) {
     OQ.hreset = (PFN_vkResetQueryPool)vk.vkGetDeviceProcAddr(V.dev, "vkResetQueryPool"); OQ.get = (PFN_vkGetQueryPoolResults)vk.vkGetDeviceProcAddr(V.dev, "vkGetQueryPoolResults");
     PFN_vkCreateQueryPool create = (PFN_vkCreateQueryPool)vk.vkGetDeviceProcAddr(V.dev, "vkCreateQueryPool");
     if (!f12.hostQueryReset || !OQ.hreset) { VRED("occlusion queries: the device has no host query reset: every samples-passed report writes 1"); return 0; }
-    OQ.precise = f2.features.occlusionQueryPrecise != 0;
+    OQ.precise = f2.features.occlusionQueryPrecise != 0 && VKA_ENV("DM_VK_OQ_PRECISE", 1);
     VkQueryPoolCreateInfo ci = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_OCCLUSION, .queryCount = OQ_N};
     VkResult r = create && vk.vkCmdBeginQuery && vk.vkCmdEndQuery && OQ.get ? create(V.dev, &ci, NULL, &OQ.pool) : VK_ERROR_FEATURE_NOT_PRESENT;   // PEANUTS: (#263)
     if (r) { OQ.pool = VK_NULL_HANDLE; VRED("occlusion queries: no query pool (%d): every samples-passed report writes 1", r); return 0; }
@@ -340,32 +340,95 @@ static void oq_lost(uint64_t skipped0) {   // after a draw while counting: one t
     if (sk > skipped0) { g_oq_lost++; g_oqs_skip++; }
 }
 void dm_guest_write_prepare(void *addr, size_t len);   // host/crash.c
-static void oq_done(const pop *o, uint64_t ticks) {   // post_run, after the fence of the submission that recorded o
+static void oq_reset_span(uint64_t q0, uint64_t q1) {   // under g_oq_mu: give [q0, q1) back in order
+    if (q1 <= q0) return;
+    for (uint64_t q = q0; q < q1;) {
+        uint32_t s = (uint32_t)(q % OQ_N), k = (uint32_t)(q1 - q < OQ_N - s ? q1 - q : OQ_N - s);
+        OQ.hreset(V.dev, OQ.pool, s, k);
+        q += k;
+    }
+    atomic_store_explicit(&g_oq_ready, q1 + OQ_N, memory_order_release);
+}
+static void oq_write_report(const pop *o, uint64_t sum, uint64_t ticks) {   // under g_oq_mu: accumulate & write guest report
+    if (o->mode) g_oq_acc = 0;
+    g_oq_acc += sum;
+    if (o->addr) {   // addr == 0 is a submission-end flush (accumulate and reclaim queries without writing guest RAM)
+        if (!g_oq_acc) atomic_fetch_add_explicit(&g_oqs_zero, 1, memory_order_relaxed);
+        // PEANUTS: the host's own write into guest memory announces itself (dm_guest_write_prepare: the write-protected pages it covers are released and stamped, nothing more).
+        // Unannounced, the store faulted, and the fault released the whole run of protected pages around it (DM_DIRTY_FAULT_RUN_KB, up to 1 MiB each way) as written:
+        // Batman: Arkham Asylum's occlusion queries landed beside its textures about 1,000 times a second in Killer Croc's lair, 180,000 pages a second stamped and
+        // rechecked or uploaded again, 10-11 ms of the replay's frame (DM_DIRTY_FAULT_SITES: vka_exec.c oq_done, Retroid Pocket G2, 2026-12-05)
+        uint64_t rec[2] = {g_oq_acc, ticks}; dm_guest_write_prepare((void *)(uintptr_t)o->addr, sizeof rec); memcpy((void *)(uintptr_t)o->addr, rec, sizeof rec);
+    }
+}
+static void oq_done_batch(const pop *ops, int count, uint64_t ticks) {   // post_run: batch consecutive kind 5/6 ops under one lock, batched OQ.get & OQ.hreset
+    uint64_t r[2 * OQ_RB];
+    uint64_t rst_q0 = 0, rst_q1 = 0;
     pthread_mutex_lock(&g_oq_mu);
-    if (o->kind == 5) {
-        uint64_t sum = o->v, r[2 * OQ_RB];   // (the draws that count 1)
-        for (uint64_t q = o->q0; q < o->q1;) {
-            uint32_t s = (uint32_t)(q % OQ_N), k = (uint32_t)(o->q1 - q < OQ_N - s ? o->q1 - q : OQ_N - s); if (k > OQ_RB) k = OQ_RB;
-            memset(r, 0, 16 * (size_t)k);
-            VkResult e = OQ.get(V.dev, OQ.pool, s, k, 16 * (size_t)k, r, 16, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);   // (no wait: VK_NOT_READY leaves the unavailable ones 0)
-            for (uint32_t i = 0; i < k; i++) if (e < 0 || !r[2 * i + 1]) { sum++; atomic_fetch_add_explicit(&g_oqs_unav, 1, memory_order_relaxed); } else sum += r[2 * i];
-            q += k;
-        }
-        if (o->mode) g_oq_acc = 0;
-        g_oq_acc += sum;
-        if (o->addr) {   // addr == 0 is a submission-end flush (accumulate and reclaim queries without writing guest RAM)
-            if (!g_oq_acc) atomic_fetch_add_explicit(&g_oqs_zero, 1, memory_order_relaxed);
-            // PEANUTS: the host's own write into guest memory announces itself (dm_guest_write_prepare: the write-protected pages it covers are released and stamped, nothing more).
-            // Unannounced, the store faulted, and the fault released the whole run of protected pages around it (DM_DIRTY_FAULT_RUN_KB, up to 1 MiB each way) as written:
-            // Batman: Arkham Asylum's occlusion queries landed beside its textures about 1,000 times a second in Killer Croc's lair, 180,000 pages a second stamped and
-            // rechecked or uploaded again, 10-11 ms of the replay's frame (DM_DIRTY_FAULT_SITES: vka_exec.c oq_done, Retroid Pocket G2, 2026-12-05)
-            uint64_t rec[2] = {g_oq_acc, ticks}; dm_guest_write_prepare((void *)(uintptr_t)o->addr, sizeof rec); memcpy((void *)(uintptr_t)o->addr, rec, sizeof rec);
+    for (int i = 0; i < count; ) {
+        const pop *o = &ops[i];
+        if (o->kind == 5) {
+            uint64_t len = o->q1 > o->q0 ? o->q1 - o->q0 : 0;
+            if (len == 0) {
+                oq_write_report(o, o->v, ticks);
+                i++;
+            } else if (len > OQ_RB) {
+                uint64_t sum = o->v;
+                for (uint64_t q = o->q0; q < o->q1;) {
+                    uint32_t s = (uint32_t)(q % OQ_N), k = (uint32_t)(o->q1 - q < OQ_N - s ? o->q1 - q : OQ_N - s); if (k > OQ_RB) k = OQ_RB;
+                    memset(r, 0, 16 * (size_t)k);
+                    VkResult e = OQ.get(V.dev, OQ.pool, s, k, 16 * (size_t)k, r, 16, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+                    for (uint32_t m = 0; m < k; m++) if (e < 0 || !r[2 * m + 1]) { sum++; atomic_fetch_add_explicit(&g_oqs_unav, 1, memory_order_relaxed); } else sum += r[2 * m];
+                    q += k;
+                }
+                oq_write_report(o, sum, ticks);
+                if (rst_q1 > rst_q0 && o->q0 != rst_q1) { oq_reset_span(rst_q0, rst_q1); rst_q0 = o->q0; rst_q1 = o->q1; }
+                else { if (rst_q1 <= rst_q0) rst_q0 = o->q0; rst_q1 = o->q1; }
+                i++;
+            } else {
+                // Coalesce contiguous kind==5 ops up to OQ_RB queries for batched OQ.get
+                uint64_t run_q0 = o->q0, run_q1 = o->q1;
+                int j = i + 1;
+                while (j < count && ops[j].kind == 5) {
+                    if (ops[j].q1 <= ops[j].q0) { j++; continue; }   // empty segment: keep in order, adds 0 queries
+                    if (ops[j].q0 != run_q1 || (ops[j].q1 - run_q0) > OQ_RB) break;
+                    run_q1 = ops[j].q1;
+                    j++;
+                }
+                uint32_t tot = (uint32_t)(run_q1 - run_q0);
+                memset(r, 0, 16 * (size_t)tot);
+                uint32_t off = 0;
+                for (uint64_t q = run_q0; q < run_q1;) {
+                    uint32_t s = (uint32_t)(q % OQ_N), k = (uint32_t)(run_q1 - q < OQ_N - s ? run_q1 - q : OQ_N - s);
+                    VkResult e = OQ.get(V.dev, OQ.pool, s, k, 16 * (size_t)k, r + 2 * (size_t)off, 16, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+                    if (e < 0) for (uint32_t m = 0; m < k; m++) r[2 * (size_t)(off + m) + 1] = 0;
+                    off += k; q += k;
+                }
+                for (int p_ = i; p_ < j; p_++) {
+                    const pop *op = &ops[p_];
+                    uint64_t sum = op->v;
+                    if (op->q1 > op->q0) {
+                        uint32_t b0 = (uint32_t)(op->q0 - run_q0), b1 = (uint32_t)(op->q1 - run_q0);
+                        for (uint32_t m = b0; m < b1; m++) {
+                            if (!r[2 * m + 1]) { sum++; atomic_fetch_add_explicit(&g_oqs_unav, 1, memory_order_relaxed); }
+                            else sum += r[2 * m];
+                        }
+                    }
+                    oq_write_report(op, sum, ticks);
+                }
+                if (rst_q1 > rst_q0 && run_q0 != rst_q1) { oq_reset_span(rst_q0, rst_q1); rst_q0 = run_q0; rst_q1 = run_q1; }
+                else { if (rst_q1 <= rst_q0) rst_q0 = run_q0; rst_q1 = run_q1; }
+                i = j;
+            }
+        } else {   // kind == 6: reset-only (no OQ.get, no g_oq_acc / g_oqs_unav change)
+            if (o->q1 > o->q0) {
+                if (rst_q1 > rst_q0 && o->q0 != rst_q1) { oq_reset_span(rst_q0, rst_q1); rst_q0 = o->q0; rst_q1 = o->q1; }
+                else { if (rst_q1 <= rst_q0) rst_q0 = o->q0; rst_q1 = o->q1; }
+            }
+            i++;
         }
     }
-    if (o->q1 > o->q0) {   // given back, in order
-        for (uint64_t q = o->q0; q < o->q1;) { uint32_t s = (uint32_t)(q % OQ_N), k = (uint32_t)(o->q1 - q < OQ_N - s ? o->q1 - q : OQ_N - s); OQ.hreset(V.dev, OQ.pool, s, k); q += k; }
-        atomic_store_explicit(&g_oq_ready, o->q1 + OQ_N, memory_order_release);
-    }
+    oq_reset_span(rst_q0, rst_q1);
     pthread_mutex_unlock(&g_oq_mu);
 }
 // Flush closed occlusion queries at submission end so the OQ_N ring never saturates when reports are sparse
@@ -448,7 +511,7 @@ static void post_run(void *ops_, int n) {   // the completion thread, in submiss
         if (nt && atomic_fetch_sub(&tslog, 1) > 0) VLOG("ts log: submission completes at %.2f ms, %d timestamp reports spanning %.2f ms (%s):%s ... last%s", fmod((double)g / 1e6, 100000.0), nt, (double)(last - first) / 1e6, g_sqp ? "segment" : "submission", b, lb); }
     for (int i = 0, q = 0; i < n; i++) {
         if (ops[i].kind == 4) { atomic_store(&g_rc_done, ops[i].addr); continue; }   // DM_VK_RC_LOG: this submission's reports up to here are written
-        if (ops[i].kind == 5 || ops[i].kind == 6) { oq_done(&ops[i], ticks); continue; }   // a counted samples-passed report, queries given back (Occlusion queries)
+        if (ops[i].kind == 5 || ops[i].kind == 6) { int j = i + 1; while (j < n && (ops[j].kind == 5 || ops[j].kind == 6)) j++; oq_done_batch(&ops[i], j - i, ticks); i = j - 1; continue; }   // batched counted samples-passed reports & query resets
         if (ops[i].kind == 3) {   // the frame's span to here (the adaptive GPU clock floor)
             uint64_t f = ops[i].addr; unsigned k = f % 64;
             vka_floor_done(ops[i].v);
