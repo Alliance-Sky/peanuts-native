@@ -36,6 +36,10 @@
 #include <pthread.h>
 #include <stdatomic.h>
 #include <time.h>
+#if defined(__ANDROID__)
+#include <sys/resource.h>
+#include <unistd.h>
+#endif
 
 void *dm_pcmout_open(int ch);
 void dm_pcmout_close(void *k);
@@ -148,22 +152,25 @@ static void voice_render(ren_t *r, vstate *s, int n) {
     unsigned nch = s->nch > 6 ? 6 : s->nch ? s->nch : 1;
     for (unsigned c = 0; c < nch; c++) memset(r->tmp[c], 0, (size_t)n * sizeof(float));
     double step = (double)(s->rate ? s->rate : (uint32_t)r->rate) / r->rate * s->pitch;
+    int64_t len = 0; const rwb *w = NULL;
     for (int j = 0; j < n; j++) {
-        int64_t len = 0; const rwb *w = NULL;
-        for (int guard = 0; guard < 2 * WB + 2; guard++) {
-            if (!s->valid[s->idx]) {   // the next buffer in ring order, if any
-                int k = 1; while (k < WB && !s->valid[(s->idx + k) % WB]) k++;
-                if (k == WB) break;
-                s->idx = (s->idx + k) % WB; s->bufinit = 0;
+        if (!w || !s->valid[s->idx] || s->pos >= len) {
+            w = NULL; len = 0;
+            for (int guard = 0; guard < 2 * WB + 2; guard++) {
+                if (!s->valid[s->idx]) {   // the next buffer in ring order, if any
+                    int k = 1; while (k < WB && !s->valid[(s->idx + k) % WB]) k++;
+                    if (k == WB) break;
+                    s->idx = (s->idx + k) % WB; s->bufinit = 0;
+                }
+                w = &s->wb[s->idx];
+                if (!s->bufinit) wb_begin(s, w, 0);
+                len = wb_len(s, w);
+                if (s->pos < len) break;
+                if (w->loop && len > 0) { wb_begin(s, w, 1); if (s->pos < len) break; }
+                s->valid[s->idx] = 0; s->consumed++; s->idx = (s->idx + 1) % WB; s->bufinit = 0; w = NULL;
             }
-            w = &s->wb[s->idx];
-            if (!s->bufinit) wb_begin(s, w, 0);
-            len = wb_len(s, w);
-            if (s->pos < len) break;
-            if (w->loop && len > 0) { wb_begin(s, w, 1); if (s->pos < len) break; }
-            s->valid[s->idx] = 0; s->consumed++; s->idx = (s->idx + 1) % WB; s->bufinit = 0; w = NULL;
+            if (!w || !s->valid[s->idx] || s->pos >= len) break;   // nothing left to play: the rest of the frame is silent
         }
-        if (!w || !s->valid[s->idx] || s->pos >= len) break;   // nothing left to play: the rest of the frame is silent
         int64_t i0 = (int64_t)s->pos, i1 = i0 + 1 < len ? i0 + 1 : i0; float fr = (float)(s->pos - (double)i0);
         if (s->fmt == 6) {
             while (s->dnext <= w->start + i1) if (!adpcm_step(s, w)) break;
@@ -248,6 +255,9 @@ static int render_frame(ren_t *r, int16_t *out) {
 // One block per 5 ms by the clock (0.5 % fast, so the output's queue fills in the end and the output paces the thread), as hle_audren.c's render_main
 __attribute__((weak)) int dm_guest_suspended(void) { return 0; }   // hle_os.c's; standalone unit tests link this file without it
 static void *ren_tick(void *arg) {
+#if defined(__ANDROID__)
+    setpriority(PRIO_PROCESS, (id_t)gettid(), -16);
+#endif
     ren_t *r = arg;
     void *out = dm_pcmout_open(2);
     gbuf *free_list[NBUF]; int nfree = NBUF;

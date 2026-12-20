@@ -221,7 +221,7 @@ static void render_main(void *arg) {
         // back four blocks at once every 20 ms, and the thread, behind its clock by the wait, rendered them back to back and stalled again: frames and renderer events in
         // bursts, the game's updates in the gaps (300 catch-up frames per 2000 in Fire Emblem: Three Houses). From the release on it renders one frame per 5 ms again
         else if (held && t > next) next = t;
-        else if (next > t) { struct timespec ts = {0, (long)(next - t)}; nanosleep(&ts, NULL); }
+        else if (next > t) { uint64_t dt = next - t; struct timespec ts = {(time_t)(dt / 1000000000ull), (long)(dt % 1000000000ull)}; nanosleep(&ts, NULL); }
         next += FRAME_NS - FRAME_NS / 200;
         const int16_t *src; int got;
         render_lock();   // PEANUTS: render lock (see above)
@@ -235,9 +235,9 @@ static void render_main(void *arg) {
         int n = got ? got : 240;
         gbuf *b = free_list[--nfree];
         if (got) memcpy(b->ptr, src, (size_t)n * 4); else memset(b->ptr, 0, (size_t)n * 4);
+        render_unlock();   // PEANUTS: render lock (see above)
         if (pn_audio_follow) { int f = pn_audio_follow(ar_index(a), b->ptr, n, FRAME_MAX); next += (int64_t)(f - n) * (FRAME_NS - FRAME_NS / 200) / 240; n = f; }   // PEANUTS: stretched to the game's pace (dm/peanuts/peanuts_audiosync.h); the clock paces the frames played
         b->size = (uint64_t)n * 4;
-        render_unlock();   // PEANUTS: render lock (see above)
         if (!n) { free_list[nfree++] = b; continue; }   // PEANUTS: nothing to play yet (the stretch fills its look-ahead, peanuts_audiosync.c)
         if (!dm_pcmout_append(out, b)) free_list[nfree++] = b;
     }

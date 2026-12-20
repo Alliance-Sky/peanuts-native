@@ -210,12 +210,10 @@ static VkFormat raw_unorm_twin(VkFormat f) {
 // window texture's format when the image's list has it; Present thread only
 static VkFormat g_pfmt;
 int vka_swap_rb(void) {
-    const char *e = getenv("DM_VK_SWAP_RB");
-    if (e && *e) return atoi(e);
 #if defined(DM_GAME_SWAP_RB)
-    return DM_GAME_SWAP_RB;
+    return VKA_ENV("DM_VK_SWAP_RB", DM_GAME_SWAP_RB);
 #else
-    return 0;
+    return VKA_ENV("DM_VK_SWAP_RB", 0);
 #endif
 }
 // The letterboxed picture [dx, dx + dw) x [dy, dy + dh) of the display (what the user sees, g_ext turned back by g_pre) from the texture's crop, drawn into swapchain image idx
@@ -1032,7 +1030,11 @@ static int present_one(const pq_item *it) {
     // sends the switches through DM_CTL and gives the launcher's touch mapping the same rectangle, PictureFit.rect)
     // DM_VK_PICTURE_ASPECT=<w>:<h> (live; the launcher's Aspect ratio 4:3 sets 4:3): the picture's shape on screen when it is fitted, in place of the crop's own (a native 4:3
     // mod lays its 4:3 picture out in the game's 16:9 frame: shown at 4:3 it fills a 4:3 screen and gets side bars on a 16:9 one). Stretch still fills the screen
-    int fw = cw; { const char *pa = getenv("DM_VK_PICTURE_ASPECT"); int aw = 0, ah = 0; if (pa && sscanf(pa, "%d:%d", &aw, &ah) == 2 && aw > 0 && ah > 0) fw = (int)((long)ch * aw / ah); }
+    int fw = cw; { static uint32_t pa_gen; static int pa_w, pa_h; uint32_t g = atomic_load_explicit(&vka_env_gen, memory_order_acquire);
+        if (g != pa_gen) { char pa[32]; int aw = 0, ah = 0; pa_w = pa_h = 0;
+            if (vka_env_str("DM_VK_PICTURE_ASPECT", pa, sizeof pa) && sscanf(pa, "%d:%d", &aw, &ah) == 2 && aw > 0 && ah > 0) { pa_w = aw; pa_h = ah; }
+            pa_gen = g; }
+        if (pa_w > 0 && pa_h > 0) fw = (int)((long)ch * pa_w / pa_h); }
     int fr[4]; vka_fit_rect(ew, eh, fw, ch, stretch_wanted(), picture_size(), g_place_x, g_place_y, fr);
     int dx = fr[0], dy = fr[1], dw = fr[2], dh = fr[3];
     static VkFormat s_last_fmt; static VkFormatProperties s_last_fp;

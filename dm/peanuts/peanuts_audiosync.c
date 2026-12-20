@@ -163,14 +163,14 @@ static int ws_best(const as_t *s) {
     for (int o = 0; o < WS_W; o += 2) {   // every other offset first ...
         double c = 0, n = 0;
         for (int i = 0; i < WS_O; i += 2) { float v = s->in[0][o + i] + s->in[1][o + i]; c += m[i] * v; n += v * v; }
-        c = c / sqrt(n + 1e-9);
+        c = (c > 0 ? c * c : -(c * c)) / (n + 1e-9);
         if (c > best) { best = c; bo = o; }
     }
     int lo = bo > 0 ? bo - 1 : 0, hi = bo + 1 < WS_W ? bo + 1 : bo; best = -1e300; int b2 = bo;
     for (int o = lo; o <= hi; o++) {   // ... then its neighbours, every frame
         double c = 0, n = 0;
         for (int i = 0; i < WS_O; i++) { float v = s->in[0][o + i] + s->in[1][o + i]; c += m[i] * v; n += v * v; }
-        c = c / sqrt(n + 1e-9);
+        c = (c > 0 ? c * c : -(c * c)) / (n + 1e-9);
         if (c > best) { best = c; b2 = o; }
     }
     return b2;

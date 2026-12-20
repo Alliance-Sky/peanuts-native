@@ -661,9 +661,9 @@ static void fps_limit_wait(void) {
     // PEANUTS: Preserve fixed-rate cinematics.
     int fixed = dm_fps_elapsed_step() && (__atomic_load_n((const uint32_t *)(dm_fps_state + 0x24), __ATOMIC_RELAXED) || dm_movie_playing());
     if (fixed) lim = 30;
-    static uint64_t next; static uint32_t last_gen;   // PEANUTS(upstream-candidate): reset pacer phase immediately on live panel cap changes
+    static uint64_t next; static uint32_t last_gen; static int last_lim;   // PEANUTS(upstream-candidate): reset pacer phase immediately on live panel cap or fixed-cinematic changes
     uint32_t gen = atomic_load(&g_fps_limit_gen);
-    if (gen != last_gen) { last_gen = gen; next = 0; }
+    if (gen != last_gen || lim != last_lim) { last_gen = gen; last_lim = lim; next = 0; }
     if (!lim || dm_fps_limit_step()) { next = 0; return; }   // none, or the frame step holds it (dm_fps_limit_step)
     uint64_t now = plat_abs_time(), period = 1000000000ull / (uint64_t)lim;   // the platform's monotonic clock and sleep (plat.h): clock_nanosleep is Linux only
     // PEANUTS: DM_VK_PACE_PANEL: a limit that is the panel's rate or a whole division of it ticks in the panel's measured refreshes (60 on a 59.83 Hz panel: 16.71 ms)

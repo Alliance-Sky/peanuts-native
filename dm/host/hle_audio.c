@@ -177,8 +177,8 @@ static void *aa_feeder(void *p) {
     dm_host_helper_qos(PLAT_QOS_USER_INTERACTIVE);
     while (atomic_load_explicit(&o->frun, memory_order_acquire)) {
         uint32_t rt = atomic_load_explicit(&o->rt, memory_order_relaxed), rh = atomic_load_explicit(&o->rh, memory_order_acquire), fill = rt - rh;
-        if (fill < o->target) {
-            uint32_t n = o->target - fill; if (n > FEED_CHUNK) n = FEED_CHUNK;
+        if (fill < o->target && fill < FEED_RING) {
+            uint32_t n = o->target - fill, space = FEED_RING - fill; if (n > FEED_CHUNK) n = FEED_CHUNK; if (n > space) n = space;
             n = (uint32_t)(pull_device_x(a, (uint8_t *)tmp, (uint64_t)n * 2 * o->ch, 0) / (2u * o->ch));   // what the game has queued, no silence
             if (!n) { usleep(1500); continue; }
             uint32_t pos = rt & (FEED_RING - 1), first = FEED_RING - pos; if (first > n) first = n;
@@ -291,7 +291,10 @@ static aaudio_result_t aa_open(struct aa_out *o) {
     {   // PEANUTS: the ring (see struct aa_out)
         const char *fe = getenv("DM_AUDIO_FEED"); int feed = fe ? atoi(fe) != 0 : !o->a->host_out && burst >= (int32_t)((int64_t)FEED_MIN_BURST * o->rate / RATE);
         // (not the audio renderer's own output by default: games pace on its consumption, and Metroid Dread's cutscenes stalled behind the ring, 2026-11-14)
-        if (feed && o->ch <= FEED_MAXCH && (o->ring = malloc((size_t)FEED_RING * 2 * o->ch))) o->target = (uint32_t)((int64_t)burst * RATE / o->rate) + RATE / 200;
+        if (feed && o->ch <= FEED_MAXCH && (o->ring = malloc((size_t)FEED_RING * 2 * o->ch))) {
+            uint32_t t = (uint32_t)((int64_t)burst * RATE / o->rate) + RATE / 200;
+            o->target = t > FEED_RING - FEED_CHUNK ? FEED_RING - FEED_CHUNK : t;
+        }
     }
     if (want < o->rate / 100) want = o->rate / 100;
     const char *e = getenv("DM_DBG_AU_FRAMES"); if (e && atoi(e) > 0) want = atoi(e);

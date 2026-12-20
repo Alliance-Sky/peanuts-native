@@ -1269,34 +1269,7 @@ static int floor_auto(int top, uint64_t f) {
     if (cur > top) cur = top;
     if (f == last_f) return cur;
     last_f = f;
-    uint64_t v[30], gv[30]; int n = 0, ng = 0;   // PEANUTS: collect GPU busy alongside frame span
-    for (uint64_t g = f > 3 ? f - 3 : 0; g > 0 && g + 34 > f && n < 30; g--) {
-        unsigned k = g % FSPAN;
-        if (atomic_load(&g_fspan_f[k]) == g && atomic_load(&g_fspan[k])) {
-            v[n++] = atomic_load(&g_fspan[k]);
-            double gm = mtl_gpu_ms(g); if (gm > 0 && ng < 30) gv[ng++] = (uint64_t)(gm * 1e6);   // PEANUTS
-        }
-    }
-    if (n < 20) return cur;
-    qsort(v, n, sizeof *v, cmp_u64);
-    double p90 = v[n * 9 / 10] / 1e6, per = vka_floor_period_ns() / 1e6;
-    // PEANUTS: GPU busy p90 and outlier-resistant 30-frame mean present interval for host-DCVS floor_auto
-    int has_gpu = ng >= 20; double gp90 = 0; if (has_gpu) { qsort(gv, ng, sizeof *gv, cmp_u64); gp90 = gv[ng * 9 / 10] / 1e6; }
-    uint64_t pv[30]; int np = 0;
-    uint32_t pn = atomic_load_explicit(&g_fpres_n, memory_order_relaxed);
-    for (uint32_t j = 0; j < FPRES && j < pn && np < 30; j++) {
-        uint64_t dt = atomic_load_explicit(&g_fpres[(pn - 1 - j) % FPRES], memory_order_relaxed);
-        if (dt) pv[np++] = dt;
-    }
-    int has_pres = np >= 20; double pres_avg = 0;
-    if (has_pres) {
-        qsort(pv, np, sizeof *pv, cmp_u64);
-        uint64_t cap = (uint64_t)(per * 2e6), psum = 0;
-        for (int j = 0; j < np - 1; j++) psum += pv[j] < cap ? pv[j] : cap;
-        pres_avg = (double)psum / (np - 1) / 1e6;
-    }
     int was = cur;
-    g_p90_sum += p90; g_p90_n++;
     static uint64_t hold_until, backoff = 300, lowered_f;
     static unsigned gpu_tight;
     static int th_rel;   // PEANUTS: thermal-headroom hysteresis latch (OEMs like OnePlus keep thermal_status=0 while headroom >= 0.85)
@@ -1309,6 +1282,40 @@ static int floor_auto(int top, uint64_t f) {
         g_floor_frames[0]++;
         return 0;
     }
+    double per = vka_floor_period_ns() / 1e6;
+    static double prev_per; static uint64_t cap_f; static uint32_t cap_pn;
+    if (prev_per > 0 && (per > prev_per ? per - prev_per : prev_per - per) > prev_per * 0.05) {
+        cap_f = f;
+        cap_pn = atomic_load_explicit(&g_fpres_n, memory_order_relaxed);
+    }
+    prev_per = per;
+    uint64_t v[30], gv[30]; int n = 0, ng = 0;   // PEANUTS: collect GPU busy alongside frame span
+    for (uint64_t g = f > 3 ? f - 3 : 0; g > cap_f && g + 34 > f && n < 30; g--) {
+        unsigned k = g % FSPAN;
+        if (atomic_load(&g_fspan_f[k]) == g && atomic_load(&g_fspan[k])) {
+            v[n++] = atomic_load(&g_fspan[k]);
+            double gm = mtl_gpu_ms(g); if (gm > 0 && ng < 30) gv[ng++] = (uint64_t)(gm * 1e6);   // PEANUTS
+        }
+    }
+    if (n < 20) return cur;
+    qsort(v, n, sizeof *v, cmp_u64);
+    double p90 = v[n * 9 / 10] / 1e6;
+    // PEANUTS: GPU busy p90 and outlier-resistant 30-frame mean present interval for host-DCVS floor_auto
+    int has_gpu = ng >= 20; double gp90 = 0; if (has_gpu) { qsort(gv, ng, sizeof *gv, cmp_u64); gp90 = gv[ng * 9 / 10] / 1e6; }
+    uint64_t pv[30]; int np = 0;
+    uint32_t pn = atomic_load_explicit(&g_fpres_n, memory_order_relaxed), pav = pn - cap_pn;
+    for (uint32_t j = 0; j < FPRES && j < pav && np < 30; j++) {
+        uint64_t dt = atomic_load_explicit(&g_fpres[(pn - 1 - j) % FPRES], memory_order_relaxed);
+        if (dt) pv[np++] = dt;
+    }
+    int has_pres = np >= 20; double pres_avg = 0;
+    if (has_pres) {
+        qsort(pv, np, sizeof *pv, cmp_u64);
+        uint64_t cap = (uint64_t)(per * 2e6), psum = 0;
+        for (int j = 0; j < np - 1; j++) psum += pv[j] < cap ? pv[j] : cap;
+        pres_avg = (double)psum / (np - 1) / 1e6;
+    }
+    g_p90_sum += p90; g_p90_n++;
     double hi = VKA_ENVF("DM_VK_GPU_FLOOR_HI", host_bin ? 1.0 : 2.0);
     double lo_env = VKA_ENVF("DM_VK_GPU_FLOOR_LO", -1.0), lo = lo_env >= 0.0 ? lo_env : 5.0;   // ms below the period: raise above per - hi, lower below per - lo
     // A step down that has to be taken back within fail_win frames is not tried again for a while (300 frames, doubling up to 1,200 each time it fails again)
