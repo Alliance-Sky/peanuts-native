@@ -22,7 +22,7 @@ on:
         type: boolean
         default: false
       release_notes:
-        description: 'Optional custom Markdown highlights (What'''s New / Fixed)'
+        description: "Optional custom Markdown highlights (What's New / Fixed)"
         required: false
         default: ''
   push:
