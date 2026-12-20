@@ -221,16 +221,17 @@ int main(int argc, char **argv) {
         feed_frames(161, 230, 15.0, 2.0, 16.5, &fl);
         assert(fl == 100);
     } else if (!strcmp(sc, "thermal_headroom_release_hysteresis")) {
-        // 19. Thermal headroom >= 0.85 releases floor to 0% with hysteresis down to < 0.75; NaN clears latch when ts < 3.
+        // 19. Thermal headroom >= 0.95 releases floor to 0% with hysteresis down to < 0.85; 0.94 stays pinned; NaN clears latch when ts < 3.
+        g_th_hr = 0.94f;
         feed_frames(1, 50, 19.0, 15.0, 19.0, &fl);
         assert(fl == 100);
-        g_th_hr = 0.85f;
+        g_th_hr = 0.95f;
         feed_frames(51, 60, 19.0, 15.0, 19.0, &fl);
         assert(fl == 0);
-        g_th_hr = 0.80f;
+        g_th_hr = 0.90f;
         feed_frames(61, 100, 19.0, 15.0, 19.0, &fl);
         assert(fl == 0);
-        g_th_hr = 0.70f;
+        g_th_hr = 0.80f;
         feed_frames(101, 140, 19.0, 15.0, 19.0, &fl);
         assert(fl == 100);
         g_th_status = 3;

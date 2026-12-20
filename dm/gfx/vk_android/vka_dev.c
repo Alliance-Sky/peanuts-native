@@ -1284,10 +1284,17 @@ static int floor_auto(int top, uint64_t f) {
     int was = cur;
     static uint64_t hold_until, backoff = 300, lowered_f;
     static unsigned gpu_tight;
-    static int th_rel;   // PEANUTS: thermal-headroom hysteresis latch (OEMs like OnePlus keep thermal_status=0 while headroom >= 0.85)
+    static int th_rel;   // PEANUTS: thermal-headroom hysteresis latch (1.0 = severe; OEMs like OnePlus cruise at 0.76-0.94 with thermal_status=0)
+    static int th_init; static float th_hi, th_lo;
+    if (!th_init) {
+        th_hi = (float)VKA_ENVF("DM_VK_GPU_FLOOR_TH_HI", 0.95);
+        th_lo = (float)VKA_ENVF("DM_VK_GPU_FLOOR_TH_LO", 0.85);
+        if (th_lo > th_hi) th_lo = th_hi;
+        th_init = 1;
+    }
     int ts = vka_thermal_status(); float hr = vka_thermal_headroom();
-    if (ts >= 3 || hr >= 0.85f) th_rel = 1;
-    else if (th_rel && ts < 3 && !(hr >= 0.75f)) th_rel = 0;
+    if (ts >= 3 || hr >= th_hi) th_rel = 1;
+    else if (th_rel && ts < 3 && !(hr >= th_lo)) th_rel = 0;
     if (th_rel) {
         cur = 0; lowered_f = 0; gpu_tight = 0;
         if (cur != was) { changed_f = f; if (VKA_ENV("DM_VK_GPU_FLOOR_LOG", 0)) VLOG("GPU clock floor %d -> 0 %%: frame %llu, thermal (status %d, headroom %.2f)", was, (unsigned long long)f, ts, hr); }
