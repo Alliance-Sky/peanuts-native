@@ -57,7 +57,7 @@ VkBufferView vka_tbuf_view(int id, int writes) {
         return VK_NULL_HANDLE;
     }
     VkFormat fmt = t.f.vk;   // (an sRGB format's raw twin: a texel buffer has no sRGB decode)
-    VkFormatProperties fp; vk.vkGetPhysicalDeviceFormatProperties(V.pd, fmt, &fp);
+    VkFormatProperties fp = vka_fmt_props(fmt);
     VkFormatFeatureFlags need = writes ? VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT : VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT;
     if (!(fp.bufferFeatures & need)) {
         static _Atomic int k; if (atomic_fetch_add(&k, 1) < 8)

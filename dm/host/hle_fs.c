@@ -1289,8 +1289,12 @@ void dm_fs_time(uint64_t *open_ns, uint64_t *read_ns, uint64_t *read_bytes) {
 #define DM_GAME_ROMFS_SUBST ""
 #endif
 // PEANUTS begin: img_subst / img_serve take romfs_img * directly so callers holding a detached image slot ref never touch g_mnt[] after releasing PATH_LOCK()
+static pthread_once_t g_romfs_subst_once = PTHREAD_ONCE_INIT;
+static const char *g_romfs_subst_env;
+static void romfs_subst_init(void) { g_romfs_subst_env = getenv("DM_ROMFS_SUBST"); }
 static int64_t img_subst(romfs_img *img, const char *path, const char **donor, int *dlen) {   // the substitute entry for a damaged path (-1: none named, or not in the image)
-    const char *c = strchr(path, ':'), *rest = c ? c + 1 : path, *s = getenv("DM_ROMFS_SUBST");
+    pthread_once(&g_romfs_subst_once, romfs_subst_init);
+    const char *c = strchr(path, ':'), *rest = c ? c + 1 : path, *s = g_romfs_subst_env;
     while (*rest == '/') rest++;
     if (!s) s = DM_GAME_ROMFS_SUBST;
     size_t rl = strlen(rest);

@@ -180,8 +180,9 @@ static void voice_render(ren_t *r, vstate *s, int n) {
             float a = pcm16_at(w, s->nch, c, w->start + i0), b = pcm16_at(w, s->nch, c, w->start + i1);
             r->tmp[c][j] = a + (b - a) * fr;
         }
-        s->pos += step; s->pf += step; s->played = (uint64_t)s->pf;
+        s->pos += step; s->pf += step;
     }
+    s->played = (uint64_t)s->pf;
     voice_biquads(s, r->tmp, nch, n);
 }
 static rmix *mix_by_id(ren_t *r, int32_t id) {

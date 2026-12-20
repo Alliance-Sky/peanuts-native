@@ -2029,9 +2029,10 @@ void vka_mem_join_due(void) {
             int k0 = -1, k1 = -1;
             for (int i = 0; i < g_nsg - 1; i++) {
                 if (g_sg[i].hi == g_sg[i + 1].lo && !g_sg[i].fd_alias && !g_sg[i + 1].fd_alias) {
+                    uint64_t cap = join_cap();
                     k0 = i; k1 = i + 1;
                     while (k1 + 1 < g_nsg && g_sg[k1].hi == g_sg[k1 + 1].lo && !g_sg[k1 + 1].fd_alias
-                           && (g_sg[k1 + 1].hi - g_sg[k0].lo) <= join_cap()
+                           && (g_sg[k1 + 1].hi - g_sg[k0].lo) <= cap
                            && (!V.max_alloc || (g_sg[k1 + 1].hi - g_sg[k0].lo) <= V.max_alloc)
                            && (k1 + 1 - k0 < 32)) {
                         k1++;

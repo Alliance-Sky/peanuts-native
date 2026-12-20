@@ -212,20 +212,22 @@ const char *vka_floor_state(int *pct, int *res); void vka_present_rates(int *fps
 static void *th_mgr; static int (*th_st)(void *); static float (*th_hr)(void *, int);   // PEANUTS: the thermal manager, looked up once (th_status)
 static void th_look(void) { void *h = dlopen("libandroid.so", RTLD_NOW); void *(*acq)(void) = h ? (void *(*)(void))dlsym(h, "AThermal_acquireManager") : NULL;
     if (acq) { th_mgr = acq(); th_st = (int (*)(void *))dlsym(h, "AThermal_getCurrentThermalStatus"); th_hr = (float (*)(void *, int))dlsym(h, "AThermal_getThermalHeadroom"); } }
-static int th_status(void) { static pthread_once_t once = PTHREAD_ONCE_INIT; pthread_once(&once, th_look); return th_mgr && th_st ? th_st(th_mgr) : -1; }   // PEANUTS: once, from any thread
+static pthread_once_t g_th_once = PTHREAD_ONCE_INIT;
+static void th_init(void) { pthread_once(&g_th_once, th_look); }
+static int th_status(void) { th_init(); return th_mgr && th_st ? th_st(th_mgr) : -1; }   // PEANUTS: once, from any thread
 int vka_thermal_status(void) {
     static _Atomic int cached = -1; static _Atomic uint64_t at;
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
     uint64_t t = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec + 1, a = atomic_load_explicit(&at, memory_order_relaxed);
-    if (!a || t - a >= 1000000000ull) { atomic_store_explicit(&cached, th_status(), memory_order_relaxed); atomic_store_explicit(&at, t, memory_order_relaxed); }
+    if (!a || (t > a && t - a >= 1000000000ull)) { atomic_store_explicit(&cached, th_status(), memory_order_relaxed); atomic_store_explicit(&at, t, memory_order_relaxed); }
     return atomic_load_explicit(&cached, memory_order_relaxed);
 }
 float vka_thermal_headroom(void) {
     static _Atomic int cached = -1; static _Atomic uint64_t at;
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
     uint64_t t = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec + 1, a = atomic_load_explicit(&at, memory_order_relaxed);
-    if (!a || t - a >= 10000000000ull) {
-        (void)th_status();
+    if (!a || (t > a && t - a >= 10000000000ull)) {
+        th_init();
         float hr = th_mgr && th_hr ? th_hr(th_mgr, 0) : __builtin_nanf("");
         int m = (hr == hr && hr >= 0.0f) ? (hr > 10.0f ? 10000 : (int)(hr * 1000.0f)) : -1;
         atomic_store_explicit(&cached, m, memory_order_relaxed);
@@ -235,7 +237,7 @@ float vka_thermal_headroom(void) {
     return c < 0 ? __builtin_nanf("") : (float)c * 0.001f;
 }
 static int pace_thermal(float *headroom) {   // the thermal status (-1: not available) and the headroom (NaN when the platform has none)
-    int s = th_status();
+    int s = vka_thermal_status();
     *headroom = vka_thermal_headroom();
     return s;
 }
@@ -245,16 +247,12 @@ static int pace_thermal(float *headroom) {   // the thermal status (-1: not avai
 // second (callers ask once a second, and the probe gates on every frame). A Galaxy S24 Ultra at severe (skin 45 C) had its GPU capped at 231 of 1,000 MHz (kgsl
 // max_gpuclk) while Hogwarts Legacy ran uncapped at 24-37 fps (2026-11-24)
 int dm_thermal_now(void) {
-    static _Atomic int on = -1, cached = -1; static _Atomic uint64_t at;
+    static _Atomic int on = -1;
     int o = atomic_load_explicit(&on, memory_order_relaxed);
     if (o < 0) { const char *e = getenv("DM_THERMAL_CAP"); o = e && *e && strcmp(e, "0") != 0; atomic_store_explicit(&on, o, memory_order_relaxed); }
     if (!o) return -1;
-    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); uint64_t t = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec + 1, a = atomic_load_explicit(&at, memory_order_relaxed);
-    if (!a || t - a >= 1000000000ull) {   // two threads may both read it at the turn of a second: harmless
-        int s = th_status();
-        atomic_store_explicit(&cached, s < 0 ? -1 : s >= 4 ? 3 : s == 3 ? 2 : s >= 1 ? 1 : 0, memory_order_relaxed); atomic_store_explicit(&at, t, memory_order_relaxed);
-    }
-    return atomic_load_explicit(&cached, memory_order_relaxed);
+    int s = vka_thermal_status();
+    return s < 0 ? -1 : s >= 4 ? 3 : s == 3 ? 2 : s >= 1 ? 1 : 0;
 }
 static void pace_cpu(char *b, size_t n) {   // "now/cap" MHz of each cpufreq policy
     size_t o = 0; b[0] = 0;

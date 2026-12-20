@@ -112,15 +112,7 @@ static VkFormat raw_unorm_twin(VkFormat f) {
     default: return f;
     }
 }
-static VkFormatFeatureFlags feats(VkFormat f) {
-    static struct { VkFormat f; VkFormatFeatureFlags ff; } cache[128]; static int n; static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
-    pthread_mutex_lock(&mu);
-    for (int i = 0; i < n; i++) if (cache[i].f == f) { VkFormatFeatureFlags ff = cache[i].ff; pthread_mutex_unlock(&mu); return ff; }
-    VkFormatProperties p; vk.vkGetPhysicalDeviceFormatProperties(V.pd, f, &p);
-    if (n < 128) cache[n++].f = f, cache[n - 1].ff = p.optimalTilingFeatures;
-    pthread_mutex_unlock(&mu);
-    return p.optimalTilingFeatures;
-}
+static VkFormatFeatureFlags feats(VkFormat f) { return vka_fmt_props(f).optimalTilingFeatures; }
 static int fmt_of_slow(int nf, vka_fmt *o);
 // By NVN format, answered once (the draws ask for every target and texture view: ~3% of the replay thread in format lookups and the feature cache's lock)
 int vka_fmt_of(int nf, vka_fmt *o) {
@@ -3865,7 +3857,7 @@ static int *g_sdirty; static int g_nsd, g_sdcap;
 static uint8_t *g_sdflag;
 static VkDescriptorSetLayout g_dsl; static VkDescriptorPool g_dpool; static VkDescriptorSet g_set;
 static uint32_t g_ntex_slots, g_nsamp_slots, g_nimg_slots;
-typedef struct { samp_par p; VkSampler s; } samp_ent; static samp_ent *g_samp; static int g_nsamp;
+typedef struct { samp_par p; VkSampler s; } samp_ent; static samp_ent *g_samp; static int g_nsamp, g_samp_cap;
 static VkSampler (*g_sres)[2]; static int g_nsres;   // PEANUTS: registered sampler and its nearest-only variant, found once per registration
 static VkImageView g_null_view;
 
@@ -4128,9 +4120,13 @@ static VkSampler sampler_of(const samp_par *p) {
     } else if (p->reduction) VRED_ONCE("sampler reduction mode %d not applied: not an NVN reduction mode", p->reduction);
     VkSampler s = VK_NULL_HANDLE;
     if (vk.vkCreateSampler(V.dev, &ci, NULL, &s)) return VK_NULL_HANDLE;
-    samp_ent *ns = realloc(g_samp, (size_t)(g_nsamp + 1) * sizeof *g_samp);
-    if (!ns) { vk.vkDestroySampler(V.dev, s, NULL); return VK_NULL_HANDLE; }
-    g_samp = ns; g_samp[g_nsamp++] = (samp_ent){*p, s};
+    if (g_nsamp == g_samp_cap) {
+        int nc = g_samp_cap ? g_samp_cap * 2 : 32;
+        samp_ent *ns = realloc(g_samp, (size_t)nc * sizeof *g_samp);
+        if (!ns) { vk.vkDestroySampler(V.dev, s, NULL); return VK_NULL_HANDLE; }
+        g_samp = ns; g_samp_cap = nc;
+    }
+    g_samp[g_nsamp++] = (samp_ent){*p, s};
     return s;
 }
 static VkComponentSwizzle swz1(int n) { return n >= 0 && n <= 5 ? (VkComponentSwizzle)(n + 1) : VK_COMPONENT_SWIZZLE_IDENTITY; }   // NVN ZERO ONE R G B A = Vulkan's minus 1
@@ -4677,15 +4673,7 @@ int vka_tex_id_texel(int id, VkFormat *vk) {
 // bytes they take and the format they are read in. want: the numeric class the shader declares (0 float, 1 uint, 2 sint; a texture of another class of the same texel size is read
 // through its class twin, as a texture's view is). 0 when the ID is no buffer texture (a 1D or 2D texture there reads as unbound), the format has no texel buffer use, or it is not
 // whole texels of guest memory
-static VkFormatFeatureFlags buf_feats(VkFormat f) {   // PEANUTS: texel buffer use of a format (cached)
-    static struct { VkFormat f; VkFormatFeatureFlags ff; } cache[64]; static int n; static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
-    pthread_mutex_lock(&mu);
-    for (int i = 0; i < n; i++) if (cache[i].f == f) { VkFormatFeatureFlags ff = cache[i].ff; pthread_mutex_unlock(&mu); return ff; }
-    VkFormatProperties p; vk.vkGetPhysicalDeviceFormatProperties(V.pd, f, &p);
-    if (n < 64) cache[n++].f = f, cache[n - 1].ff = p.bufferFeatures;
-    pthread_mutex_unlock(&mu);
-    return p.bufferFeatures;
-}
+static VkFormatFeatureFlags buf_feats(VkFormat f) { return vka_fmt_props(f).bufferFeatures; }   // PEANUTS: texel buffer use of a format (cached)
 int vka_tex_id_tbuf(int id, int want, int storage, uint64_t *addr, uint64_t *bytes, VkFormat *fmt, uint32_t *texel) {
     int ok = 0;
     pthread_mutex_lock(&g_tmu);
@@ -5233,7 +5221,12 @@ VkSampler vka_samp_id_rec(int id, VkFormat fmt) {
     pthread_mutex_lock(&g_tmu);
     VkSampler s = VK_NULL_HANDLE;
     if (id < g_nsreg) {   // PEANUTS: sampler chosen by the view format
-        if (id >= g_nsres) { int n = g_nsreg; g_sres = realloc(g_sres, (size_t)n * sizeof *g_sres); memset(g_sres + g_nsres, 0, (size_t)(n - g_nsres) * sizeof *g_sres); g_nsres = n; }
+        if (id >= g_nsres) {
+            int n = g_nsreg;
+            VkSampler (*nr)[2] = realloc(g_sres, (size_t)n * sizeof *g_sres);
+            if (!nr) { pthread_mutex_unlock(&g_tmu); return VK_NULL_HANDLE; }
+            g_sres = nr; memset(g_sres + g_nsres, 0, (size_t)(n - g_nsres) * sizeof *g_sres); g_nsres = n;
+        }
         const samp_par *p = &g_sreg[id];   // PEANUTS: sampler chosen by the view format
         unsigned required = fmt == VK_FORMAT_UNDEFINED ? 0 : vksf_required(p, V.minmax);
         int nearest = required && !(feats(fmt) & required);

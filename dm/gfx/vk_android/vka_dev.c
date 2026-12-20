@@ -690,7 +690,20 @@ static pthread_cond_t g_fcv = PTHREAD_COND_INITIALIZER, g_scv = PTHREAD_COND_INI
 static int g_comp_idle;   // the completion thread sleeps on g_scv (under g_fmu): vka_fence_post wakes it only then
 
 uint64_t vka_fence_last(void) { return __atomic_load_n(&g_fence, __ATOMIC_ACQUIRE); }   // PEANUTS(upstream-candidate)
-uint64_t vka_fence_next(void) { pthread_mutex_lock(&g_fmu); uint64_t f = g_fence + 1; __atomic_store_n(&g_fence, f, __ATOMIC_RELEASE); pthread_mutex_unlock(&g_fmu); return f; }   // PEANUTS(upstream-candidate)
+uint64_t vka_fence_next(void) { return __atomic_add_fetch(&g_fence, 1, __ATOMIC_ACQ_REL); }   // PEANUTS(upstream-candidate)
+VkFormatProperties vka_fmt_props(VkFormat f) {
+    static struct { VkFormat f; VkFormatProperties p; } cache[128];
+    static VkPhysicalDevice cached_pd; static int n;
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&mu);
+    if (cached_pd != V.pd) { n = 0; cached_pd = V.pd; }
+    for (int i = 0; i < n; i++) if (cache[i].f == f) { VkFormatProperties p = cache[i].p; pthread_mutex_unlock(&mu); return p; }
+    VkFormatProperties p = {0};
+    vk.vkGetPhysicalDeviceFormatProperties(V.pd, f, &p);
+    if (n < 128) { cache[n].f = f; cache[n].p = p; n++; }
+    pthread_mutex_unlock(&mu);
+    return p;
+}
 void vka_fence_post(uint64_t fence, void *ops, int n, void (*run)(void *, int)) {
     pthread_mutex_lock(&g_fmu);
     while (g_post[fence % POST_RING].fence && g_post[fence % POST_RING].fence != fence) pthread_cond_wait(&g_fcv, &g_fmu);   // that slot's earlier fence has not completed yet

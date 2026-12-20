@@ -57,7 +57,7 @@ static struct {
     uint64_t n_direct, n_waits, wait_ns;   // producer-side statistics (cold)
     _Alignas(64) _Atomic uint64_t head;    // bytes made (positions mod RING), published by producer
     _Alignas(64) _Atomic uint64_t tail;    // bytes taken (positions mod RING), published by consumer
-    _Atomic int running;                   // the record the encoder thread is in (-1: none), for the stall line
+    _Alignas(64) _Atomic int running;      // the record the encoder thread is in (-1: none), for the stall line
     _Atomic uint64_t busy_ns;              // consumer-side statistics (vka_enc_stats)
     _Alignas(64) _Atomic int csleep;       // the consumer sleeps on g_cseq
     _Atomic int pwait;                     // the producer waits on g_pseq

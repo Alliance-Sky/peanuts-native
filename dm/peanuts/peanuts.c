@@ -304,14 +304,15 @@ static void refresh(void) {
 }
 
 void peanuts_tick(void) {
-    pn_ft_note();   // the frame time first: it runs whatever the rest of this tick does
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint64_t now = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+    pn_ft_push(now);   // the frame time first: it runs whatever the rest of this tick does
     pn_graph_frame();   // the overlay graph's new bar (peanuts_graph.c)
     {   // the game's pace for the audio output (peanuts_audiosync.c). A game on an elapsed-time frame step (hle.h dm_fps_elapsed_step) advances by the time between
         // frames (at most 1/15 s, as its hooks catch up), so its game time is real time at any cap; so does an Unreal game (dm_fps_lock_unreal), whose engine steps
         // by elapsed time itself, at a cap the host writes into its frame limit (LEGO Horizon Adventures at 45) or below its rate. A game whose step the FPS plan
         // writes (time_step_pair_f32, Super Mario Bros. Wonder) advances by the steps the plan gave it
         static uint64_t last;
-        struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); uint64_t now = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
         uint64_t given = 0; int plan = dm_fps_plan_step_take ? dm_fps_plan_step_take(&given) : 0;
         if (audio_clock_own() || dm_fps_elapsed_step() || (dm_fps_lock_unreal && dm_fps_lock_unreal())) { uint64_t dt = last && now > last ? now - last : 0; pn_as_frame_ns(now, dt < 66666667ull ? dt : 66666667ull); }
         else if (plan) pn_as_frame_ns(now, given);
