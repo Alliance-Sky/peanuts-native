@@ -6,7 +6,7 @@
 // submitted on a context created with KGSL_CONTEXT_PWR_CONSTRAINT (0x800) or a command carries KGSL_CMDBATCH_PWR_CONSTRAINT (the same bit); Turnip sets neither, so the
 // log said "GPU clock floor (KGSL): 100 % (highest)" while the GPU ran 401-550 of 680 MHz (AYN Thor, Adreno 740; GitHub issues #113 and #257 on 8 Gen 2 / 8 Gen 3).
 // So this file makes a kernel context of its own on its own descriptor, with that flag and the constraint, and submits one CP_NOP to it once per replayed submission
-// (at most every PN_GPU_FLOOR_BEAT_MS, default 8). Each submit applies the constraint device-wide (kgsl_pwrctrl_set_constraint): the clock goes to the highest
+// (at most every PN_GPU_FLOOR_BEAT_MS, default 15). Each submit applies the constraint device-wide (kgsl_pwrctrl_set_constraint): the clock goes to the highest
 // level at once, and the kernel holds it until the owning command has retired and its interval (QCOM_KGSL_IDLE_TIMEOUT, 80 ms by default) has passed, re-armed by
 // every later submit. With no frames (paused, in the background) the beat stops and the floor lapses within that interval. The game's own commands are untouched.
 // PN_GPU_FLOOR_BEAT=0 turns it off (the old behaviour; live). It runs only where vka_dev.c found the "highest only" form of the constraint (g_kg_host) and DM_VK_GPU_FLOOR > 0.
@@ -69,7 +69,7 @@ static int setup(void) {
     r = ioc(g_fd, PN_KGSL_SETPROPERTY, &sp);
     if (r) { PLOG("GPU clock floor beat: the constraint was refused (%d): off", r); goto fail; }
     PLOG("GPU clock floor beat: kernel context %u with KGSL_CONTEXT_PWR_CONSTRAINT, highest clock; one CP_NOP per replayed submission, at most every %d ms (PN_GPU_FLOOR_BEAT=0: off)",
-         g_ctx, env_int("PN_GPU_FLOOR_BEAT_MS", 20));
+         g_ctx, env_int("PN_GPU_FLOOR_BEAT_MS", 15));
     return 1;
 fail:
     close(g_fd); g_fd = -1;   // (closing the descriptor destroys its context and frees its memory)
