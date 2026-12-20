@@ -93,6 +93,16 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Restore cached Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: sky-perf-gradle-v1-${{ hashFiles('android/app/**/*.gradle*', 'android/app/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            sky-perf-gradle-v1-
+
       - name: Set up .NET 10 SDK
         uses: actions/setup-dotnet@v4
         with:
