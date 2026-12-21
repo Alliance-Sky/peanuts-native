@@ -179,12 +179,11 @@ public final class DefaultSaves {
     }
 
     /** Whether a picked folder looks like one game's save rather than the folder that holds them (a title ID, or a device or user save of one) */
-    public static String refuse(String path) {
-        String n = new File(path).getName();
-        if (SavesFolder.idOf(n) != null || n.endsWith(SaveStore.DEVICE_SUFFIX) || n.contains(SaveStore.USER_SUFFIX))
-            return "That looks like one game's save folder. Pick the folder that should hold every game's save (an empty folder such as \"Switch saves\"): "
-                    + "each game gets a folder of its own inside it.";
-        return null;
+    public static String refuse(String path) { return SavesFolder.refuse(path, null, null, null); }
+
+    /** Whether a picked folder cannot be the saves folder: one game's save, overlapping a games/builds/add-ons folder, or holding game files */
+    public static String refuse(Context c, String path) {
+        return SavesFolder.refuse(path, dev.peanuts.PeanutsPrefs.gameDirs(c), dev.peanuts.PeanutsPrefs.buildDirs(c), dev.peanuts.PeanutsPrefs.addonDirs(c));
     }
 
     /** The games whose default save the change concerns, by title ID with their names: the added games, the profiles' names for the others, and every
@@ -363,7 +362,7 @@ public final class DefaultSaves {
         }
         for (Map.Entry<String, String> e : ids.entrySet()) {
             File src = placeFor(a, from, e.getKey()), dst = targetFor(a, to, e.getKey());
-            if (SaveStore.same(src, dst) || !SavesFolder.holds(src)) continue;   // nothing to copy
+            if (SaveStore.same(src, dst) || !SavesFolder.holds(src) || SavesFolder.holdsGameFiles(src)) continue;   // nothing to copy, or game/build folder overlapping saves
             if (SavesFolder.holds(dst)) {   // never over a save here: compared part by part, and a part that differs is asked about (ask)
                 try {
                     compare(e, src, dst, r);

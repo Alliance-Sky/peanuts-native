@@ -30,6 +30,7 @@ public final class SavesFolderJvmTest {
             migration(t, saves, root);
             outOfReach(t, appRoot, root);
             copies(saves, root);
+            overlaps(t, root);
         } finally {
             SaveStore.deleteTree(t);
         }
@@ -133,6 +134,28 @@ public final class SavesFolderJvmTest {
         write(new File(src2, "a.bin"), "a", when);
         SavesFolder.copyPart(src2, empty);
         check(read(new File(empty, "a.bin")).equals("a") && !new File(empty, "sub").exists(), "empty folders in the way are taken, a save is not");
+    }
+
+    /** A saves folder must not overlap a games/builds/add-ons folder or hold game dumps */
+    private static void overlaps(File t, File cleanRoot) throws IOException {
+        File roms = new File(t, "ROMS/switch"), gameDir = new File(roms, "01007EF00011E000"), nup = new File(gameDir, "BotW.nup"), pack = new File(gameDir, "pack");
+        write(nup, "nup", 1_700_000_000_000L);
+        write(new File(pack, "pack.tsv"), "id\t01007EF00011E000\n", 1_700_000_000_000L);
+        check(SavesFolder.refuse(cleanRoot.getPath(), java.util.Collections.singletonList(roms.getPath()), null, null) == null,
+                "a separate saves folder is allowed");
+        check(SavesFolder.refuse(new File(roms, "saves").getPath(), java.util.Collections.singletonList(roms.getPath()), null, null) == null,
+                "a clean saves subfolder inside games is allowed");
+        String same = SavesFolder.refuse(roms.getPath(), java.util.Collections.singletonList(roms.getPath()), null, null);
+        check(same != null && same.contains("games folder"), "same folder as games refused: " + same);
+        String parent = SavesFolder.refuse(roms.getParentFile().getPath(), java.util.Collections.singletonList(roms.getPath()), null, null);
+        check(parent != null && parent.contains("games folder"), "parent of games folder refused: " + parent);
+        String dumps = SavesFolder.refuse(roms.getPath(), null, null, null);
+        check(dumps != null && dumps.contains("game files"), "folder holding <TITLE ID>/*.nup refused even without gameDirs: " + dumps);
+        String packRefuse = SavesFolder.refuse(pack.getPath(), null, null, null);
+        check(packRefuse != null && packRefuse.contains("game files"), "pack folder refused: " + packRefuse);
+        String ov = SavesFolder.gameOverlap(gameDir, nup);
+        check(ov != null && ov.contains("overlaps with the game files"), "save dir holding game .nup refused at launch: " + ov);
+        check(SavesFolder.gameOverlap(SavesFolder.folderIn(cleanRoot, "01007EF00011E000"), nup) == null, "separate save dir allowed at launch");
     }
 
     private static void write(File f, String s, long time) throws IOException {
