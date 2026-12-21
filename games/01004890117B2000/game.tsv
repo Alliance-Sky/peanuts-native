@@ -1,6 +1,5 @@
 # Game profile of A Short Hike (Switch, update 1.9.211 = v524288), Unity 2019.4.29f1 IL2CPP with FMOD, SDK 12.3.9, NVN.
-# PEANUTS: a Peanuts Native profile (Banana Native has none for this title); whole file Peanuts' own
-# Format: see dm/games/README.md
+# Format: see games/README.md
 
 # ---- Identity ----
 title_id	01004890117B2000

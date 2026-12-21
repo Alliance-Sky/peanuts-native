@@ -1,6 +1,5 @@
 # A Short Hike (`01004890117B2000`)
-
-<!-- PEANUTS: Peanuts-only profile; whole file Peanuts' own -->
+<!-- games table row: sdk=12.3.9 | engine=Unity 2019.4.29f1 IL2CPP, FMOD -->
 
 Update 1.9.211 (v524288) over base v0, SDK 12.3.9, Unity 2019.4.29f1 IL2CPP with FMOD, NVN. Modules `main`, `subsdk0` (`NintendoSDK_movie`) and `sdk`.
 
