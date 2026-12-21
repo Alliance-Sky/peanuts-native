@@ -17,8 +17,6 @@ zip_store	.pmf
 # The game requests a 3.14 GiB heap and declares zero system resource memory.
 mem_reserve	0x100000000
 mem_alias	0x10000000
-mem_stack	0x10000000
-app_pool	0xCD500000
 sys_resource	0x0
 
 shader_groups	/Data/=data

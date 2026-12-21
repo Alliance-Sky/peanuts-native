@@ -1,4 +1,5 @@
 # Tactics Ogre: Reborn (`0100E12013C1A000`)
+<!-- games table row: sdk=13.3.0 | engine=BL engine -->
 
 The [game profile](game.tsv) registers Switch update 1.0.7 (`v458752`) over the base cartridge. The game uses the `bl` engine on **NVN** (Nintendo SDK 13.3.0, NVN 55.15). The host loads `main`, `subsdk1` (`NintendoSDK_movie`) and `sdk`.
 
