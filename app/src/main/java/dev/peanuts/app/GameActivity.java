@@ -533,6 +533,11 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         File dir = testSave != null ? new File(testSave) : chosen != null ? new File(chosen) : defaultSave(game, id);
         // A picked save folder that is gone is never made again here: that would start a new empty save in its place (the launcher asks: the app's save, or pick it again)
         if (testSave == null && chosen != null && !dir.isDirectory()) throw new IOException(GameFile.saveGoneText(dir.getName()));
+        // A save folder that overlaps with the game's own file or folder would copy the entire game into <save>.work on mount (hle_fs.c plat_clone_tree)
+        if (testSave == null) {
+            String overlap = SavesFolder.gameOverlap(dir, game);
+            if (overlap != null) throw new IOException(overlap + " " + DefaultSaves.NOT_STARTED);
+        }
         // The save's lock first (kept while the game runs), then a restore (Restore saves…) or swap stopped part way is finished (SaveStore's journal, the host's
         // rules); one that cannot be finished stops the start: never a half save
         holdLock(dir);
@@ -1054,7 +1059,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             // its temp, logs and host are its own. So every start of it (the card's edition switch, a frontend, a shortcut) plays the same save
             String saveId = pack.application.isEmpty() ? id : pack.application;
             File save = dev.peanuts.build.ShaderCapture.save(this);   // a preparation boot never opens the player's save
-            if (save == null) { save = saveDir(files, game, saveId); beforeNewBuild(save, game, id, saveId, packDir); }   // beforeNewBuild (#514)
+            if (save == null) { save = saveDir(files, game, saveId); String packOv = testSave == null ? SavesFolder.gameOverlap(save, packDir) : null; if (packOv != null) throw new IOException(packOv + " " + DefaultSaves.NOT_STARTED); beforeNewBuild(save, game, id, saveId, packDir); }   // beforeNewBuild (#514)
             SaveGuard.start(this);   // the quick menu's Save guard watches the save from its lock on (the Peanuts tab; none for a preparation boot)
             File temp = mkdirs(new File(files, "temp/" + id)), root = mkdirs(new File(files, "root"));   // save is chosen above
             // The DLC links live in internal app storage: the external files folder is shared storage (FUSE), which refuses symbolic links (errno not yet confirmed on a phone; a refused link is now a [RED] line), so

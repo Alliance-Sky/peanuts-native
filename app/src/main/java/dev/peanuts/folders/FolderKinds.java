@@ -74,7 +74,7 @@ public final class FolderKinds {
             new FolderKind.Hooks() {
                 @Override public void added(Activity a, String path, Runnable done) {
                     String before = savesBefore;
-                    String why = dev.peanuts.app.DefaultSaves.refuse(path);
+                    String why = dev.peanuts.app.DefaultSaves.refuse(a, path);
                     if (why != null) {
                         PeanutsPrefs.saveDir(a, before);
                         PUi.explain(a, "Not a saves folder", why, path).setPositiveButton("OK", null).setOnDismissListener(x -> done.run()).show();
