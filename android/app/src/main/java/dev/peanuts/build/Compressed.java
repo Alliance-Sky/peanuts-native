@@ -124,6 +124,18 @@ public final class Compressed {
                 + " then tap Retry.";
     }
 
+    /**
+     * An importer error when the chosen update does not belong to the base game's title ID (nximport.c: "the update v&lt;n&gt; that was picked is not in the game's
+     * files"), in a player's words, or null when it is not one.
+     */
+    public static String mismatch(String message, String name, boolean unchanged) {
+        if (message == null || !message.contains("that was picked is not in the game's files")) return null;
+        String game = name == null || name.isEmpty() ? "the game" : name;
+        return "The chosen update does not match " + game + " (it may be for another region or edition, or the file changed), so " + game + " was not imported."
+                + (unchanged ? " Nothing was changed." : "")
+                + " Pick an update matching this game's title ID, or set Update to None, then build the game again.";
+    }
+
     /** The file an importer message names first (its messages start "<file name>: " or "<file name> is"), else "The compressed game file" */
     static String fileIn(String message) { return fileIn(message, "The compressed game file"); }
 

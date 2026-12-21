@@ -1485,32 +1485,43 @@ public final class GameSheet {
     void picked(int request, File f) {
         if (title == null || title.base != null && title.base.plainNsp) return;
         if (request == REQ_UPDATE) {
-            PeanutsPrefs.chosenUpdate(a, titleId, f.getPath());
-            PeanutsPrefs.takeUpdate(a, titleId, FileChoice.ANY);   // its version, once it is read
             LibraryScanner.Source hit = null;
             for (LibraryScanner.Source u : title.updates) if (u.file.equals(f)) hit = u;
             if (hit == null) {
                 // a file the scan did not see: the native importer reads its headers (and may load the keys first), seconds on an SD card, so off the main thread
                 probing = f;
                 new Thread(() -> {
-                    LibraryScanner.Source h = null;
-                    for (LibraryScanner.Source s : new LibraryScanner(a).probe(f)) if (s.kind == LibraryScanner.UPDATE) h = s;
-                    LibraryScanner.Source found = h != null ? h : new LibraryScanner.Source(f, LibraryScanner.UPDATE, titleId, titleId, 0, "", "");
+                    LibraryScanner.Source match = null, wrong = null;
+                    for (LibraryScanner.Source s : new LibraryScanner(a).probe(f)) {
+                        if (s.kind != LibraryScanner.UPDATE) continue;
+                        if (titleId.equalsIgnoreCase(s.appId)) match = s;
+                        else if (wrong == null && s.appId != null && !s.appId.isEmpty()) wrong = s;
+                    }
+                    final LibraryScanner.Source foundMatch = match, foundWrong = wrong;
                     a.runOnUiThread(() -> {
+                        if (!f.equals(probing)) return;   // another file was picked meanwhile
+                        probing = null;
+                        if (foundMatch == null && foundWrong != null) {
+                            if (!a.isFinishing() && !a.isDestroyed())
+                                PUi.explain(a, "Wrong game's update", wrongTitleMessage("update", foundWrong, titleId), f.getPath()).setPositiveButton("OK", null).show();
+                            refresh();
+                            return;
+                        }
+                        PeanutsPrefs.chosenUpdate(a, titleId, f.getPath());
+                        LibraryScanner.Source found = foundMatch != null ? foundMatch : new LibraryScanner.Source(f, LibraryScanner.UPDATE, titleId, titleId, 0, "", "");
                         LibraryScanner.Source known = null;   // the same file picked twice while it was read: one entry
                         for (LibraryScanner.Source u : title.updates) if (u.file.equals(f)) known = u;
                         if (known == null) { title.updates.add(found); title.updates.sort((x, y) -> Long.compare(y.version, x.version)); }
-                        if (!f.equals(probing)) return;   // another file was picked meanwhile
-                        probing = null;
                         chosenUpdate = known != null ? known : found;
-                        if (chosenUpdate.version > 0) PeanutsPrefs.takeUpdate(a, titleId, chosenUpdate.version);
+                        PeanutsPrefs.takeUpdate(a, titleId, chosenUpdate.version > 0 ? chosenUpdate.version : FileChoice.ANY);
                         choiceChanged();   // the area again, when it still shows
                     });
                 }, "peanuts-probe").start();
             } else {
                 probing = null;
+                PeanutsPrefs.chosenUpdate(a, titleId, f.getPath());
                 chosenUpdate = hit;
-                if (hit.version > 0) PeanutsPrefs.takeUpdate(a, titleId, hit.version);
+                PeanutsPrefs.takeUpdate(a, titleId, hit.version > 0 ? hit.version : FileChoice.ANY);
                 choiceChanged();
                 return;
             }
@@ -1519,10 +1530,36 @@ public final class GameSheet {
                 Toasts.makeText(a, "Choose a DLC file (.nsp, .nsz, .xci or .xcz). Unsupported file: " + f.getName(), Toast.LENGTH_LONG).show();
                 return;
             }
-            if (!extraDlc.contains(f)) extraDlc.add(f);
-            saveDlc();
+            new Thread(() -> {
+                boolean hasMatch = false;
+                LibraryScanner.Source wrong = null;
+                for (LibraryScanner.Source s : new LibraryScanner(a).probe(f)) {
+                    if (s.kind != LibraryScanner.DLC) continue;
+                    if (titleId.equalsIgnoreCase(s.appId)) hasMatch = true;
+                    else if (wrong == null && s.appId != null && !s.appId.isEmpty()) wrong = s;
+                }
+                final boolean matched = hasMatch;
+                final LibraryScanner.Source foundWrong = wrong;
+                a.runOnUiThread(() -> {
+                    if (!matched && foundWrong != null) {
+                        if (!a.isFinishing() && !a.isDestroyed())
+                            PUi.explain(a, "Wrong game's DLC", wrongTitleMessage("DLC", foundWrong, titleId), f.getPath()).setPositiveButton("OK", null).show();
+                        return;
+                    }
+                    if (!extraDlc.contains(f)) extraDlc.add(f);
+                    saveDlc();
+                    refresh();
+                });
+            }, "peanuts-probe-dlc").start();
+            return;
         }
         refresh();
+    }
+
+    private static String wrongTitleMessage(String kind, LibraryScanner.Source wrong, String expectedId) {
+        String target = wrong.name != null && !wrong.name.isEmpty() ? wrong.name + " (" + wrong.appId + ")" : wrong.appId;
+        return "This " + kind + " belongs to " + target + ", not this game (" + expectedId + "). "
+                + "Updates and DLC must match the base game's title ID (region and edition). Pick a " + kind + " for " + expectedId + " instead.";
     }
 
     /** The game's files on a page of a game without a build (Files): Import pack and the home screen shortcut */

@@ -23,6 +23,7 @@ public final class CompressedTest {
             case "pct": System.out.println(Compressed.percent(a[1], Long.parseLong(a[2]), Long.parseLong(a[3]), Long.parseLong(a[4]), Long.parseLong(a[5]), Integer.parseInt(a[6]))); break;
             case "fail": { String f = Compressed.failure(a[1], a[2], a[3].equals("1")); System.out.println(f == null ? "null" : f); break; }
             case "keys": { String f = Compressed.keys(a[1], a[2], a[3].equals("1")); System.out.println(f == null ? "null" : f); break; }
+            case "mismatch": { String f = Compressed.mismatch(a[1], a[2], a[3].equals("1")); System.out.println(f == null ? "null" : f); break; }
             case "unpack": System.out.println("[" + SpaceEstimate.unpackSentence(Long.parseLong(a[1])) + "]"); break;
             default: throw new IllegalArgumentException(a[0]);
         }
@@ -161,6 +162,14 @@ class Logic(unittest.TestCase):
         self.assertEqual(self.java('unpack', 0), '[]')
         self.assertEqual(self.java('unpack', 15 * GB), '[ About 15.0 GB of it only while the compressed game is unpacked.]')
 
+    def test_mismatch_update(self):
+        msg = self.java('mismatch', "the update v131072 that was picked is not in the game's files", 'NieR:Automata', 1)
+        self.assertIn('does not match NieR:Automata', msg)
+        self.assertIn('another region or edition', msg)
+        self.assertIn('Nothing was changed.', msg)
+        self.assertFalse(re.search(r'[·•—–!]| - ', msg), msg)
+        self.assertEqual(self.java('mismatch', 'some other importer error', 'NieR:Automata', 1), 'null')
+
 
 class Wiring(unittest.TestCase):
     def read(self, rel):
@@ -184,7 +193,11 @@ class Wiring(unittest.TestCase):
         self.assertIn('Compressed.percent(step, done, total, unpackBytes + checkBytes, nupBytes, 1001)', svc)
         self.assertIn('BuildListener.FILE_DAMAGED', svc)
         self.assertIn('String missingKey = Compressed.keys(why, name, !deleted);', svc)
+        self.assertIn('String wrongUpdate = Compressed.mismatch(why, name, !deleted);', svc)
         self.assertIn('deleteUnpacked(tmp);', svc)
+        sheet = self.read('ui/GameSheet.java')
+        self.assertIn('titleId.equalsIgnoreCase(s.appId)', sheet)
+        self.assertIn('wrongTitleMessage(', sheet)
         lib = self.read('ui/Library.java')
         self.assertIn('case BuildListener.FILE_DAMAGED:', lib)
         native = self.read('importer/Native.java')
