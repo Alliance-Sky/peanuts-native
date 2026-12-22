@@ -2071,10 +2071,26 @@ static int mdi_rest(uint32_t op, const void *a, uint32_t size) {   // (a multi-d
     if (op == OP_DRAW_IDX) { if (size - 8 < sizeof(p_draw_idx)) return 0; const p_draw_idx *d = a; return d->mdi_cnt && d->mdi_i > 0 && vka_mdi_gpu(1, d->prim, d->mdi_n, d->mdi_stride); }
     return 0;
 }
+// PEANUTS: bitmask of pure state-binding opcodes (all 28 opcodes where vka_state_op returns 1, memu_allowed is 1, and no settle/flush/RP/post-exec action applies; OP_TF_STATE excluded)
+_Static_assert(OP_COUNT_ <= 64, "pure state op bitmask fits uint64_t");
+static const uint64_t PURE_STATE_OP_MASK =
+    (1ull << OP_SET_TEX_POOL) | (1ull << OP_SET_SAMP_POOL) | (1ull << OP_BIND_PROGRAM) | (1ull << OP_BIND_STATE) |
+    (1ull << OP_BIND_VATTR) | (1ull << OP_BIND_VSTREAM) | (1ull << OP_BIND_VBUF) | (1ull << OP_BIND_VBUF1) |
+    (1ull << OP_BIND_UBO) | (1ull << OP_BIND_UBO_SMALL) | (1ull << OP_BIND_SSBO) | (1ull << OP_BIND_TEX) |
+    (1ull << OP_BIND_TEX1) | (1ull << OP_BIND_SAMP) | (1ull << OP_BIND_IMG) | (1ull << OP_STENCIL) |
+    (1ull << OP_POLY_OFFSET) | (1ull << OP_VIEWPORTS) | (1ull << OP_DEPTH_RANGE) | (1ull << OP_DEPTH_CLAMP) |
+    (1ull << OP_VP_SWIZZLE) | (1ull << OP_BLEND_COLOR) | (1ull << OP_ALPHA_REF) | (1ull << OP_PUSH_CONST) |
+    (1ull << OP_TF_BIND) | (1ull << OP_PRIM_RESTART) | (1ull << OP_PATCH_SIZE) | (1ull << OP_RAST_DISCARD);
 static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk holds where it goes on)
     for (;;) {
         op_hdr h; memcpy(&h, p, sizeof h);
         const void *a = p + 8;
+        if (h.op < 64 && (PURE_STATE_OP_MASK & (1ull << h.op))) {
+            vka_state_op(&S.d, h.op, a);
+            if (h.size < 8) { VRED("command record of size %u at %p (op %u): the list is cut here", h.size, (const void *)p, h.op); return 0; }
+            p += h.size;
+            continue;
+        }
         if ((h.op == OP_DRAW || h.op == OP_DRAW_IDX) && h.size >= 8 && mdi_rest(h.op, a, h.size)) { p += h.size; continue; }
         if (g_memu_cover && !memu_allowed(h.op) && !(h.op == OP_BARRIER && memu_cross())) g_memu_cover = 0;   // (mesh draws through compute: the look-ahead stopped here)
         int bar_kept = 0;   // a game barrier taken inside the open pass (vka_rp_game_barrier): no pass end, no full barrier

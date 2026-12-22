@@ -1358,6 +1358,7 @@ static void ubs_tick(int ms) {
 // PEANUTS: L1-resident UBO run front-cache (7 KiB BSS, replay-thread only) keyed by (addr, clamped size, segment+sparse gen); bypassed when DM_VK_GAR_MEMO=0
 typedef struct { uint64_t addr, size, run; vka_gmem_gen_t gen; VkBuffer buf; VkDeviceSize off; } urc_ent;
 static urc_ent g_urc[128];
+static urc_ent g_src[64];   // PEANUTS: L1-resident SSBO run front-cache (3.5 KiB BSS, replay-thread only), bypassed when DM_VK_GAR_MEMO=0
 static vka_gmem_gen_t g_bs_gmem_gen;
 static int g_bs_gmem_ok;
 // A uniform buffer: bound in place when Vulkan's offset alignment allows (and no inline update is deferred over it in the open pass), else a scratch copy
@@ -1678,7 +1679,17 @@ static int ssbo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
     VkBuffer b; VkDeviceSize o;
     uint64_t want = size;   // the declared size: the sparse window below
     if (g_sb_unbounded) size = 0;
-    uint64_t run = vka_gpu_addr_run(addr, size ? size : V.sb_range, &b, &o);
+    uint64_t qlen = size ? size : V.sb_range, run;
+    if (g_gar_memo) {
+        if (!g_bs_gmem_ok) { g_bs_gmem_gen = vka_gmem_gen(); g_bs_gmem_ok = 1; }
+        urc_ent *e = &g_src[(((addr >> 8) ^ (qlen >> 4)) * 0x9E3779B97F4A7C15ull) >> 58];
+        if (e->addr == addr && e->size == qlen && vka_gmem_gen_eq(e->gen, g_bs_gmem_gen)) {
+            b = e->buf; o = e->off; run = e->run;
+        } else {
+            run = vka_gpu_addr_run(addr, qlen, &b, &o);
+            if (run) *e = (urc_ent){addr, qlen, run, g_bs_gmem_gen, b, o};
+        }
+    } else run = vka_gpu_addr_run(addr, qlen, &b, &o);
     // PEANUTS: a range of a virtual pool across several runs of physical memory, as one sparse buffer. Only an address that is in a virtual pool: any other buffer keeps the
     // first run (or, not placed, is counted below), so games without virtual pools bind as before (nvn_sparse_run is 0 at once while no virtual pool exists)
     uint64_t ph;
@@ -2231,7 +2242,7 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
                 // PEANUTS end
                 else if (tid && storage && sh->idecl_views && vkid_find(&sh->idecl, r[i].binding) && !idecl_floatized(&r[i], vkid_find(&sh->idecl, r[i].binding)) && ((v = vka_tex_id_view_decl(tid, g_cb, r[i].dim, wbf_view_of_binding(storage, r[i].flags, DMSH_VK_BF_RW), (VkFormat)vkid_find(&sh->idecl, r[i].binding), &fmt))
                          || (idecl_fallback(sh, r[i].binding, tid, (VkFormat)vkid_find(&sh->idecl, r[i].binding)), 0))) {}   // PEANUTS: in the format the shader declares (vka_imgdecl.h); no such view: the texture's own view below
-                else if (tid) v = vka_tex_id_view_samp_rec(tid, storage ? 0 : r[i].sid, g_cb, r[i].dim, wbf_view_of_binding(storage, r[i].flags, DMSH_VK_BF_RW), &fmt);   // (a shader image only read: not a GPU write)   // PEANUTS(upstream-candidate): with the binding's sampler (vka_tex.c fb_view_levels); PEANUTS: report the final view format
+                else if (tid) v = vka_tex_id_view_samp_rec(tid, storage ? 0 : r[i].sid, g_cb, r[i].dim, wbf_view_of_binding(storage, r[i].flags, DMSH_VK_BF_RW), &fmt, g_bs_frame, g_bs_fence);   // (a shader image only read: not a GPU write)   // PEANUTS(upstream-candidate): with the binding's sampler (vka_tex.c fb_view_levels); PEANUTS: report the final view format
                 if (tid && v) class_note(sh, st, &r[i], tid, storage);
                 if (tid) tex_peek(sh->key, st, &r[i], v, storage);
                 if (tid && g_rtl_pass && rtl_room()) {   // PEANUTS: DM_VK_RT_LOG: each draw's textures, in order with its draw lines (the tex peek line is logged once per texture)

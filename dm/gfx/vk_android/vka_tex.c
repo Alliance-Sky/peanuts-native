@@ -4569,25 +4569,36 @@ int vka_tex_id_in_pass_rec(int id, uint8_t dim) {
     return vka_tex_id_in_pass(id);
 }
 // vka_tex_id_view for the recording thread (one thread at a time: the replay worker, or the submitting thread inline), with the memo; storage images take the full path
-VkImageView vka_tex_id_view_rec(int id, VkCommandBuffer cb, uint8_t dim, int storage, VkFormat *actual) {   // PEANUTS: these views are always in GENERAL
+static VkImageView tex_id_view_rec_ff(int id, VkCommandBuffer cb, uint8_t dim, int storage, VkFormat *actual, uint64_t frame, uint64_t fence, int have_ff) {   // PEANUTS: these views are always in GENERAL
     if (storage || id <= 0 || id >= (1 << 20) || !g_tex_memo) return id_view(id, cb, dim, storage, NULL, VK_FORMAT_UNDEFINED, actual, NULL);   // PEANUTS(upstream-candidate)
     vmemo *m = vm_slot(id, dim);
     if (vm_hit(m, id, dim)) {
-        if (m->im) { m->im->last_frame = vka_frame(); m->im->last_fence = vka_fence_last(); }
+        if (m->im) {
+            uint64_t fr = have_ff ? frame : vka_frame(), fn = have_ff ? fence : vka_fence_last();
+            if (m->im->last_frame != fr) m->im->last_frame = fr;
+            if (m->im->last_fence != fn) m->im->last_fence = fn;
+        }
         if (actual) *actual = m->fmt;   // PEANUTS
         return m->v;
     }
     uint32_t gen = atomic_load_explicit(&g_tgen, memory_order_acquire), ver = g_tver ? atomic_load_explicit(&g_tver[id], memory_order_acquire) : 0;
     vksm_stamp stamp = {0}; VkFormat fmt = VK_FORMAT_UNDEFINED; vka_img *im = NULL; VkImageView v = id_view(id, cb, dim, 0, &im, VK_FORMAT_UNDEFINED, &fmt, &stamp);   // PEANUTS(upstream-candidate)
-    if (im) { im->last_frame = vka_frame(); im->last_fence = vka_fence_last(); }
+    if (im) {
+        uint64_t fr = have_ff ? frame : vka_frame(), fn = have_ff ? fence : vka_fence_last();
+        if (im->last_frame != fr) im->last_frame = fr;
+        if (im->last_fence != fn) im->last_fence = fn;
+    }
     if (v && im && g_tver && !in_fb(im) && !relist_im_pending(im)) *m = (vmemo){id, dim, ver, gen, im, v, fmt, stamp};   // PEANUTS (not while its image waits to be remade: relist_im_pending)
     if (actual) *actual = fmt;   // PEANUTS
     return v;
 }
+VkImageView vka_tex_id_view_rec(int id, VkCommandBuffer cb, uint8_t dim, int storage, VkFormat *actual) {   // PEANUTS: these views are always in GENERAL
+    return tex_id_view_rec_ff(id, cb, dim, storage, actual, 0, 0, 0);
+}
 // PEANUTS(upstream-candidate): the same read through sampler ID sid (0: not known), whose pinned level a view of the open pass's own target follows (fb_view_levels).
 // Such a view is never memoized (above), so the memo needs no sampler
-VkImageView vka_tex_id_view_samp_rec(int id, int sid, VkCommandBuffer cb, uint8_t dim, int storage, VkFormat *actual) {   // PEANUTS: actual (vka_tex_id_view_rec)
-    t_view_sid = sid; VkImageView v = vka_tex_id_view_rec(id, cb, dim, storage, actual); t_view_sid = 0;
+VkImageView vka_tex_id_view_samp_rec(int id, int sid, VkCommandBuffer cb, uint8_t dim, int storage, VkFormat *actual, uint64_t frame, uint64_t fence) {   // PEANUTS: actual + cached frame/fence
+    t_view_sid = sid; VkImageView v = tex_id_view_rec_ff(id, cb, dim, storage, actual, frame, fence, 1); t_view_sid = 0;
     return v;
 }
 int vka_tex_id_pending_rec(int id, uint8_t dim) {   // 0 at once when the memo holds the ID (its image was made)
@@ -4609,24 +4620,28 @@ int vka_tex_id_premake_rec(int id, VkCommandBuffer cb, uint8_t dim, int dry, uin
         if (dry) vka_tex_id_view_rec(id, cb, dim, 0, NULL);
         return 0;
     }
-    uint32_t gen = atomic_load_explicit(&g_tgen, memory_order_acquire), ver = atomic_load_explicit(&g_tver[id], memory_order_acquire);
+    uint32_t gen = atomic_load_explicit(&g_tgen, memory_order_relaxed), ver = atomic_load_explicit(&g_tver[id], memory_order_relaxed);
     pmemo *p = &g_pm[((unsigned)id * 7u + dim) & 4095];
     if (p->sub == sub && p->id == id && p->dim == dim && p->ver == ver && p->gen == gen && vksm_stamp_valid(g_tmap_gen, p->stamp)) return 0;
     vmemo *m = vm_slot(id, dim);
     if (vm_hit(m, id, dim)) {
-        if (m->im) { m->im->last_frame = vka_frame(); m->im->last_fence = vka_fence_last(); }
-        *p = (pmemo){sub, id, dim, ver, gen, m->stamp};
+        if (m->im) {
+            uint64_t fr = vka_frame(), fn = vka_fence_last();
+            if (m->im->last_frame != fr) m->im->last_frame = fr;
+            if (m->im->last_fence != fn) m->im->last_fence = fn;
+        }
+        *p = (pmemo){sub, id, dim, m->ver, m->gen, m->stamp};
         return 0;
     }
     if (vka_tex_id_pending(id)) {
         if (dry) return 1;
         vka_tex_id_view_rec(id, cb, dim, 0, NULL);
-        if (vm_hit(m, id, dim)) *p = (pmemo){sub, id, dim, ver, gen, m->stamp};
+        if (vm_hit(m, id, dim)) *p = (pmemo){sub, id, dim, m->ver, m->gen, m->stamp};
         return 1;
     }
     if (dry) {
         vka_tex_id_view_rec(id, cb, dim, 0, NULL);
-        if (vm_hit(m, id, dim)) *p = (pmemo){sub, id, dim, ver, gen, m->stamp};
+        if (vm_hit(m, id, dim)) *p = (pmemo){sub, id, dim, m->ver, m->gen, m->stamp};
     }
     return 0;
 }
@@ -5225,7 +5240,7 @@ VkSampler vka_samp_id_rec(int id, VkFormat fmt) {
     static struct { int id; uint32_t ver; VkFormat fmt; VkSampler s; } memo[2048];   // PEANUTS(upstream-candidate)
     typeof(memo[0]) *m = &memo[((unsigned)id + 31u * (unsigned)fmt) & 2047];   // PEANUTS(upstream-candidate)
     int use_memo = g_sver && g_tex_memo;
-    uint32_t ver = use_memo ? atomic_load_explicit(&g_sver[id], memory_order_acquire) : 0;
+    uint32_t ver = use_memo ? atomic_load_explicit(&g_sver[id], memory_order_relaxed) : 0;
     if (use_memo && m->id == id && m->ver == ver && m->fmt == fmt && m->s) return m->s;
     pthread_mutex_lock(&g_tmu);
     VkSampler s = VK_NULL_HANDLE;
@@ -5249,6 +5264,7 @@ VkSampler vka_samp_id_rec(int id, VkFormat fmt) {
             g_sres[id][nearest] = s;
         }
     }
+    if (use_memo) ver = atomic_load_explicit(&g_sver[id], memory_order_relaxed);
     pthread_mutex_unlock(&g_tmu);
     if (use_memo) *m = (typeof(*m)){id, ver, fmt, s};   // PEANUTS: sampler chosen by the view format
     return s;
@@ -5275,7 +5291,7 @@ int vka_tex_img_samp_rec(int tid, int sid, VkCommandBuffer cb, uint8_t dim, uint
     uint32_t tver = use_memo ? atomic_load_explicit(&g_tver[tid], memory_order_acquire) : 0;
     uint32_t sver = (use_memo && sid) ? atomic_load_explicit(&g_sver[sid], memory_order_acquire) : 0;
     VkFormat fmt = VK_FORMAT_UNDEFINED;
-    VkImageView v = vka_tex_id_view_samp_rec(tid, sid, cb, dim, 0, &fmt);
+    VkImageView v = vka_tex_id_view_samp_rec(tid, sid, cb, dim, 0, &fmt, frame, fence);
     if (!v) return 0;
     VkSampler s = sid ? vka_samp_id_rec(sid, fmt) : VK_NULL_HANDLE;
     if (!s) s = vka_samp_default();

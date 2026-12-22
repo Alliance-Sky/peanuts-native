@@ -134,7 +134,7 @@ typedef struct { vka_shader *sh[VKA_NSTAGE]; uint64_t compute; } skey;
 static _Atomic(void *) g_rpso_tp;
 void vka_pso_rec_thread(void) { void *none = NULL, *tp = __builtin_thread_pointer(); if (!atomic_load_explicit(&g_rpso_tp, memory_order_relaxed)) atomic_compare_exchange_strong(&g_rpso_tp, &none, tp); }
 typedef struct { uint64_t h; skey sk; vka_layout val; } lshort_rc_ent;
-static lshort_rc_ent g_rlshort[64];
+static lshort_rc_ent g_rlshort[256];   // PEANUTS: 256-slot (26 KiB BSS) to reduce direct-mapped collisions in heavy shader frames
 static kmap g_lshort = {.klen = sizeof(skey)};
 static int layout_slow(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout *out);
 int vka_layout_of(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout *out) {
@@ -143,7 +143,7 @@ int vka_layout_of(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout *out
     sk.compute = compute != 0;
     uint64_t h = fnv(&sk, sizeof sk, 1469598103934665603ull);
     int rec = __builtin_thread_pointer() == atomic_load_explicit(&g_rpso_tp, memory_order_relaxed);
-    lshort_rc_ent *re = rec ? &g_rlshort[h & 63] : NULL;
+    lshort_rc_ent *re = rec ? &g_rlshort[h & 255] : NULL;
     if (re && re->val.layout != VK_NULL_HANDLE && re->h == h && !memcmp(&re->sk, &sk, sizeof sk)) { *out = re->val; return 1; }
     pthread_mutex_lock(&g_mu);
     vka_layout *L = km_get(&g_lshort, &sk, h);
@@ -2762,24 +2762,39 @@ static inline VkPipeline gval_use(gval *g) {
     return p;
 }
 typedef struct { uint64_t h; gval *g; uint16_t len; gkey_full fk; } gfx_l2_ent;
+// PEANUTS: compact dynamic-vertex-input L2 entry (304 B vs 1088 B); 256 slots = 76 KiB BSS, separate from static-vin 64-slot table so !V.vin_dyn + V.mesh never alias
+typedef struct { uint64_t h; gval *g; uint8_t fk[offsetof(gkey_full, k.va)]; } gfx_l2_dyn_ent;
+_Static_assert(offsetof(gkey_full, layout) == sizeof(((gkey_full *)0)->sh) && offsetof(gkey_full, k) == offsetof(gkey_full, layout) + sizeof(((gkey_full *)0)->layout), "gkey_full has no inter-field padding");
 static gval *last_g;   // PEANUTS: at file scope (was vka_gfx_pipeline's own): vka_gfx_pipeline_now makes the entry of the last lookup
 VkPipeline vka_gfx_pipeline(vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, const vka_gkey *k) {
     static gkey_full fk, last;
     static uint16_t last_len;
-    static gfx_l2_ent l2[64];
+    static gfx_l2_dyn_ent l2_dyn[256];
+    static gfx_l2_ent l2_stat[64];
     // With vertex input dynamic state the key's static vertex input (va, vb: two thirds of it) stays zero: only what comes before it is hashed and compared with the
     // previous draw's key (draws in a row often share their pipeline). The entry's pipeline is read at each draw: the optimized one replaces a linked one in place
     size_t len = k->vin_static ? sizeof fk : offsetof(gkey_full, k.va);
-    memset(&fk, 0, len);
     memcpy(fk.sh, sh, sizeof fk.sh); fk.layout = lay->layout; memcpy(&fk.k, k, len - offsetof(gkey_full, k));
     if (last_g && last_len == (uint16_t)len && !memcmp(&fk, &last, len)) return gval_use(last_g);
     uint64_t h = fnv(&fk, len, 1469598103934665603ull);
-    gfx_l2_ent *s = &l2[h & 63];
+    if (!k->vin_static) {
+        gfx_l2_dyn_ent *sd = &l2_dyn[h & 255];
+        if (sd->g && sd->h == h && !memcmp(&fk, sd->fk, len)) {
+            memcpy(&last, &fk, len); last_len = (uint16_t)len; last_g = sd->g;
+            return gval_use(sd->g);
+        }
+        memset((char *)&fk + len, 0, sizeof fk - len);
+        int made;
+        gval *g = gfx_obtain(&fk, h, len, sh, lay, k, 0, &made);
+        memcpy(&last, &fk, len); last_len = (uint16_t)len; last_g = g;
+        if (g && !__atomic_load_n(&g->busy, __ATOMIC_ACQUIRE)) { sd->h = h; sd->g = g; memcpy(sd->fk, &fk, len); }
+        return gval_use(g);
+    }
+    gfx_l2_ent *s = &l2_stat[h & 63];
     if (s->g && s->h == h && s->len == (uint16_t)len && !memcmp(&fk, &s->fk, len)) {
         memcpy(&last, &fk, len); last_len = (uint16_t)len; last_g = s->g;
         return gval_use(s->g);
     }
-    if (len < sizeof fk) memset((char *)&fk + len, 0, sizeof fk - len);
     int made;
     gval *g = gfx_obtain(&fk, h, len, sh, lay, k, 0, &made);
     memcpy(&last, &fk, len); last_len = (uint16_t)len; last_g = g;
