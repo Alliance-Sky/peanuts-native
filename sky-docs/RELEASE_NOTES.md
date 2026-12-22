@@ -1,10 +1,11 @@
 ### What's New
-- **In-app updates:** Peanuts Dev now notifies you when a new version is out, shows what changed, and lets you download and install updates directly inside the app.
-- **Faster texture & memory handling:** Reduced background CPU overhead while games stream and update textures.
-- **Better GPU clock balance:** Tuned GPU clock pacing for steadier frame times with less heat and power draw on Snapdragon/Turnip devices.
+- **Faster graphics command replay:** Added a direct fast path for pure state-binding commands and expanded pipeline/layout front-caches to cut CPU overhead in draw-heavy scenes.
+- **Faster buffer & stage lookups:** Added lightweight L1 front-caches for uniform and storage buffer lookups, hoisted per-frame stats checks out of the draw loop, and switched texture stage loops to active-stage bitmasks.
+- **Smarter render-pass barriers & batched transform feedback:** Scoped end-of-pass barriers to only active attachments (eliminating unnecessary color stalls on depth-only passes) and batched consecutive transform-feedback captures inside a single render pass.
+- **Lighter texture & sampler lookups:** Reduced redundant atomic barriers and repeated frame/fence writes on warm texture, sampler, and premake cache hits.
 
 ### What's Fixed
-- **Fixed FPS drops and stuttering in heavy scenes (such as Persona 5 Royal):** Fixed an issue where large render batches caused GPU frame-time spikes on Adreno 650 / Turnip, restoring locked 30 fps while keeping the faster CPU performance.
+- **Mesh-emulation texture lifetime tracking:** Fixed mesh-emulation dispatches leaving stale frame/fence timestamps on bound textures during descriptor writes.
 
 ### How to Update
 - Install directly over your existing **Peanuts Dev** app. Do **not** uninstall first, or Android will erase your saves and built games.
