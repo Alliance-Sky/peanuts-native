@@ -80,12 +80,12 @@ final class SavesFolder {
         return null;
     }
 
-    /** Why a game's save folder cannot be used for this game: it overlaps with the game's own file or folder (which would be copied on every save mount). */
+    /** Why a game's save folder overlaps with the game's own file or folder (which would be copied on every save mount). */
     static String gameOverlap(File saveDir, File game) {
         if (saveDir == null || game == null) return null;
         if (SaveStore.inside(game, saveDir) || SaveStore.inside(saveDir, game))
-            return "The save folder " + saveDir + " overlaps with the game files (" + game + "). "
-                    + "Pick a separate folder in Settings › Library › Saves folder (or this game's save folder), then start the game again.";
+            return "The save folder " + saveDir + " overlaps with the game files (" + game + "), so the game files are copied when the save is mounted. "
+                    + "Pick a separate folder in Settings › Library › Saves folder, or in this game's Folders › Save folder.";
         return null;
     }
 

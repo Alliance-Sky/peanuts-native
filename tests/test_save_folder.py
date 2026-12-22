@@ -227,11 +227,16 @@ class Words(unittest.TestCase):
         self.assertIn('SavesFolder.gameOverlap(dir, gameFile)', picked, 'per-game save picker refuses overlapping game files')
         self.assertIn('SavesFolder.gameOverlap(dir, packFile)', picked, 'per-game save picker refuses overlapping pack folder')
         self.assertIn('SavesFolder.holdsGameFiles(old)', picked, 'per-game save picker never offers to copy an overlapping game folder')
+        self.assertIn('static String saveOverlap(', folders, 'launcher helper detects overlapping save folders')
         ga = read('GameActivity.java')
         sd = between(ga, 'private File saveDir(', 'holdLock(dir);')
-        self.assertIn('SavesFolder.gameOverlap(dir, game)', sd, 'stops launch before holdLock when DM_SAVE overlaps the game files')
-        self.assertIn('SavesFolder.gameOverlap(dir, packDir)', sd, 'stops launch before holdLock when DM_SAVE overlaps the pack folder')
-        self.assertLess(sd.index('SavesFolder.gameOverlap(defTarget, game)'), sd.index('defaultSave(game, id)'), 'checks default save target before SaveMigrate runs')
+        self.assertNotIn('SavesFolder.gameOverlap(', sd, 'existing overlapping save folders are still allowed to launch')
+        ma = read('MainActivity.java')
+        self.assertIn('String saveOverlap = Folders.saveOverlap(this, g);', ma, 'launcher checks save folder overlap on the card')
+        self.assertIn('Ui.warnChip(this, "Save folder overlaps game"', ma, 'launcher warns about overlapping save folder without blocking Play')
+        ds = read('DefaultSaves.java')
+        self.assertIn('if (SavesFolder.holdsGameFiles(src)) { r.overlapped.add(label(e)); continue; }', ds, 'copyAll records overlapping game folders in Result instead of skipping silently')
+        self.assertIn('if (!r.overlapped.isEmpty())', ds, 'summary names games skipped due to overlapping game files')
 
 
 if __name__ == '__main__':
