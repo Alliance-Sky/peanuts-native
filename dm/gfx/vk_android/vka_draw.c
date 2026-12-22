@@ -464,6 +464,7 @@ static void inst_close(void);
 int vka_rp_ub_defer(uint64_t dst, uint64_t n, const void *data) {
     if (!g_cb || !n || n > 65536 || !g_ub_defer) return 0;   // PEANUTS: also allow outside a pass
     if (!R.on && !g_ub_defer_outside) return 0;   // PEANUTS: toggle just outside-pass deferral
+    if (vka_tf_pending() && vka_tf_overlaps(dst, n)) return 0;   // PEANUTS: preserve TF -> UB write order (ub_flush runs before vka_tf_flush)
     for (uint64_t done = 0; done < n;) {
         VkBuffer b; VkDeviceSize o; uint64_t k = vka_gpu_addr_run(dst + done, n - done, &b, &o);   // PEANUTS: resolve virtual pool buffers
         if (!k) return 0;
@@ -632,12 +633,15 @@ void vka_rp_end(void) {
     g_zlog_pass = 0;
     vka_oq_pass_end();   // an occlusion query active in the pass ends inside it
     if (R.classic) vk.vkCmdEndRenderPass(g_cb); else vk.vkCmdEndRendering(g_cb);
-    // PEANUTS begin: scope pass-end barrier to the stages that wrote in this pass
-    VkPipelineStageFlags src = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-    VkAccessFlags acc = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    // PEANUTS begin: scope pass-end barrier to the stages that wrote in this pass (R.nbc covers zrt/bcrt shadow colour targets; execution-only fallback for attachmentless passes)
+    VkPipelineStageFlags src = 0;
+    VkAccessFlags acc = 0;
+    if (R.nci || R.nbc) { src |= VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT; acc |= VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT; }
     if (R.df || R.sf) { src |= VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT; acc |= VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT; }
     if (R.swrite) { src |= VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT; acc |= VK_ACCESS_SHADER_WRITE_BIT; }
-    vka_barrier_stages(g_cb, src, acc, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
+    VkAccessFlags dacc = acc ? (VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT) : 0;
+    if (!src) src = VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT;
+    vka_barrier_stages(g_cb, src, acc, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, dacc);
     // PEANUTS end
     vka_xp_ts(g_cb, 1);
     bcrt_flush();        // block-compressed targets drawn through shadows: their blocks back (bcrt_attach)
@@ -1073,7 +1077,7 @@ int vka_rp_game_barrier(uint32_t bits) {
     (void)bits;
     if (!R.on) return 0;
     g_bar_in++;
-    if (R.swrite || !g_bar_keep) return 0;
+    if (R.swrite || vka_tf_pending() || !g_bar_keep) return 0;
     R.bar_pending = 1; g_bar_kept++;
     if (R.df) g_zs.nbk++;
     if (g_zlog_pass && zlog_room()) VLOG("zlog game barrier %#x kept inside pass %llu", bits, (unsigned long long)vka_n_rp);
@@ -2800,6 +2804,31 @@ static int ub_hazard(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], int 
     if (mdi_n && ub_overlaps(dw ? dw->mdi_cnt : di->mdi_cnt, 4)) return 1;
     return ind && ub_overlaps(ind, mdi_n ? vkdi_arg_span(mdi_n, mdi_st, rec) : rec);
 }
+// When transform feedback captures are batched inside the pass: a subsequent TF draw that reads any pending TF output or control buffer ends the pass first
+static int tf_hazard(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], const p_draw_idx *di) {
+    for (int st = 0; st < VKA_NSTAGE; st++) {
+        if (!sh[st] || (st == 1 && d->rast_discard)) continue;
+        if (g_wk.n[st] < 0) return 1;
+        const vka_res *r = g_wk.r[st];
+        for (int i = 0; i < g_wk.n[st]; i++) {
+            if (r[i].what == VKA_R_GMEM_MAP || r[i].what == VKA_R_TBUF) return 1;
+            if (r[i].what != VKA_R_BUF) continue;
+            if (r[i].desc == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) {
+                if (vka_tf_overlaps(r[i].addr, r[i].size ? r[i].size : V.sb_range)) return 1;
+            } else if (r[i].desc == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) {
+                uint64_t sz = !r[i].size || r[i].size > V.ub_range ? (r[i].size ? V.ub_range : (65536 < V.ub_range ? 65536 : V.ub_range)) : r[i].size;
+                if (vka_tf_overlaps(r[i].addr, sz)) return 1;
+            }
+        }
+    }
+    for (int st = 0; st < 16; st++) if (d->vbuf[st].address && vka_tf_overlaps(d->vbuf[st].address, d->vbuf[st].size)) return 1;
+    if (di && di->ibuf) {
+        size_t isz = di->itype == 0 ? 1 : di->itype == 1 ? 2 : 4;
+        uint64_t bytes = isz * (uint64_t)(uint32_t)di->count;
+        if (bytes && vka_tf_overlaps(di->ibuf, bytes)) return 1;
+    }
+    return 0;
+}
 
 // ---------- Draws ----------
 // A program's shaders by its serial (a program that gets new shaders gets a new serial, hle_nvn.c), remembered for the draws after: the shader table's lock and lookup
@@ -3458,6 +3487,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     int eq_relax = 0;   // mesh_cut: EQUAL drawn as LEQUAL
     int tfc = 0;   // PEANUTS: this draw captures transform feedback (vka_tf.c)
     if (mesh) {
+        if (vka_tf_pending()) vka_rp_end();
         if (!V.mesh && !V.memu) SKIPD(VKS_MESH, "mesh draw (nvnCommandBufferDrawMeshTasks) on a device without VK_EXT_mesh_shader (or DM_VK_MESH=0): skipped");
         // The program whose task and mesh shaders run: the fragment stage's when it has a mesh shader (a program's stages are bound together), else the one bound at the
         // mesh stage bit. Task and mesh come from the same program (a program's task shader feeds its own mesh shader)
@@ -3514,6 +3544,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         if (d->rast_discard && d->tf_on && !tfc) SKIP("transform feedback not captured (the reason is logged once, above): the draw is skipped");
         if (d->tf_on && !tfc) VRED_ONCE("transform feedback not captured (the reason is logged once, above): the draw is drawn without capture");
     }
+    if (!tfc && vka_tf_pending()) vka_rp_end();
     // DM_VK_DRAW_SKIP_KEY=<pixel or mesh shader key>,... (diagnostic): the draws of those pixel shaders (mesh draws: of those mesh shaders, above) are not drawn (their pass still opens and clears), to see a pass's share of the picture
     { static char sk[1024]; static int got; if (!got) { const char *e = getenv("DM_VK_DRAW_SKIP_KEY"); snprintf(sk, sizeof sk, "%s", e ? e : ""); got = 1; }
       if (sk[0] && sh[1]) { char hex[17]; snprintf(hex, sizeof hex, "%016llx", (unsigned long long)sh[1]->key); if (strstr(sk, hex)) { g_skipped++; return; } } }
@@ -3630,6 +3661,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     if (R.on && R.bar_pending && bar_hazard(sh, d)) { g_bar_late++; vka_rp_end(); }   // the game barrier taken inside the pass is needed here: the pass ends (its full barrier) first
     if (g_ub_stats_ms > 0) ubs_tick(g_ub_stats_ms);   // PEANUTS: DM_VK_UB_STATS
     if (R.on && UB.q.n && ub_hazard(d, sh, mesh, dw, di, mdi_n, mdi_st)) vka_rp_end();   // PEANUTS: bounded draw ranges
+    if (R.on && tfc && vka_tf_pending() && tf_hazard(d, sh, di)) vka_rp_end();
     // PEANUTS(upstream-candidate) begin: reuse the attachment comparison and depth scan if the pass stays open
     int same_targets = R.on && rt_same(rt, has_rt, &R.rt, R.has_rt);
     uint64_t depth_checked_pass = UINT64_MAX;

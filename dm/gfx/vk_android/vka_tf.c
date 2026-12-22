@@ -156,9 +156,31 @@ vka_shader *vka_tf_learned(vka_shader *s, const vka_tf_layout *lay) {
 }
 
 // ---------- Staging memory: what a pass's draws capture, until the pass ends ----------
-enum { NCHUNK = 16, NPEND = 64 };
+enum { NCHUNK = 16, NPEND = 512, NCTL = 256 };
 static struct { VkBuffer buf; VkDeviceMemory mem; VkDeviceSize size, used; } g_ch[NCHUNK]; static int g_nch;
 static struct { int ch; VkDeviceSize off, len; uint64_t dst; } g_pend[NPEND]; static int g_npend;
+static struct { uint64_t ctl; uint32_t st[8]; } g_ctl_pend[NCTL]; static int g_nctl;
+static uint64_t g_tf_lo = UINT64_MAX, g_tf_hi = 0;
+static inline void tf_bbox_add(uint64_t a, uint64_t len) {
+    uint64_t e = len > UINT64_MAX - a ? UINT64_MAX : a + len;
+    if (a < g_tf_lo) g_tf_lo = a;
+    if (e > g_tf_hi) g_tf_hi = e;
+}
+int vka_tf_pending(void) { return g_npend > 0 || g_nctl > 0; }
+int vka_tf_overlaps(uint64_t addr, uint64_t len) {
+    if ((!g_npend && !g_nctl) || !len) return 0;
+    uint64_t end = len > UINT64_MAX - addr ? UINT64_MAX : addr + len;
+    if (end <= g_tf_lo || addr >= g_tf_hi) return 0;
+    for (int i = 0; i < g_npend; i++) {
+        uint64_t pe = g_pend[i].len > UINT64_MAX - g_pend[i].dst ? UINT64_MAX : g_pend[i].dst + g_pend[i].len;
+        if (addr < pe && g_pend[i].dst < end) return 1;
+    }
+    for (int i = 0; i < g_nctl; i++) {
+        uint64_t ce = 32 > UINT64_MAX - g_ctl_pend[i].ctl ? UINT64_MAX : g_ctl_pend[i].ctl + 32;
+        if (addr < ce && g_ctl_pend[i].ctl < end) return 1;
+    }
+    return 0;
+}
 static int stage_fits(VkDeviceSize n) { for (int i = 0; i < g_nch; i++) if (g_ch[i].size - g_ch[i].used >= n) return i; return -1; }
 static int stage_get(VkDeviceSize n) {   // the chunk with n bytes free at its `used`, made when none has them; -1 = none
     int i = stage_fits(n);
@@ -207,8 +229,12 @@ vka_shader *vka_tf_capture(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d
     VkDeviceSize total = 0, longest = 0;
     for (int b = 0; b < 4; b++) { A.len[b] = n * L->stride[b]; A.off[b] = total; total += (A.len[b] + 15) & ~(VkDeviceSize)15; if (A.len[b] > longest) longest = A.len[b]; }
     if (longest > g_max_size) { VRED_ONCE("transform feedback: a capture of %llu bytes into one buffer, the device takes %llu: not captured", (unsigned long long)longest, (unsigned long long)g_max_size); return NULL; }
-    // Staging memory is free again once the pass that captured into it has ended (vka_tf_flush): end it when this capture does not fit behind the earlier ones
-    if (g_npend && (stage_fits(total) < 0 || g_npend + 4 > NPEND)) vka_rp_end();
+    // Staging memory is free again once the pass that captured into it has ended (vka_tf_flush): end it when this capture does not fit or would WAW-overlap an earlier pending write
+    if (vka_tf_pending()) {
+        int need_flush = stage_fits(total) < 0 || g_npend + 4 > NPEND;
+        for (int b = 0; b < 4 && !need_flush; b++) if (L->stride[b] && vka_tf_overlaps(d->tf[b].addr + g_off[b], A.len[b])) need_flush = 1;
+        if (need_flush) vka_rp_end();
+    }
     A.ch = stage_get(total);
     if (A.ch < 0) { VRED_ONCE("transform feedback: no staging memory for a capture of %llu bytes: not captured", (unsigned long long)total); return NULL; }
     A.mask = 0;
@@ -234,7 +260,7 @@ void vka_tf_end(VkCommandBuffer cb) {
     if (!vka_enc_call(end_run, &cb, sizeof cb)) end_run(&cb);
     if (g_ch[A.ch].used < A.end) g_ch[A.ch].used = A.end;
     for (int b = 0; b < 4; b++) if (A.mask >> b & 1) {
-        if (g_npend < NPEND) { g_pend[g_npend].ch = A.ch; g_pend[g_npend].off = A.off[b]; g_pend[g_npend].len = A.len[b]; g_pend[g_npend++].dst = A.dst[b]; }
+        if (g_npend < NPEND) { g_pend[g_npend].ch = A.ch; g_pend[g_npend].off = A.off[b]; g_pend[g_npend].len = A.len[b]; g_pend[g_npend++].dst = A.dst[b]; tf_bbox_add(A.dst[b], A.len[b]); }
         g_off[b] += A.len[b];
     }
     g_verts += A.verts; g_seq = 1; A.on = 0;
@@ -242,7 +268,6 @@ void vka_tf_end(VkCommandBuffer cb) {
         VLOG("transform feedback: capture %llu: %u vertices of vertex shader %016llx (%llu ranges copied into the game's buffers so far)", (unsigned long long)g_ncap, A.verts, (unsigned long long)A.key, (unsigned long long)g_ncopied);
 }
 // PEANUTS begin: scoped transfer->vertex/indirect barrier for transform feedback copies (upstream-candidate)
-static int g_tf_defer_bar, g_tf_bar_owed;
 static void tf_copy_barrier(VkCommandBuffer cb) {   // PEANUTS: every later reader of the copied buffers, and the next capture into the reused staging chunk (g_ch[].used = 0)
     vka_barrier_stages(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT,
                        VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
@@ -251,21 +276,34 @@ static void tf_copy_barrier(VkCommandBuffer cb) {   // PEANUTS: every later read
 }
 // PEANUTS end
 void vka_tf_flush(VkCommandBuffer cb) {
-    if (!g_npend) return;
-    // PEANUTS: order transform feedback writes before transfer reads (pass-end barrier no longer drains ALL_COMMANDS)
-    vka_barrier_stages(cb, VK_PIPELINE_STAGE_TRANSFORM_FEEDBACK_BIT_EXT, VK_ACCESS_TRANSFORM_FEEDBACK_WRITE_BIT_EXT,
-                       VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
-    for (int i = 0; i < g_npend; i++) {
-        for (uint64_t done = 0; done < g_pend[i].len;) {
-            VkBuffer b; VkDeviceSize o; uint64_t k = vka_gpu_addr_run(g_pend[i].dst + done, g_pend[i].len - done, &b, &o);   // PEANUTS: resolve virtual pool buffers
-            if (!k) { VRED_ONCE("transform feedback: buffer at %#llx is not in placed guest RAM: its capture is dropped", (unsigned long long)(g_pend[i].dst + done)); break; }
-            VkBufferCopy c = {g_pend[i].off + done, o, k}; vk.vkCmdCopyBuffer(cb, g_ch[g_pend[i].ch].buf, b, 1, &c); done += k;
+    if (!g_npend && !g_nctl) return;
+    if (g_npend) {
+        // PEANUTS: order transform feedback writes before transfer reads (pass-end barrier no longer drains ALL_COMMANDS)
+        vka_barrier_stages(cb, VK_PIPELINE_STAGE_TRANSFORM_FEEDBACK_BIT_EXT, VK_ACCESS_TRANSFORM_FEEDBACK_WRITE_BIT_EXT,
+                           VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+        for (int i = 0; i < g_npend; i++) {
+            for (uint64_t done = 0; done < g_pend[i].len;) {
+                VkBuffer b; VkDeviceSize o; uint64_t k = vka_gpu_addr_run(g_pend[i].dst + done, g_pend[i].len - done, &b, &o);   // PEANUTS: resolve virtual pool buffers
+                if (!k) { VRED_ONCE("transform feedback: buffer at %#llx is not in placed guest RAM: its capture is dropped", (unsigned long long)(g_pend[i].dst + done)); break; }
+                VkBufferCopy c = {g_pend[i].off + done, o, k}; vk.vkCmdCopyBuffer(cb, g_ch[g_pend[i].ch].buf, b, 1, &c); done += k;
+            }
+            g_ncopied++;
         }
-        g_ncopied++;
     }
-    if (g_tf_defer_bar) g_tf_bar_owed = 1;
-    else tf_copy_barrier(cb);   // PEANUTS: scoped transfer->vertex/indirect barrier instead of full ALL_COMMANDS flush
-    g_npend = 0;
+    if (g_nctl) {
+        vka_span batch = {0}; int batched = g_nctl > 1 && vka_scratch(32 * (VkDeviceSize)g_nctl, 16, &batch);
+        for (int i = 0; i < g_nctl; i++) {
+            VkBuffer b; VkDeviceSize o;
+            if (vka_gpu_addr_run(g_ctl_pend[i].ctl, 32, &b, &o) < 32) continue;
+            vka_span sp;
+            if (batched) sp = (vka_span){.buf = batch.buf, .off = batch.off + 32 * (VkDeviceSize)i, .ptr = (uint8_t *)batch.ptr + 32 * (size_t)i};
+            else if (!vka_scratch(32, 16, &sp)) continue;
+            memcpy(sp.ptr, g_ctl_pend[i].st, 32);
+            VkBufferCopy c = {sp.off, o, 32}; vk.vkCmdCopyBuffer(cb, sp.buf, b, 1, &c);
+        }
+    }
+    tf_copy_barrier(cb);   // PEANUTS: scoped transfer->vertex/indirect barrier instead of full ALL_COMMANDS flush
+    g_npend = 0; g_nctl = 0; g_tf_lo = UINT64_MAX; g_tf_hi = 0;
     for (int i = 0; i < g_nch; i++) g_ch[i].used = 0;
 }
 void vka_tf_state(const p_tf_state *s, VkCommandBuffer cb) {
@@ -280,17 +318,23 @@ void vka_tf_state(const p_tf_state *s, VkCommandBuffer cb) {
     if (k == 16) k = g_nsaved++ % 16;
     g_saved[k].ctl = s->ctl; memcpy(g_saved[k].off, g_off, sizeof g_off); g_saved[k].verts = g_verts;
     if (!cb) return;
-    g_tf_defer_bar = 1; g_tf_bar_owed = 0;   // PEANUTS(upstream-candidate)
-    vka_rp_end();   // what was captured is read next (as vertex streams): the pass ends and its captures are copied (vka_tf_flush)
-    g_tf_defer_bar = 0;   // PEANUTS(upstream-candidate)
+    uint32_t st[8] = {(uint32_t)g_off[0], (uint32_t)g_off[1], (uint32_t)g_off[2], (uint32_t)g_off[3], g_verts, 1, 0, 0};
+    if (VKA_ENV("DM_VK_TF_BATCH", 1) && vka_rp_is_open()) {
+        if (!s->ctl) return;
+        if (g_nctl < NCTL && !vka_tf_overlaps(s->ctl, 32)) {
+            g_ctl_pend[g_nctl].ctl = s->ctl; memcpy(g_ctl_pend[g_nctl].st, st, 32); g_nctl++;
+            tf_bbox_add(s->ctl, 32);
+            return;
+        }
+    }
+    // Non-batched, pass already closed, or control-buffer queue full / WAW overlap: flush pass then write control buffer outside the pass
+    vka_rp_end();
     // The control buffer as nvn_feedback.h has it: four byte offsets, then the arguments of the draw DrawTransformFeedback makes (vertices, 1 instance, first 0, base 0)
     VkBuffer b; VkDeviceSize o; vka_span sp;
     if (s->ctl && vka_gpu_addr_run(s->ctl, 32, &b, &o) >= 32 && vka_scratch(32, 16, &sp)) {   // PEANUTS: resolve virtual pool buffers
-        uint32_t st[8] = {(uint32_t)g_off[0], (uint32_t)g_off[1], (uint32_t)g_off[2], (uint32_t)g_off[3], g_verts, 1, 0, 0};
         memcpy(sp.ptr, st, 32);
         VkBufferCopy c = {sp.off, o, 32}; vk.vkCmdCopyBuffer(cb, sp.buf, b, 1, &c);
-        g_tf_bar_owed = 1;   // PEANUTS(upstream-candidate)
+        tf_copy_barrier(cb);
     }
-    if (g_tf_bar_owed) { g_tf_bar_owed = 0; tf_copy_barrier(cb); }   // PEANUTS(upstream-candidate)
 }
 #endif
