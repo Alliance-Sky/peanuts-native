@@ -86,3 +86,8 @@
   - `a8ec8b13b` (partial): `vin_bind_kept` fast-path re-emitting `vkCmdSetVertexInputEXT` on `VB.vin_stale` when `VBC.ser == g_vi_ser`.
 - **Omitted after source audit:** `29f4a8a94` (Turnip `clear_rect` uses `VK_ATTACHMENT_LOAD_OP_LOAD` + `vkCmdClearAttachments`, risking unnecessary GMEM tile loads) and `E_UpdateBindSet` from `a8ec8b13b` (concurrent `vkAllocateDescriptorSets(pool)` + `vkUpdateDescriptorSets(dstSet)` risk on non-conformant mobile drivers).
 - **Verification:** Source- and diff-audited across all placed-buffer GPU readers/writers (`vka_draw.c`, `vka_exec.c`, `vka_tex.c`, `vka_tf.c`, `vka_rcgpu.c`); `git diff --check` and `check-publish` clean (pending Android NDK compile).
+
+## 2026-12-22 — Full `sky-perf` Code Commit Re-Audit (`b208b0cc8..974d1fd7c`)
+- **Scope:** Re-audited all 48 code commit groups on `sky-perf` since merge base `b208b0cc8` through `HEAD` (`974d1fd7c`), excluding docs-only, CI-only, and the 3 Android updater/Kits commits (`b56d26d1f`, `5f508a481`, `fea07ca5b`).
+- **Result:** `48/48` **PASS** — zero bugs, data races, memory leaks, or regressions found across Vulkan replay/PSO/memory/texture/sparse/occlusion/floor-auto paths, HLE audio/time/thread/cheats/fs/hid, graph/telemetry, and launcher/saves guards.
+- **Host tests re-run during audit:** `test_vk_floor_auto.py` (`1/1`), `test_vk_floor_latch.py` (`4/4`), `test_compressed.py` (`11/11`), and `test_save_folder.py` (`22/22`, including `SavesFolderJvmTest`) — all passing.
