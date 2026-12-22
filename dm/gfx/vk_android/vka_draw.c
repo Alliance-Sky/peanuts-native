@@ -259,7 +259,7 @@ static int g_tbuf_mode = 1, g_tbuf_gw = 1, g_push_delta = 1, g_table_premake = 1
 static int g_shader_stats = 0, g_dloop_keep = 0, g_dfeed_split_on = 1, g_blend_copy = 1;
 static int g_ub_defer = 1, g_ub_defer_outside = 1, g_rp_area = 1, g_lrz_touch = 0, g_ds_pass = 1, g_bar_keep = 1;   // PEANUTS: Wave 2 per-submission VKA_ENV hoist
 static int g_rd_gw = 1, g_tbuf_log = 0, g_tbuf_copy = 1, g_cs_img_alias = 0, g_oq_sysmem = 0;
-static int g_img_retype = 1, g_img_float = 2, g_ndsr = 4, g_skip_ndve = 1, g_dispatch_order = 0;
+static int g_img_retype = 1, g_img_float = 2, g_ndsr = 4, g_skip_ndve = 1, g_dispatch_order = 0, g_ub_stats_ms = 0, g_gar_memo = 1;
 // PEANUTS: track placed guest memory ranges read/written by GPU work since the last full barrier so ub_flush() can elide its pre-copy WAR barrier when untouched.
 enum { UB_TRK_MAX = 128 };
 static struct {
@@ -336,6 +336,7 @@ void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     g_cs_img_alias = VKA_ENV("DM_VK_CS_IMG_ALIAS", 0); g_oq_sysmem = VKA_ENV("DM_VK_OQ_SYSMEM", 0);
     g_img_retype = VKA_ENV("DM_VK_IMG_RETYPE", 1); g_img_float = VKA_ENV("DM_VK_IMG_FLOAT", 2);
     g_ndsr = VKA_ENV("DM_VK_NDSR", 4); g_skip_ndve = VKA_ENV("DM_VK_SKIP_NDVE", 1); g_dispatch_order = VKA_ENV("DM_VK_DISPATCH_ORDER", 0);
+    g_ub_stats_ms = VKA_ENV("DM_VK_UB_STATS", 0); g_gar_memo = VKA_ENV("DM_VK_GAR_MEMO", 1) != 0;
     for (int i = 0; i < g_ndp[g_slot]; i++) vk.vkResetDescriptorPool(V.dev, g_dp[g_slot][i], 0);   // the slot's last submission is done (mtl_sub_begin waited for it)
     g_cur_dp[g_slot] = 0;
     vka_pso_save(0);
@@ -1341,8 +1342,7 @@ static uint64_t g_ubs_n, g_ubs_bytes, g_ubs_memo, g_ubs_place, g_ubs_copy, g_ubs
 uint64_t g_ubs_ov_calls, g_ubs_ov_scan;   // (vka_tex.c vka_tex_gw_overlay)
 static void ubs_note(uint64_t sz) { g_ubs_n++; g_ubs_bytes += sz; g_ubs_b[sz <= 256 ? 0 : sz <= 1024 ? 1 : sz <= 4096 ? 2 : sz <= 16384 ? 3 : sz <= 65536 ? 4 : 5]++; }
 uint64_t now_ns(void); uint64_t vka_frame(void);
-static void ubs_tick(void) {
-    int ms = VKA_ENV("DM_VK_UB_STATS", 0); if (ms <= 0) return;
+static void ubs_tick(int ms) {
     static uint64_t t0, f0; uint64_t now = now_ns(), f = vka_frame(); if (!t0) { t0 = now; f0 = f; return; }
     if (now - t0 < (uint64_t)ms * 1000000ull) return;
     double nf = f > f0 ? (double)(f - f0) : 1;
@@ -1351,11 +1351,28 @@ static void ubs_tick(void) {
          g_ubs_ov_calls / nf, g_ubs_ov_scan / nf);
     g_ubs_n = g_ubs_bytes = g_ubs_memo = g_ubs_place = g_ubs_copy = g_ubs_ov_calls = g_ubs_ov_scan = g_ubs_inc = g_ubs_hz_skip = 0; memset(g_ubs_b, 0, sizeof g_ubs_b); t0 = now; f0 = f;
 }
+// PEANUTS: L1-resident UBO run front-cache (7 KiB BSS, replay-thread only) keyed by (addr, clamped size, segment+sparse gen); bypassed when DM_VK_GAR_MEMO=0
+typedef struct { uint64_t addr, size, run; vka_gmem_gen_t gen; VkBuffer buf; VkDeviceSize off; } urc_ent;
+static urc_ent g_urc[128];
+static vka_gmem_gen_t g_bs_gmem_gen;
+static int g_bs_gmem_ok;
 // A uniform buffer: bound in place when Vulkan's offset alignment allows (and no inline update is deferred over it in the open pass), else a scratch copy
 static int ubo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
     if (!size || size > V.ub_range) size = size ? V.ub_range : 65536 < V.ub_range ? 65536 : V.ub_range;
     VkBuffer b; VkDeviceSize o;
-    uint64_t run = vka_gpu_addr_run(addr, size, &b, &o);   // PEANUTS: resolve virtual pool UBOs
+    uint64_t run;
+    if (g_gar_memo) {
+        if (!g_bs_gmem_ok) { g_bs_gmem_gen = vka_gmem_gen(); g_bs_gmem_ok = 1; }
+        urc_ent *e = &g_urc[(((addr >> 8) ^ (size >> 4)) * 0x9E3779B97F4A7C15ull) >> 57];
+        if (e->addr == addr && e->size == size && vka_gmem_gen_eq(e->gen, g_bs_gmem_gen)) {
+            b = e->buf; o = e->off; run = e->run;
+        } else {
+            run = vka_gpu_addr_run(addr, size, &b, &o);   // PEANUTS: resolve virtual pool UBOs
+            if (run) *e = (urc_ent){addr, size, run, g_bs_gmem_gen, b, o};
+        }
+    } else {
+        run = vka_gpu_addr_run(addr, size, &b, &o);   // PEANUTS: resolve virtual pool UBOs
+    }
     if (UB.q.n && ub_overlaps(addr, run ? run : size)) {   // PEANUTS
         uint64_t sz = run && run < size ? run : size;
         // PEANUTS: a shadow made earlier in this pass is reused while no update since touched its range and no other write was recorded (vka_ub_defer.h memo)
@@ -2255,12 +2272,12 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
     return 1;
 }
 // Each stage's bindings, walked once a draw or dispatch (walk_all): the images first used are made from them (make_images), then set 0 is written from them (bind_sets)
-static struct { int n[VKA_NSTAGE], pool[VKA_NSTAGE], has_rw_img, has_write; uint32_t st_img, st_tmask, st_tex; char why[VKA_NSTAGE][200]; vka_res r[VKA_NSTAGE][VKA_DESC_MAX]; } g_wk;   // PEANUTS: VKA_DESC_MAX; PEANUTS(upstream-candidate): has_rw_img, per-stage binding masks
+static struct { int n[VKA_NSTAGE], pool[VKA_NSTAGE], has_rw_img, has_write; uint32_t st_img, st_tmask, st_tex, st_pool; char why[VKA_NSTAGE][200]; vka_res r[VKA_NSTAGE][VKA_DESC_MAX]; } g_wk;   // PEANUTS: VKA_DESC_MAX; PEANUTS(upstream-candidate): has_rw_img, per-stage binding masks
 static struct { const vka_shader *sh; uint64_t s_ubo, s_ssbo, s_tex; int tex_base, tex_first, samp_base, samp_first, n, pool; uint8_t rw_img, wr, img, tmask, tex; } g_wk_c[VKA_NSTAGE];
 static void walk_all(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE]) {
     uint64_t t0_ = g_prof ? cntvct() : 0;
     if (vka_rs_on()) memset(g_rsx, 0, sizeof g_rsx);   // PEANUTS: (rs_fetch_fix sets it for the walk's draw or dispatch)
-    g_wk.has_rw_img = 0; g_wk.has_write = 0; g_wk.st_img = 0; g_wk.st_tmask = 0; g_wk.st_tex = 0;   // PEANUTS(upstream-candidate)
+    g_wk.has_rw_img = 0; g_wk.has_write = 0; g_wk.st_img = 0; g_wk.st_tmask = 0; g_wk.st_tex = 0; g_wk.st_pool = 0;   // PEANUTS(upstream-candidate)
     for (int st = 0; st < VKA_NSTAGE; st++) {
         vka_shader *s = sh[st]; g_wk.n[st] = 0; g_wk.pool[st] = 0; if (!s) continue;
         uint32_t bit = 1u << st;
@@ -2272,6 +2289,7 @@ static void walk_all(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE]) {
             if (c->img) g_wk.st_img |= bit;
             if (c->tmask) g_wk.st_tmask |= bit;
             if (c->tex) g_wk.st_tex |= bit;
+            if (c->pool & VKA_POOL_READS) g_wk.st_pool |= bit;
             continue;
         }
         c->sh = NULL;
@@ -2300,6 +2318,7 @@ static void walk_all(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE]) {
         if (img) g_wk.st_img |= bit;
         if (tmask) g_wk.st_tmask |= bit;
         if (tex) g_wk.st_tex |= bit;
+        if (g_wk.pool[st] & VKA_POOL_READS) g_wk.st_pool |= bit;
         if (!used_rd && g_wk.n[st] >= 0)
             *c = (typeof(*c)){s, d->s_ubo[st], d->s_ssbo[st], d->s_tex[st], d->b.tex_base, d->b.tex_first, d->b.samp_base, d->b.samp_first, g_wk.n[st], g_wk.pool[st], rw_img, wr, img, tmask, tex};
         // PEANUTS(upstream-candidate) end
@@ -2352,10 +2371,10 @@ static void cs_img_alias_prep(const vka_shader *cs) {
 // retyped (vka_shader_tex_module, vka_pso.c pstate_fill) and their records ask for views of the integer class. From the walk (walk_all, just before); a stage whose module
 // the rewrite refuses keeps the class twins
 static void tex_masks(vka_shader *const sh[VKA_NSTAGE], uint64_t tu[5], uint64_t ts[5]) {
-    if (!g_wk.st_tmask) return;   // PEANUTS(upstream-candidate)
-    static const int st_of[] = {0, 1, 2, 3, 4, 6, 7};
-    for (size_t j = 0; j < sizeof st_of / sizeof *st_of; j++) {
-        int st = st_of[j]; vka_shader *s = sh[st]; if (!s || !(g_wk.st_tmask & (1u << st))) continue;
+    uint32_t m = g_wk.st_tmask & ~(1u << 5);
+    if (!m) return;   // PEANUTS(upstream-candidate)
+    for (; m; m &= m - 1) {
+        int st = __builtin_ctz(m); vka_shader *s = sh[st];
         int rg = vka_shader_tex_range(s); if (rg < 0 || rg >= 5) continue;
         vka_res *r = g_wk.r[st]; uint64_t um = 0, sm = 0, fm = 0, lo = (uint64_t)rg * DMSH_VK_STAGE_BINDINGS;
         for (int i = 0; i < g_wk.n[st]; i++) {
@@ -2509,7 +2528,7 @@ static int sets_push(const vka_layout *lay, VkPipelineBindPoint bp, int any_pool
 static void memu_bind_arena(void);
 static int bind_sets(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, VkPipelineBindPoint bp, c0_at *c0) {
     uint64_t vka_frame(void);   // PEANUTS
-    g_w.n = 0; g_bs_frame = vka_frame(); g_bs_fence = vka_fence_last();   // PEANUTS
+    g_w.n = 0; g_bs_gmem_ok = 0; g_bs_frame = vka_frame(); g_bs_fence = vka_fence_last();   // PEANUTS
     int any_pool = 0;
     uint64_t t1_ = g_prof ? cntvct() : 0;
     for (int st = 0; st < VKA_NSTAGE; st++) {
@@ -2562,13 +2581,11 @@ static void rs_fetch_fix(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) 
 // PEANUTS end
 // Images first used by a draw (from the walk, walk_all), or remade with storage use (vka_tex.c img_storage_upgrade): dry = only whether there is one
 static int make_images(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], int dry, int *not_in_fb) {
-    int any = 0, nif = 1, tbuf_gw = g_wk.st_img ? vka_tex_gw_tbuf_pending(0, UINT64_MAX) : 0;   // PEANUTS: (d is read: the tables below)
-    for (int st = 0; st < VKA_NSTAGE; st++) {
-        if (!sh[st]) continue;
+    int any = 0, nif = (g_wk.st_tex & ~g_wk.st_img) ? 0 : 1, tbuf_gw = g_wk.st_img ? vka_tex_gw_tbuf_pending(0, UINT64_MAX) : 0;   // PEANUTS: (d is read: the tables below)
+    // PEANUTS begin: single-pass image preparation over active stages
+    for (uint32_t m = g_wk.st_img; m; m &= m - 1) {
+        int st = __builtin_ctz(m);
         const vka_res *r = g_wk.r[st];
-        if ((g_wk.st_tex & (1u << st)) && !(g_wk.st_img & (1u << st))) nif = 0;
-        // PEANUTS begin: single-pass image preparation over stage bindings
-        if (g_wk.st_img & (1u << st))
         for (int i = 0; i < g_wk.n[st]; i++) {
             if (r[i].what == VKA_R_TBUF && r[i].tid) { nif = 0; continue; }
             if ((r[i].what != VKA_R_TEX && r[i].what != VKA_R_IMG) || !r[i].tid) continue;
@@ -2592,19 +2609,22 @@ static int make_images(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], in
                 }
             }
         }
-        // PEANUTS end
-        // PEANUTS begin: the first entries of a table of handles the stage reads through the pool (vka_bind.h vka_tabpool_ids) are made here too, as the array's bindings
-        // made them: the pool reads' feedback alone makes a texture, or names one made already (by a copy into it: a streamed texture) in its slot, a frame after its
-        // first read (black for that frame). One made already gets its slot and is stamped used through the memo, as its binding did (the log's "texture pool reads:
-        // ... slots made for a read" then stays near 0). DM_VK_TABLE_PREMAKE=0 (live): the feedback alone, as before
-        if ((g_wk.pool[st] & VKA_POOL_READS) && g_table_premake) {
+    }
+    // PEANUTS end
+    // PEANUTS begin: the first entries of a table of handles the stage reads through the pool (vka_bind.h vka_tabpool_ids) are made here too, as the array's bindings
+    // made them: the pool reads' feedback alone makes a texture, or names one made already (by a copy into it: a streamed texture) in its slot, a frame after its
+    // first read (black for that frame). One made already gets its slot and is stamped used through the memo, as its binding did (the log's "texture pool reads:
+    // ... slots made for a read" then stays near 0). DM_VK_TABLE_PREMAKE=0 (live): the feedback alone, as before
+    if (g_table_premake && g_wk.st_pool) {
+        for (uint32_t m = g_wk.st_pool; m; m &= m - 1) {
+            int st = __builtin_ctz(m);
             int ids[512]; uint8_t dim = 1; int n = vka_tabpool_ids(&d->b, st, sh[st]->e, sh[st]->b, rd_cb, NULL, ids, 512, &dim);
             for (int i = 0; i < n; i++) {
                 if (vka_tex_id_premake_rec(ids[i], g_cb, dim, dry, g_tbc_sub)) { any = 1; if (dry) { if (not_in_fb) *not_in_fb = 0; return 1; } }   // PEANUTS: per-submission premake memo
             }
         }
-        // PEANUTS end
     }
+    // PEANUTS end
     if (not_in_fb) *not_in_fb = nif;
     return any;
 }
@@ -3608,7 +3628,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     // PEANUTS end
     if (vka_rs_on()) rs_fetch_fix(sh, d);   // PEANUTS: DM_RES_SCALE: a shader that fetches by pixel sees its 2D textures at one scale
     if (R.on && R.bar_pending && bar_hazard(sh, d)) { g_bar_late++; vka_rp_end(); }   // the game barrier taken inside the pass is needed here: the pass ends (its full barrier) first
-    ubs_tick();   // PEANUTS: DM_VK_UB_STATS
+    if (g_ub_stats_ms > 0) ubs_tick(g_ub_stats_ms);   // PEANUTS: DM_VK_UB_STATS
     if (R.on && UB.q.n && ub_hazard(d, sh, mesh, dw, di, mdi_n, mdi_st)) vka_rp_end();   // PEANUTS: bounded draw ranges
     // PEANUTS(upstream-candidate) begin: reuse the attachment comparison and depth scan if the pass stays open
     int same_targets = R.on && rt_same(rt, has_rt, &R.rt, R.has_rt);
