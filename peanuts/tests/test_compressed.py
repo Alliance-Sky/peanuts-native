@@ -168,6 +168,9 @@ class Logic(unittest.TestCase):
         self.assertIn('another region or edition', msg)
         self.assertIn('Nothing was changed.', msg)
         self.assertFalse(re.search(r'[·•—–!]| - ', msg), msg)
+        msg2 = self.java('mismatch', "the update v65536 that was picked is not in the game's files", '', 0)
+        self.assertIn('does not match the game', msg2)
+        self.assertNotIn('Nothing was changed.', msg2)
         self.assertEqual(self.java('mismatch', 'some other importer error', 'NieR:Automata', 1), 'null')
 
 
@@ -198,6 +201,10 @@ class Wiring(unittest.TestCase):
         sheet = self.read('ui/GameSheet.java')
         self.assertIn('titleId.equalsIgnoreCase(s.appId)', sheet)
         self.assertIn('wrongTitleMessage(', sheet)
+        self.assertIn('wrongKindMessage(', sheet)
+        self.assertIn('if (probingDlc > 0) return "Reading the DLC you picked";', sheet)
+        self.assertIn('if (title == null || probing != null || probingDlc > 0) return;', sheet)
+        self.assertIn('if (match == null || s.version > match.version) match = s;', sheet)
         lib = self.read('ui/Library.java')
         self.assertIn('case BuildListener.FILE_DAMAGED:', lib)
         native = self.read('importer/Native.java')

@@ -286,10 +286,23 @@ final class Folders {
     private static void savePicked(MainActivity a, File dir) {
         Game g = current;
         if (g == null) return;
+        File gameFile = g.gameDir != null && !g.gameDir.isEmpty() ? new File(g.gameDir) : null;
+        File packFile = g.packDir != null && !g.packDir.isEmpty() ? new File(g.packDir) : null;
+        String why = SavesFolder.gameOverlap(dir, gameFile);
+        if (why == null) why = SavesFolder.gameOverlap(dir, packFile);
+        if (why == null && SavesFolder.holdsGameFiles(dir))
+            why = "This folder holds game files. Pick a separate folder for " + g.name + "'s save so game files are not copied when the save is mounted.";
+        if (why != null) {
+            Ui.explain(a, "Not a save folder", why, dir.getPath()).setPositiveButton("OK", (x, w) -> dialog(a, g)).show();
+            return;
+        }
         String key = "save_" + g.titleId;
         File old = save(a, g);
         if (old != null && old.getAbsolutePath().equals(dir.getAbsolutePath())) { dialog(a, g); return; }
-        if (isEmpty(dir) && old != null && !isEmpty(old)) {
+        boolean oldSafe = old != null && !SavesFolder.holdsGameFiles(old)
+                && SavesFolder.gameOverlap(old, gameFile) == null
+                && SavesFolder.gameOverlap(old, packFile) == null;
+        if (isEmpty(dir) && oldSafe && !isEmpty(old)) {
             new dev.peanuts.ui.Sheet(a).setTitle("Copy the save?")
                     .setMessage("The folder you picked is empty. Your current save is in " + old + ".\n\nCopy it into " + dir + "? The current folder stays as it is: nothing is deleted.")
                     .setPositiveButton("Copy and use", (x, w) -> new Thread(() -> {

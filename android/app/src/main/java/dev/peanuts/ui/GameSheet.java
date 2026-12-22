@@ -94,6 +94,7 @@ public final class GameSheet {
     private final CompanionPort.Item companion;
     private LibraryScanner.Source chosenUpdate;
     private File probing;   // an update file picked outside the scanned folders, read off the main thread (picked); Build waits for it
+    private int probingDlc;   // DLC files picked outside the scanned folders being read off the main thread; Build waits for them
     private final List<File> extraDlc = new ArrayList<>();
     private boolean installCompanion;
     private LinearLayout box;          // the area's body while it shows
@@ -222,6 +223,7 @@ public final class GameSheet {
     private String blocked() {
         if (title.base == null) return "No base game found";
         if (probing != null) return "Reading the update you picked";
+        if (probingDlc > 0) return "Reading the DLC you picked";
         if (!directMissing().isEmpty()) return "Put the missing NSP/XCI file back first";
         if (fileGone()) return "Pick the file again first";
         if (title.home == null) return "Add a game folder first in Settings › Library";
@@ -1173,7 +1175,7 @@ public final class GameSheet {
         if (PackImportUi.offered(title)) {
             View imp = quietWay("Import pack…", "A pack made on a computer or exported from another phone, instead of building here.",
                     v -> PackImportUi.offer(a, Library.now(), title, chosenUpdate), "pack-in");
-            imp.setEnabled(!building && probing == null);
+            imp.setEnabled(!building && probing == null && probingDlc == 0);
         }
     }
 
@@ -1455,7 +1457,7 @@ public final class GameSheet {
      * question the build would just stop and ask again from its stopped card)
      */
     private void startBuild() {
-        if (title == null || probing != null) return;   // probing: the picked update is still being read, and its version decides the request
+        if (title == null || probing != null || probingDlc > 0) return;   // probing: a picked update or DLC is still being read
         if (chosenVersionState() == LibraryScanner.VersionState.UNSUPPORTED) {
             PUi.confirmDanger(a, "Build anyway?", "Version " + versionText(chosenUpdate != null ? chosenUpdate.version : LibraryScanner.baseVersion(title))
                             + " is untested. This app version supports " + supportedShortText() + ". The build goes on without that check, so the game may not start, "
@@ -1491,19 +1493,31 @@ public final class GameSheet {
                 // a file the scan did not see: the native importer reads its headers (and may load the keys first), seconds on an SD card, so off the main thread
                 probing = f;
                 new Thread(() -> {
-                    LibraryScanner.Source match = null, wrong = null;
-                    for (LibraryScanner.Source s : new LibraryScanner(a).probe(f)) {
-                        if (s.kind != LibraryScanner.UPDATE) continue;
-                        if (titleId.equalsIgnoreCase(s.appId)) match = s;
-                        else if (wrong == null && s.appId != null && !s.appId.isEmpty()) wrong = s;
+                    List<LibraryScanner.Source> probed;
+                    try { probed = new LibraryScanner(a).probe(f); } catch (RuntimeException e) { probed = java.util.Collections.emptyList(); }
+                    LibraryScanner.Source match = null, wrong = null, otherKind = null;
+                    for (LibraryScanner.Source s : probed) {
+                        if (s.kind != LibraryScanner.UPDATE) {
+                            if (otherKind == null) otherKind = s;
+                            continue;
+                        }
+                        if (titleId.equalsIgnoreCase(s.appId)) {
+                            if (match == null || s.version > match.version) match = s;
+                        } else if (wrong == null && s.appId != null && !s.appId.isEmpty()) wrong = s;
                     }
-                    final LibraryScanner.Source foundMatch = match, foundWrong = wrong;
+                    final LibraryScanner.Source foundMatch = match, foundWrong = wrong, foundOther = otherKind;
                     a.runOnUiThread(() -> {
                         if (!f.equals(probing)) return;   // another file was picked meanwhile
                         probing = null;
                         if (foundMatch == null && foundWrong != null) {
                             if (!a.isFinishing() && !a.isDestroyed())
                                 PUi.explain(a, "Wrong game's update", wrongTitleMessage("update", foundWrong, titleId), f.getPath()).setPositiveButton("OK", null).show();
+                            refresh();
+                            return;
+                        }
+                        if (foundMatch == null && foundOther != null) {
+                            if (!a.isFinishing() && !a.isDestroyed())
+                                PUi.explain(a, "Not an update file", wrongKindMessage("update", foundOther), f.getPath()).setPositiveButton("OK", null).show();
                             refresh();
                             return;
                         }
@@ -1530,20 +1544,35 @@ public final class GameSheet {
                 Toasts.makeText(a, "Choose a DLC file (.nsp, .nsz, .xci or .xcz). Unsupported file: " + f.getName(), Toast.LENGTH_LONG).show();
                 return;
             }
+            probingDlc++;
+            refresh();
             new Thread(() -> {
+                List<LibraryScanner.Source> probed;
+                try { probed = new LibraryScanner(a).probe(f); } catch (RuntimeException e) { probed = java.util.Collections.emptyList(); }
                 boolean hasMatch = false;
-                LibraryScanner.Source wrong = null;
-                for (LibraryScanner.Source s : new LibraryScanner(a).probe(f)) {
-                    if (s.kind != LibraryScanner.DLC) continue;
+                LibraryScanner.Source wrong = null, otherKind = null;
+                for (LibraryScanner.Source s : probed) {
+                    if (s.kind != LibraryScanner.DLC) {
+                        if (otherKind == null) otherKind = s;
+                        continue;
+                    }
                     if (titleId.equalsIgnoreCase(s.appId)) hasMatch = true;
                     else if (wrong == null && s.appId != null && !s.appId.isEmpty()) wrong = s;
                 }
                 final boolean matched = hasMatch;
-                final LibraryScanner.Source foundWrong = wrong;
+                final LibraryScanner.Source foundWrong = wrong, foundOther = otherKind;
                 a.runOnUiThread(() -> {
+                    probingDlc = Math.max(0, probingDlc - 1);
                     if (!matched && foundWrong != null) {
                         if (!a.isFinishing() && !a.isDestroyed())
                             PUi.explain(a, "Wrong game's DLC", wrongTitleMessage("DLC", foundWrong, titleId), f.getPath()).setPositiveButton("OK", null).show();
+                        refresh();
+                        return;
+                    }
+                    if (!matched && foundOther != null) {
+                        if (!a.isFinishing() && !a.isDestroyed())
+                            PUi.explain(a, "Not a DLC file", wrongKindMessage("DLC", foundOther), f.getPath()).setPositiveButton("OK", null).show();
+                        refresh();
                         return;
                     }
                     if (!extraDlc.contains(f)) extraDlc.add(f);
@@ -1560,6 +1589,13 @@ public final class GameSheet {
         String target = wrong.name != null && !wrong.name.isEmpty() ? wrong.name + " (" + wrong.appId + ")" : wrong.appId;
         return "This " + kind + " belongs to " + target + ", not this game (" + expectedId + "). "
                 + "Updates and DLC must match the base game's title ID (region and edition). Pick a " + kind + " for " + expectedId + " instead.";
+    }
+
+    private static String wrongKindMessage(String expectedKind, LibraryScanner.Source found) {
+        String actual = found.kind == LibraryScanner.BASE ? "a base game" : found.kind == LibraryScanner.UPDATE ? "an update" : "a DLC";
+        String target = found.name != null && !found.name.isEmpty() ? found.name + " (" + found.appId + ")" : found.appId;
+        String of = target != null && !target.isEmpty() ? " for " + target : "";
+        return "This file is " + actual + of + ", not " + ("update".equals(expectedKind) ? "an update" : "a DLC") + ". Pick a matching " + expectedKind + " file instead.";
     }
 
     /** The game's files on a page of a game without a build (Files): Import pack and the home screen shortcut */
