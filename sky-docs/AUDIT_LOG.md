@@ -99,7 +99,8 @@
   - `e6d8e6a4f` (`DM_VK_CHUNK_PASS=0` on Mali/PanVK TBDR in `vka_exec.c` per-submission hoisting, `vka_auto.h`, `vka_dev.c`, `t_android_auto.c`, `test_auto_defaults.py`, `advanced_settings.tsv`): Avoids mid-pass tile store/load splits on Mali/PanVK with zero impact on Adreno/Turnip.
 - **Explicitly omitted after audit:** `2d7c19723` (Mali `KEEP_RTVIEW` RT view leak + `NO_AFBC` bandwidth/thermal cost), `293dc1ed1` (`DM_VK_AHB_ALIAS` WC guest-RAM CPU slowdown + missing `HOST_COHERENT` filter + private `AHardwareBuffer_getNativeHandle` layout), and `be31e68ba` (ZeroFG `+1.3 ms/frame` GPU/thermal cost, `+28 MiB` untracked VRAM, untested on Qualcomm proprietary/Mali).
 - **Verification:** `t_android_retire` (ASan+UBSan), `t_android_fgpace` (ASan+UBSan), `t_android_auto` (ASan+UBSan), `test_running_display.py` (3/3), and `test_auto_defaults.py` (3/3) all passing.
-## 2026-12-22 — Wave 2 Per-Submission `VKA_ENV` Hoisting (20 Switches, 5 Files)
+
+## 2026-12-22 — Wave 2 Per-Submission `VKA_ENV` Hoisting (`a563bbc57`, 20 Switches, 5 Files)
 - **Scope:** Hoisted 20 remaining hot-path `VKA_ENV` reads out of per-draw, per-dispatch, per-barrier, per-render-pass, per-UB-defer, and per-buffer-lookup paths into per-submission hooks (eliminating ~80k–120k+ `ldar` acquire-atomic loads, `double` loads, and `fcvtzs` FP-to-int casts per frame on `vk-replay` plus cross-thread `vka_gbar.c` barrier hooks):
   - `vka.h` + `vka_mem.c`: Added `vka_mem_sub_begin()` refreshing `static _Atomic int g_gar_memo = 1` (`memory_order_relaxed`) for `DM_VK_GAR_MEMO` in `vka_gpu_addr_run()`.
   - `vka.h` + `vka_tex.c`: Extended `vka_tex_sub_begin()` with `static _Atomic int g_xp_ts = 0` (`DM_VK_XP_TS`, exposed via `vka_xp_ts_mask()`) and `static _Atomic int g_bar_scoped = 1` (`DM_VK_BAR_SCOPED`) using `memory_order_relaxed` for cross-thread `vka_barrier()` / `vka_gbar.c` callers.

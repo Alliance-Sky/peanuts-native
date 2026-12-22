@@ -2,7 +2,7 @@
 
 - **Branch:** `sky-perf`
 - **Base (`origin/main` / `igawa6` `0.2.2.1`):** `f96bf82a465bbf9f93af7d937a2ceaf6753ae175` (2026-12-17)
-- **Last synced:** 2026-12-20
+- **Last synced:** 2026-12-22
 
 ## Carried Patches on Top of Base
 | Commit / Source | Summary | Touched Paths | Status |
@@ -11,8 +11,9 @@
 | `8ec37a26` + `2e75c30c` (`igawa6#3652`, `#3653`) | Validate manually picked update/DLC `app_id` & kind; refuse `Saves folder` overlapping games/builds/add-ons or game/pack files | `android/app/src/main/java/dev/nxnative/android/*`, `android/app/src/main/java/dev/peanuts/*`, `android/app/src/jvmtest/*`, `peanuts/tests/*` | Carried (drop once `#3652` & `#3653` land in `igawa6/main`) |
 | `0eaa2788b` (`igawa6#3016`, in `6651b1da4`) | `DM_VK_GPU_TIME_JOB`: attribute submission GPU timestamps to `g_job_frame` | `dm/gfx/vk_android/vka_exec.c`, `peanuts-docs/reference/env_switches.tsv`, `peanuts-docs/reference/advanced_settings.tsv`, `peanuts-docs/reference/frame-rate.md`, `peanuts-docs/agents/symptoms.md` | Carried (drop once `#3016` lands in `igawa6/main`) |
 | `b4f3c8e38` (`igawa6#3581`, in `6651b1da4`) | FG timeline pre-wait before `V.qmu`, 100 ms `vka_fg_wait_bounded()`, non-generating FG hold clamp, `vka_retire_fence()` | `dm/gfx/vk_android/vka.{h,retire.h,fg_pace.h}`, `vka_framegen.c`, `vka_present.c`, `vka_exec.c`, `vka_draw.c`, `vka_fsr3.c`, `vka_dlss.c`, `vka_tbuf.c`, `dm/host/tests/*`, `peanuts/tests/test_running_display.py` | Carried (drop once `#3581` lands in `igawa6/main`) |
+| `e6d8e6a4f` (in `6651b1da4`) | Default `DM_VK_CHUNK_PASS=0` on Mali/PanVK TBDR GPUs to avoid mid-pass tile store/load splits | `dm/gfx/vk_android/vka_exec.c`, `vka_auto.h`, `vka_dev.c`, `dm/host/tests/t_android_auto.c`, `dm/tools/tests/test_auto_defaults.py`, `peanuts-docs/reference/advanced_settings.tsv` | Carried (drop once upstreamed in `igawa6/main`) |
 | `sky-perf` (`vka_mem` maps snapshot) | Adaptive 64 KiB/256 KiB `g_pblk_shift` (<=16 GiB vs >16 GiB AS), non-guest `prot_mark` early exit, raw `open`+`read`+inline hex `/proc/self/maps` parser (`16 KiB` static / `4 KiB` stack) | `dm/gfx/vk_android/vka_mem.c` | Fork-only |
-| `sky-perf` (Wave 2 `VKA_ENV` hoist) | Hoist 20 hot-path `VKA_ENV` switches into `vka_mem_sub_begin()`, `vka_tex_sub_begin()` (before `vka_mem_join_due`/`vka_barrier`), and `vka_draw_sub_begin()` | `dm/gfx/vk_android/vka.h`, `vka_mem.c`, `vka_tex.c`, `vka_exec.c`, `vka_draw.c` | Fork-only |
+| `a563bbc57` (Wave 2 `VKA_ENV` hoist) | Hoist 20 hot-path `VKA_ENV` switches into `vka_mem_sub_begin()`, `vka_tex_sub_begin()` (before `vka_mem_join_due`/`vka_barrier`), and `vka_draw_sub_begin()` | `dm/gfx/vk_android/vka.h`, `vka_mem.c`, `vka_tex.c`, `vka_exec.c`, `vka_draw.c` | Fork-only |
 | `sky-docs/` init | Branch tracking, audit log, and release notes | `sky-docs/*` | Fork-only |
 
 ## Sync Procedure (with `igawa6/peanuts-native`)
