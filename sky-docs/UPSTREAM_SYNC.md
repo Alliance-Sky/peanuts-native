@@ -8,8 +8,11 @@
 | Commit / Source | Summary | Touched Paths | Status |
 |---|---|---|---|
 | `2765cea5` (`fix/vka-tbuf-pending-fast-path`) | Fast-path whole-memory `vka_tex_gw_tbuf_pending(0, UINT64_MAX)`, skip redundant bloom rebuilds in `vka_tex_prepare`, early-return empty `vksx_clear`, bump `GW_WIDE_MAX` 16 -> 64 | `dm/gfx/vk_android/vka_tex.c`, `dm/gfx/vk_android/vka_spanix.h`, `peanuts-docs/agents/symptoms.md`, `peanuts-docs/reference/frame-rate.md` | Carried (drop once upstreamed in `igawa6`) |
+| `8ec37a26` + `2e75c30c` (`igawa6#3652`, `#3653`) | Validate manually picked update/DLC `app_id` & kind; refuse `Saves folder` overlapping games/builds/add-ons or game/pack files | `android/app/src/main/java/dev/nxnative/android/*`, `android/app/src/main/java/dev/peanuts/*`, `android/app/src/jvmtest/*`, `peanuts/tests/*` | Carried (drop once `#3652` & `#3653` land in `igawa6/main`) |
+| `0eaa2788b` (`igawa6#3016`, in `6651b1da4`) | `DM_VK_GPU_TIME_JOB`: attribute submission GPU timestamps to `g_job_frame` | `dm/gfx/vk_android/vka_exec.c`, `peanuts-docs/reference/env_switches.tsv`, `peanuts-docs/reference/advanced_settings.tsv`, `peanuts-docs/reference/frame-rate.md`, `peanuts-docs/agents/symptoms.md` | Carried (drop once `#3016` lands in `igawa6/main`) |
+| `b4f3c8e38` (`igawa6#3581`, in `6651b1da4`) | FG timeline pre-wait before `V.qmu`, 100 ms `vka_fg_wait_bounded()`, non-generating FG hold clamp, `vka_retire_fence()` | `dm/gfx/vk_android/vka.{h,retire.h,fg_pace.h}`, `vka_framegen.c`, `vka_present.c`, `vka_exec.c`, `vka_draw.c`, `vka_fsr3.c`, `vka_dlss.c`, `vka_tbuf.c`, `dm/host/tests/*`, `peanuts/tests/test_running_display.py` | Carried (drop once `#3581` lands in `igawa6/main`) |
 | `sky-perf` (`vka_mem` maps snapshot) | Adaptive 64 KiB/256 KiB `g_pblk_shift` (<=16 GiB vs >16 GiB AS), non-guest `prot_mark` early exit, raw `open`+`read`+inline hex `/proc/self/maps` parser (`16 KiB` static / `4 KiB` stack) | `dm/gfx/vk_android/vka_mem.c` | Fork-only |
-| `sky-docs/` init | Branch tracking and audit docs | `sky-docs/*` | Fork-only |
+| `sky-docs/` init | Branch tracking, audit log, and release notes | `sky-docs/*` | Fork-only |
 
 ## Sync Procedure (with `igawa6/peanuts-native`)
 1. `git fetch upstream main dev` (and `git fetch origin`)
