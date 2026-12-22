@@ -96,8 +96,14 @@ int main(void) {
     CHECK(!val(r, n, "DM_VK_DESC_LOCK"), "512.863: no descriptor lock");
     // PEANUTS end
 
-    // Another driver (Mali, 9): nothing; the cap on the output is kept
-    CHECK(vka_auto_rules(&(vka_auto_in){.driver_id = 9, .mesh_ext = 1, .vin_dyn_ext = 1, .prof_one_lane = 1, .prof_prepass_cut = 1, .prof_push_desc_off = 1}, r, 16) == 0, "other driver: no rule");   // PEANUTS: push_desc_qcom_old
+    // Arm Mali (9) and PanVK (20): TBDR avoids mid-pass tile store/load
+    n = vka_auto_rules(&(vka_auto_in){.driver_id = VKA_DRV_ARM, .mesh_ext = 1, .vin_dyn_ext = 1, .prof_one_lane = 1, .prof_prepass_cut = 1, .prof_push_desc_off = 1}, r, 16);
+    CHECK(n == 1 && (v = val(r, n, "DM_VK_CHUNK_PASS")) && !strcmp(v, "0"), "Arm Mali: chunk_pass=0 only (%d)", n);
+    n = vka_auto_rules(&(vka_auto_in){.driver_id = VKA_DRV_PANVK, .mesh_ext = 1, .vin_dyn_ext = 1, .prof_one_lane = 1, .prof_prepass_cut = 1, .prof_push_desc_off = 1}, r, 16);
+    CHECK(n == 1 && (v = val(r, n, "DM_VK_CHUNK_PASS")) && !strcmp(v, "0"), "PanVK: chunk_pass=0 only (%d)", n);
+
+    // Another driver (PowerVR, 7): nothing; the cap on the output is kept
+    CHECK(vka_auto_rules(&(vka_auto_in){.driver_id = 7, .mesh_ext = 1, .vin_dyn_ext = 1, .prof_one_lane = 1, .prof_prepass_cut = 1, .prof_push_desc_off = 1}, r, 16) == 0, "other driver: no rule");   // PEANUTS: push_desc_qcom_old
     CHECK(vka_auto_rules(&(vka_auto_in){.driver_id = VKA_DRV_TURNIP}, r, 2) == 2, "at most max rules");
 
     // The line

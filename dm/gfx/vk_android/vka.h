@@ -222,6 +222,8 @@ void vka_qtrace(int kind, uint64_t q, uint64_t fence, uint64_t x, uint32_t a, ui
 int vka_qtrace_on(void);
 void vka_qtrace_dump(void);
 void vka_after(uint64_t fence, void (*fn)(void *), void *arg);   // deferred destruction: fn(arg) once fence is done
+#include "vka_retire.h"
+uint64_t vka_retire_fence(void);   // (vka_exec.c) the fence to retire an object at while the replay records: the recording submission's (vka_retire.h)
 int vka_thermal_status(void);   // cached 1 Hz AThermal_getCurrentThermalStatus (-1 if unavailable; vka_perf.c)
 float vka_thermal_headroom(void);   // cached 10 s AThermal_getThermalHeadroom(0) (NaN if unavailable; vka_perf.c)
 
@@ -826,6 +828,6 @@ void vka_fps_fg(int state, int mult);
 // and the output period for the window's frame rate (0 = frame generation off). Present thread only
 enum { VKA_FG_MAX = 3 };
 int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence, int format,
-                 double acq_s, double game_wait_s, vka_img **gen, double *hold, double *out_period);   // PEANUTS(upstream-candidate): acq_s, game_wait_s
+                 double acq_s, double game_wait_s, vka_img **gen, double *hold, double *out_period, uint64_t *wait_ns);   // PEANUTS(upstream-candidate): acq_s, game_wait_s, wait_ns
 uint64_t vka_refresh_ns(void);   // vka_present.c: the panel's refresh period in ns from display timing, 0 when not known (present thread)
 #include "vka_tf.h"   // PEANUTS: NVN transform feedback (vka_tf.c)

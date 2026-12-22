@@ -102,6 +102,7 @@ run: $(B)/t_language $(B)/t_motion $(B)/t_heap_size $(B)/t_touch $(B)/t_gesture 
 # PEANUTS: the pixel-input cover pairs (vka_ppcover.h)
 	$(B)/t_android_ppcover
 	$(B)/t_android_auto
+	$(B)/t_android_retire
 	$(B)/t_android_dgate
 	$(B)/t_android_presentpin   # PEANUTS(upstream-candidate): the present's pin only on a serial miss (vka_presentpin.h)
 	$(B)/t_android_imgdecl   # PEANUTS: the declared-format scan (vka_imgdecl.h)
@@ -638,6 +639,10 @@ $(B)/t_android_psogate: t_android_psogate.c $(VKA)/vka_psogate.h | $(B)
 # Automatic defaults by driver: the rules and the "[auto]" log line (vka_auto.h; vka_dev.c auto_log)
 $(B)/t_android_auto: t_android_auto.c $(VKA)/vka_auto.h $(VKA)/vka_psogate.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_auto.c
+# The fence an image or view retired during recording waits for: the recording submission's, not the one before (vka_retire.h)
+$(B)/t_android_retire: t_android_retire.c $(VKA)/vka_retire.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_retire.c
+run: $(B)/t_android_retire
 $(B)/t_android_dgate: t_android_dgate.c $(VKA)/vka_dgate.h $(VKA)/vka_dgates.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_dgate.c
 $(B)/t_android_presentpin: t_android_presentpin.c $(VKA)/vka_presentpin.h | $(B)

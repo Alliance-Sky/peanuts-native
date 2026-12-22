@@ -32,7 +32,7 @@ def rules():
     out = {}
     for m in re.finditer(r'VKA_AUTO_ADD\((.*?),\s*"(DM_VK_[A-Z0-9_]+)"', body):
         cond = m.group(1)
-        word = 'Turnip' if re.search(r'\bt\b', cond) else "Qualcomm" if re.search(r'\bq\b|qcom_old', cond) else None
+        word = 'Turnip' if re.search(r'\bt\b', cond) else "Qualcomm" if re.search(r'\bq\b|qcom_old', cond) else "Mali" if re.search(r'\bm\b', cond) else None
         out[m.group(2)] = word
     return out
 
