@@ -77,3 +77,12 @@
 - **Update/DLC picker hardening (`#3652` + `sky-perf`):**
   - `GameSheet.java`: Refused wrong-kind NSP/XCI files via `wrongKindMessage()` whenever `probe(f)` returns non-empty titles without a matching kind, selected the highest `s.version` among matching updates, wrapped `probe(f)` in `try/catch (RuntimeException)`, and added a `probingDlc` guard across `blocked()`, `startBuild()`, `quiet()`, and `REQ_DLC`.
 - **Verification:** `170/170` tests passing on `sky-perf` (`test_save_folder`, `test_folder_list`, `test_mod_play_gate`, `test_peanuts_tab`, `test_user_saves`, `test_compressed`, `test_file_choice`, `test_game_page`, `test_dlc_inputs`, `test_update_found`, `test_first_import`, `test_reimport`, `test_build_queue`, `test_builds_page`, `test_file_card_height`), `64/64` on `#3653`, and `91/91` on `#3652`; `pr_ready.py` and `check-publish.sh` clean.
+
+## 2026-12-22 — Pure-C GPU Perf Ports from `davdxpx/peanuts-native` `core-v2` (`51b431943`)
+- **Ported (4 files: `vka.h`, `vka_draw.c`, `vka_exec.c`, `vka_tex.c`; `+129/-17`):**
+  - `50ea1c90f` + `7e316f24f`: `ub_flush()` pre-copy WAR barrier elision (`g_ub_trk`, `UB_TRK_MAX=128`, ~2.1 KiB BSS) with 256/4096-flush adaptive auto-backoff (`DM_VK_UB_PREBAR_ELIDE`, default `1`), tracking placed UBO/SSBO/texel/vertex/index reads and marking `VKA_R_GMEM_MAP`, indirect/MDI, `vka_dispatch`, and `OP_COPY_T2B`.
+  - **Fix on port:** Added `atomic_store_explicit(&g_ub_trk_cb, cb, memory_order_release)` in `vka_draw_cb_switch()` (`vka_draw.c:1098`) so `vka_barrier_at()` continues resetting `g_ub_trk` after chunked-submission command-buffer splits (upstream `50ea1c90f` only stored `g_ub_trk_cb` in `vka_draw_sub_begin()`).
+  - `c9903086d` (partial): 4-way LRU `drv_memo` (`DM_WAYS=4`, `g_dm[8][3][4]`, +188.5 KiB BSS) and non-`vin_dyn` `vin_build_kept` caching (`k->vin_static`, `va`, `vb`).
+  - `a8ec8b13b` (partial): `vin_bind_kept` fast-path re-emitting `vkCmdSetVertexInputEXT` on `VB.vin_stale` when `VBC.ser == g_vi_ser`.
+- **Omitted after source audit:** `29f4a8a94` (Turnip `clear_rect` uses `VK_ATTACHMENT_LOAD_OP_LOAD` + `vkCmdClearAttachments`, risking unnecessary GMEM tile loads) and `E_UpdateBindSet` from `a8ec8b13b` (concurrent `vkAllocateDescriptorSets(pool)` + `vkUpdateDescriptorSets(dstSet)` risk on non-conformant mobile drivers).
+- **Verification:** Source- and diff-audited across all placed-buffer GPU readers/writers (`vka_draw.c`, `vka_exec.c`, `vka_tex.c`, `vka_tf.c`, `vka_rcgpu.c`); `git diff --check` and `check-publish` clean (pending Android NDK compile).
