@@ -288,6 +288,7 @@ vka_gmem_gen_t vka_gmem_gen(void);
 // PEANUTS end
 extern _Atomic uint32_t vka_seg_gen;   // vka_mem.c: bumped when a segment's buffer is destroyed (views over segment buffers are made again)
 void vka_mem_join_due(void);   // the replay thread at a submission's start: joins the parts of pools placed by parts that a range given to the GPU lies across (vka_mem.c)
+void vka_mem_sub_begin(void);   // PEANUTS: refresh per-submission memory switches (called in vka_rp_sub_begin)
 int vka_pool_bda(uint64_t addr, VkDeviceAddress *bda);   // the device address of a pool byte (the table the binding side reads)
 void *vka_mem_mapped(size_t n);   // no placed maps: a mapped allocation as a segment where the driver maps it (the selftest on an emulator)
 int vka_mem_chunks(uint64_t *lo, uint64_t *hi, uint64_t *bda, int max);   // the placed segments by address (guest range and device address); the count
@@ -492,6 +493,7 @@ void vka_barrier_stages_at(VkCommandBuffer cb, VkPipelineStageFlags src, VkAcces
 void vka_ub_trk_clear(VkCommandBuffer cb);   // PEANUTS: reset tracked GPU buffer reads on full barrier of the active command buffer
 void vka_ub_trk_mark_all(void);              // PEANUTS: mark unknown/global GPU memory access (dispatches, indirect, global memory)
 void vka_xp_ts(VkCommandBuffer cb, int site);   // DM_VK_XP_TS experiment (vka_tex.c)
+int vka_xp_ts_mask(void);   // PEANUTS: cached DM_VK_XP_TS bitmask (vka_tex.c)
 #define vka_barrier(cb) vka_barrier_at(cb, __FILE_NAME__, __LINE__)   // the site names the step that ends there in DM_VK_GPUPROF's report (vka_gprof.c)
 #define vka_barrier_stages(cb, s, sa, d, da) vka_barrier_stages_at(cb, s, sa, d, da, __FILE_NAME__, __LINE__)   // PEANUTS
 int vka_bar_scoped(void);   // PEANUTS: DM_VK_BAR_SCOPED (live, default 1); 0: every vka_barrier_stages is a full barrier again and vka_gbar.c classifies barriers as before #505/#562

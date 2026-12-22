@@ -148,9 +148,11 @@ uint64_t vka_n_sbar;   // PEANUTS: stage-scoped barriers recorded (vka_exec.c re
 // DM_VK_XP_TS=mask (experiment, live): a bottom-of-pipe timestamp (Turnip: a wait for idle) at chosen sites, to find which one the Turnip LRZ hang needs
 // (peanuts-docs/reference/rendering.md "Turnip hangs in the first 3D frame of a cold run"): 1 after a pass end's barrier, 2 at an upload batch's end, 4 before a depth pass begins,
 // 8 after every other full barrier
+static _Atomic int g_xp_ts = 0, g_bar_scoped = 1;   // PEANUTS: DM_VK_XP_TS and DM_VK_BAR_SCOPED cached per submission (relaxed for cross-thread barrier callers)
+int vka_xp_ts_mask(void) { return atomic_load_explicit(&g_xp_ts, memory_order_relaxed); }
 void vka_xp_ts(VkCommandBuffer cb, int site) {
     static PFN_vkCmdWriteTimestamp wr; static PFN_vkCmdResetQueryPool rs; static VkQueryPool qp; static int ok = -1; static _Atomic uint32_t qi;
-    if (!(VKA_ENV("DM_VK_XP_TS", 0) & site) || !cb) return;
+    if (!(atomic_load_explicit(&g_xp_ts, memory_order_relaxed) & site) || !cb) return;
     if (ok < 0) {
         ok = 0; wr = (PFN_vkCmdWriteTimestamp)vk.vkGetDeviceProcAddr(V.dev, "vkCmdWriteTimestamp"); rs = (PFN_vkCmdResetQueryPool)vk.vkGetDeviceProcAddr(V.dev, "vkCmdResetQueryPool");
         PFN_vkCreateQueryPool cr = (PFN_vkCreateQueryPool)vk.vkGetDeviceProcAddr(V.dev, "vkCreateQueryPool");
@@ -174,7 +176,7 @@ void vka_barrier_at(VkCommandBuffer cb, const char *file, int line) {
 // PEANUTS begin: stage-scoped memory barrier (avoids ALL_COMMANDS -> ALL_COMMANDS drain when src/dst are narrower)
 // DM_VK_BAR_SCOPED=0 (live): the full barrier instead, at every site (the pass end, clears outside a pass, the dispatch settle, inline uniform copies, transform
 // feedback copies), as before #505/#562; the two sites that had no barrier before (the copies' first barrier, transform feedback's) get a full one too
-int vka_bar_scoped(void) { return VKA_ENV("DM_VK_BAR_SCOPED", 1) != 0; }
+int vka_bar_scoped(void) { return atomic_load_explicit(&g_bar_scoped, memory_order_relaxed); }
 void vka_barrier_stages_at(VkCommandBuffer cb, VkPipelineStageFlags src, VkAccessFlags src_acc, VkPipelineStageFlags dst, VkAccessFlags dst_acc, const char *file, int line) {
     if (!vka_bar_scoped()) { vka_barrier_at(cb, file, line); return; }
     vka_n_sbar++;
@@ -4548,7 +4550,11 @@ int vka_tex_id_in_pass(int id) {
 typedef struct { int id; uint8_t dim; uint32_t ver, gen; vka_img *im; VkImageView v; VkFormat fmt; vksm_stamp stamp; } vmemo;   // PEANUTS: keep the view's resolved format with its handle
 static vmemo g_vm[8192];   // PEANUTS
 static int g_tex_memo = 1;   // PEANUTS: DM_VK_TEX_MEMO cached per submission (default 1 for startup selftest)
-void vka_tex_sub_begin(void) { g_tex_memo = VKA_ENV("DM_VK_TEX_MEMO", 1) != 0; }
+void vka_tex_sub_begin(void) {
+    g_tex_memo = VKA_ENV("DM_VK_TEX_MEMO", 1) != 0;
+    atomic_store_explicit(&g_xp_ts, VKA_ENV("DM_VK_XP_TS", 0), memory_order_relaxed);
+    atomic_store_explicit(&g_bar_scoped, VKA_ENV("DM_VK_BAR_SCOPED", 1) != 0, memory_order_relaxed);
+}
 static inline vmemo *vm_slot(int id, uint8_t dim) { return &g_vm[(((unsigned)id * 2654435761u) ^ ((unsigned)dim * 40503u)) & 8191]; }   // PEANUTS
 static inline int vm_hit(const vmemo *m, int id, uint8_t dim) {
     return m->id == id && m->dim == dim && g_tver && m->ver == atomic_load_explicit(&g_tver[id], memory_order_relaxed) && m->gen == atomic_load_explicit(&g_tgen, memory_order_relaxed) && vksm_stamp_valid(g_tmap_gen, m->stamp) && !in_fb(m->im);   // PEANUTS(upstream-candidate)
