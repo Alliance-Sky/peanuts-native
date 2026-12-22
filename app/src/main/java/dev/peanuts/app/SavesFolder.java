@@ -69,6 +69,17 @@ final class SavesFolder {
         return null;
     }
 
+    /**
+     * Why a picked games, builds or add-ons folder cannot be added while a saves folder is set, null when it can: it is the saves folder itself or inside it,
+     * so game or build files would sit inside the saves folder and be copied when a save is mounted.
+     */
+    static String refuseLibraryDir(String path, String kind, String saveDir) {
+        if (path == null || path.isEmpty() || saveDir == null || saveDir.isEmpty()) return null;
+        if (SaveStore.inside(new File(path), new File(saveDir)))
+            return "This " + kind + " folder overlaps with your saves folder (" + saveDir + "). Pick a separate folder, or change Settings › Library › Saves folder first.";
+        return null;
+    }
+
     /** Why a game's save folder cannot be used for this game: it overlaps with the game's own file or folder (which would be copied on every save mount). */
     static String gameOverlap(File saveDir, File game) {
         if (saveDir == null || game == null) return null;
@@ -94,15 +105,27 @@ final class SavesFolder {
 
     static boolean holdsGameFiles(File dir) {
         if (dir == null) return false;
-        if (new File(dir, "pack.tsv").isFile() || new File(dir, "pack/pack.tsv").isFile()) return true;
+        if (holdsTitleFiles(dir)) return true;
+        File[] list = dir.listFiles();
+        if (list == null) return false;
+        for (File entry : list) {
+            if (entry.isDirectory() && idOf(entry.getName()) != null && holdsTitleFiles(entry)) return true;
+        }
+        return false;
+    }
+
+    private static boolean holdsTitleFiles(File dir) {
+        if (new File(dir, "pack.tsv").isFile() || new File(dir, "pack/pack.tsv").isFile()
+                || new File(dir, "nsp-direct.tsv").isFile() || new File(dir, "direct/nsp-direct.tsv").isFile()
+                || new File(dir, "base/exefs/main").isFile()) return true;
         File[] list = dir.listFiles();
         if (list == null) return false;
         for (File entry : list) {
             if (entry.isFile() && isGameFile(entry.getName())) return true;
-            if (entry.isDirectory() && idOf(entry.getName()) != null) {
-                if (new File(entry, "pack/pack.tsv").isFile()) return true;
-                File[] inner = entry.listFiles();
-                if (inner != null) for (File c : inner) if (c.isFile() && isGameFile(c.getName())) return true;
+            if (entry.isDirectory()) {
+                String n = entry.getName();
+                if (n.endsWith("-work") && n.length() == 21 && idOf(n.substring(0, 16)) != null) return true;
+                if (n.startsWith("mod-") && new File(entry, "pack/pack.tsv").isFile()) return true;
             }
         }
         return false;

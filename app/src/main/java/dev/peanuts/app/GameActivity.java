@@ -527,15 +527,25 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     private File saveDir(File files, File game, String id) throws IOException {
         File priv = new File(files, "save/" + id);
         String chosen = Prefs.folder(this, "save_" + id);   // the user's pick (Folders…): used as it is, never migrated into or seeded (the launcher asked about copying)
+        String packExtra = getIntent().getStringExtra("pack");
+        File packDir = packExtra != null && !packExtra.isEmpty() ? new File(packExtra) : null;
         // the saves folder of Settings › Library, set but out of reach (no All files access, the folder gone, or this game's folder in it gone once it
         // played from there): never the app's older save, or a new empty one, in its place
         if (testSave == null && chosen == null) { String why = AppStorage.saveFolderProblem(this, id); if (why != null) throw new IOException(why + " " + DefaultSaves.NOT_STARTED); }
+        // Refuse overlapping default targets before defaultSave() can migrate old saves into a game or pack directory
+        if (testSave == null && chosen == null) {
+            File defTarget = AppStorage.save(this, id);
+            String overlap = SavesFolder.gameOverlap(defTarget, game);
+            if (overlap == null) overlap = SavesFolder.gameOverlap(defTarget, packDir);
+            if (overlap != null) throw new IOException(overlap + " " + DefaultSaves.NOT_STARTED);
+        }
         File dir = testSave != null ? new File(testSave) : chosen != null ? new File(chosen) : defaultSave(game, id);
         // A picked save folder that is gone is never made again here: that would start a new empty save in its place (the launcher asks: the app's save, or pick it again)
         if (testSave == null && chosen != null && !dir.isDirectory()) throw new IOException(GameFile.saveGoneText(dir.getName()));
-        // A save folder that overlaps with the game's own file or folder would copy the entire game into <save>.work on mount (hle_fs.c plat_clone_tree)
+        // A save folder that overlaps with the game's own file or pack folder would copy them into <save>.work on mount (hle_fs.c plat_clone_tree)
         if (testSave == null) {
             String overlap = SavesFolder.gameOverlap(dir, game);
+            if (overlap == null) overlap = SavesFolder.gameOverlap(dir, packDir);
             if (overlap != null) throw new IOException(overlap + " " + DefaultSaves.NOT_STARTED);
         }
         // The save's lock first (kept while the game runs), then a restore (Restore saves…) or swap stopped part way is finished (SaveStore's journal, the host's
@@ -1059,7 +1069,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             // its temp, logs and host are its own. So every start of it (the card's edition switch, a frontend, a shortcut) plays the same save
             String saveId = pack.application.isEmpty() ? id : pack.application;
             File save = dev.peanuts.build.ShaderCapture.save(this);   // a preparation boot never opens the player's save
-            if (save == null) { save = saveDir(files, game, saveId); String packOv = testSave == null ? SavesFolder.gameOverlap(save, packDir) : null; if (packOv != null) throw new IOException(packOv + " " + DefaultSaves.NOT_STARTED); beforeNewBuild(save, game, id, saveId, packDir); }   // beforeNewBuild (#514)
+            if (save == null) { save = saveDir(files, game, saveId); beforeNewBuild(save, game, id, saveId, packDir); }   // beforeNewBuild (#514)
             SaveGuard.start(this);   // the quick menu's Save guard watches the save from its lock on (the Peanuts tab; none for a preparation boot)
             File temp = mkdirs(new File(files, "temp/" + id)), root = mkdirs(new File(files, "root"));   // save is chosen above
             // The DLC links live in internal app storage: the external files folder is shared storage (FUSE), which refuses symbolic links (errno not yet confirmed on a phone; a refused link is now a [RED] line), so

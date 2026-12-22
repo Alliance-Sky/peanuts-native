@@ -186,6 +186,11 @@ public final class DefaultSaves {
         return SavesFolder.refuse(path, dev.peanuts.PeanutsPrefs.gameDirs(c), dev.peanuts.PeanutsPrefs.buildDirs(c), dev.peanuts.PeanutsPrefs.addonDirs(c));
     }
 
+    /** Whether a picked games/builds/add-ons folder overlaps with the configured saves folder */
+    public static String refuseLibraryDir(Context c, String path, String kind) {
+        return SavesFolder.refuseLibraryDir(path, kind, dev.peanuts.PeanutsPrefs.saveDir(c));
+    }
+
     /** The games whose default save the change concerns, by title ID with their names: the added games, the profiles' names for the others, and every
      *  game's folder in either place, less the games with a save folder of their own */
     private static Map<String, String> games(Activity a, String from, String to) {
