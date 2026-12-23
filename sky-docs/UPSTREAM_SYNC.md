@@ -2,7 +2,7 @@
 
 - **Branch:** `sky-perf`
 - **Base (`origin/main` / `igawa6` `0.2.2.1`):** `f96bf82a465bbf9f93af7d937a2ceaf6753ae175` (2026-12-17)
-- **Last synced:** 2026-12-22
+- **Last synced:** 2026-12-23
 
 ## Carried Patches on Top of Base
 | Commit / Source | Summary | Touched Paths | Status |
@@ -17,6 +17,8 @@
 | `90a172ab9` (`vka_draw` CPU fast paths) | Hoist `DM_VK_UB_STATS` out of `ubs_tick()`, add 7 KiB L1-resident `g_urc[128]` UBO run front-cache with lazy `g_bs_gmem_ok` (`DM_VK_GAR_MEMO`-gated) across `bind_sets()` + `memu_dispatch()`, and iterate active-stage bitmasks (`__builtin_ctz`, `g_wk.st_pool`) in `tex_masks()` and `make_images()` | `dm/gfx/vk_android/vka_draw.c`, `dm/gfx/vk_android/vka_memu_draw.inc` | Fork-only |
 | `6139db9bd` (pass-end barrier scope + TF batching) | Scope `vka_rp_end()` barrier to `R.nci \|\| R.nbc`, `R.df \|\| R.sf`, `R.swrite` (execution-only fallback on `src == 0`); batch consecutive TF captures (`NPEND=512`) and `s->ctl` writes (`NCTL=256`) behind `DM_VK_TF_BATCH` with `[g_tf_lo, g_tf_hi)` WAW/RAW hazard checks | `dm/gfx/vk_android/vka_tf.{h,c}`, `dm/gfx/vk_android/vka_draw.c`, `peanuts-docs/reference/env_switches.tsv`, `peanuts-docs/reference/advanced_settings.tsv` | Fork-only |
 | `7ef511da0` (`vk-replay` CPU caches & pure-state fast path) | 256-slot `g_rlshort` + split `l2_dyn[256]`/`l2_stat[64]` in `vka_pso.c`; 28-opcode `PURE_STATE_OP_MASK` fast path in `vka_exec.c`; cached `frame`/`fence` + relaxed memo loads + `memu_dispatch` `g_bs_frame`/`g_bs_fence` fix across `vka_tex.c`/`vka_draw.c`/`vka_memu_draw.inc`; 64-slot `g_src[64]` SSBO run front-cache in `ssbo_desc()` | `dm/gfx/vk_android/vka_pso.c`, `vka_exec.c`, `vka.h`, `vka_tex.c`, `vka_draw.c`, `vka_memu_draw.inc` | Fork-only |
+| `58a5d410c` (`tbuf_static` dynamic fast-out & cached `nvn_dirty_span`) | Early-return `VKTS_DYNAMIC` ranges in `tbuf_static()` and cache lazy `nvn_dirty_span()` handle on `vktb_static` | `dm/gfx/vk_android/vka_tbuf.h`, `dm/gfx/vk_android/vka_draw.c` | Fork-only |
+| `6b53a50cc` (elapsed `step_ticks_u32` 5-frame smoothing) | Smooth `step_ticks_u32` (`ticks_max > 1`) elapsed frame intervals through a dedicated 5-frame `fpw_step_filter` with `> 0.25 s` / `< 0.001 s` pause/load reset, leaving `:1`, `time_ratio_f32`, `elapsed_fps_f32`, and `time_step_pair_f32` untouched | `dm/host/hle_fpslock.c` | Fork-only |
 | `sky-docs/` init | Branch tracking, audit log, and release notes | `sky-docs/*` | Fork-only |
 
 ## Sync Procedure (with `igawa6/peanuts-native`)
