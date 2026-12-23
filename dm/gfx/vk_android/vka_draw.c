@@ -2721,7 +2721,7 @@ static void rs_fetch_fix(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) 
                 if ((i && r[i - 1].binding == r[i].binding) || (i + 1 < n && r[i + 1].binding == r[i].binding)) continue;
                 uint8_t sl = vkrs_fb_slot(&s->rs_fb, r[i].binding);
                 if (!sl) continue;
-                vka_img *im = vka_tex_id_img(r[i].tid, g_cb); if (!im) continue;
+                vka_img *im = vka_tex_id_img_rec(r[i].tid, r[i].dim, g_cb); if (!im) continue;
                 if (im->rsc) {
                     ns++;
                     int dup = 0;
@@ -2741,7 +2741,7 @@ static void rs_fetch_fix(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) 
                 if (r[i].what != VKA_R_TEX || !r[i].tid || (r[i].dim & (DMSH_VK_DIM_MASK | DMSH_VK_DIM_ARRAY | DMSH_VK_DIM_MS)) != 1) continue;   // (SPIR-V Dim 2D)
                 if ((i && r[i - 1].binding == r[i].binding) || (i + 1 < n && r[i + 1].binding == r[i].binding)) continue;                       // an array of textures: read without the helper
                 if (!vkrs_fb_has(&s->rs_fb, r[i].binding)) continue;                                                                                // only sampled by normalized coordinates: right at any scale (#703)
-                vka_img *im = vka_tex_id_img(r[i].tid, g_cb); if (!im) continue;
+                vka_img *im = vka_tex_id_img_rec(r[i].tid, r[i].dim, g_cb); if (!im) continue;
                 if (pass && im->rsc) { vka_rs_st.ctx_key = s->key; if (!vka_tex_rs_down(im, g_cb, RS_WHY_FETCH_MIX)) vka_rs_st.skip++; vka_rs_st.ctx_key = 0; }
                 if (im->rsc) { ns++; if (w && (w != im->w || h != im->h)) same = 0; w = im->w; h = im->h; } else nu++;
             }
@@ -2765,7 +2765,7 @@ static void rs_fetch_refresh(vka_shader *const sh[VKA_NSTAGE], const vka_dstate 
                 if ((i && r[i - 1].binding == r[i].binding) || (i + 1 < n && r[i + 1].binding == r[i].binding)) continue;
                 uint8_t sl = vkrs_fb_slot(&s->rs_fb, r[i].binding);
                 if (!sl) continue;
-                vka_img *im = vka_tex_id_img(r[i].tid, g_cb); if (!im || !im->rsc) continue;
+                vka_img *im = vka_tex_id_img_rec(r[i].tid, r[i].dim, g_cb); if (!im || !im->rsc) continue;
                 int dup = 0;
                 for (uint8_t k = 0; k < nsl; k++) if (g_rsx[st].slot[k] == sl) { dup = 1; break; }
                 if (!dup && nsl < VKRS_FB_MAX) { g_rsx[st].slot[nsl] = sl; g_rsx[st].sw[nsl] = im->w; g_rsx[st].sh[nsl] = im->h; nsl++; }
@@ -2777,7 +2777,7 @@ static void rs_fetch_refresh(vka_shader *const sh[VKA_NSTAGE], const vka_dstate 
                 if (r[i].what != VKA_R_TEX || !r[i].tid || (r[i].dim & (DMSH_VK_DIM_MASK | DMSH_VK_DIM_ARRAY | DMSH_VK_DIM_MS)) != 1) continue;
                 if ((i && r[i - 1].binding == r[i].binding) || (i + 1 < n && r[i + 1].binding == r[i].binding)) continue;
                 if (!vkrs_fb_has(&s->rs_fb, r[i].binding)) continue;
-                vka_img *im = vka_tex_id_img(r[i].tid, g_cb); if (!im) continue;
+                vka_img *im = vka_tex_id_img_rec(r[i].tid, r[i].dim, g_cb); if (!im) continue;
                 if (im->rsc) { ns++; if (w && (w != im->w || h != im->h)) same = 0; w = im->w; h = im->h; } else nu++;
             }
             if (ns && !nu) { g_rsx[st].mode = 1; if (same) { g_rsx[st].w = w; g_rsx[st].h = h; } }

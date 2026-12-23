@@ -4568,6 +4568,15 @@ int vka_tex_id_in_pass_rec(int id, uint8_t dim) {
     }
     return vka_tex_id_in_pass(id);
 }
+// PEANUTS: recording-thread lock-free vka_tex_id_img via g_vm (falls back to vka_tex_id_img on miss or DM_VK_TEX_MEMO=0)
+vka_img *vka_tex_id_img_rec(int id, uint8_t dim, VkCommandBuffer cb) {
+    if (id > 0 && id < (1 << 20) && g_tex_memo) {
+        const vmemo *m = vm_slot(id, dim);
+        if (m->id == id && m->dim == dim && g_tver && m->ver == atomic_load_explicit(&g_tver[id], memory_order_relaxed) && m->gen == atomic_load_explicit(&g_tgen, memory_order_relaxed) && vksm_stamp_valid(g_tmap_gen, m->stamp) && m->im)
+            return m->im;
+    }
+    return vka_tex_id_img(id, cb);
+}
 // vka_tex_id_view for the recording thread (one thread at a time: the replay worker, or the submitting thread inline), with the memo; storage images take the full path
 static VkImageView tex_id_view_rec_ff(int id, VkCommandBuffer cb, uint8_t dim, int storage, VkFormat *actual, uint64_t frame, uint64_t fence, int have_ff) {   // PEANUTS: these views are always in GENERAL
     if (storage || id <= 0 || id >= (1 << 20) || !g_tex_memo) return id_view(id, cb, dim, storage, NULL, VK_FORMAT_UNDEFINED, actual, NULL);   // PEANUTS(upstream-candidate)
