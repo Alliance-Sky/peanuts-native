@@ -264,34 +264,53 @@ static int g_img_retype = 1, g_img_float = 2, g_ndsr = 4, g_skip_ndve = 1, g_dis
 enum { UB_TRK_MAX = 128 };
 static struct {
     struct { uint64_t lo, hi; } e[UB_TRK_MAX];
-    int n, overflow;
+    int n, last, overflow;
     uint64_t lo, hi, elided;
     uint32_t win_flushes, win_elided, backoff;
 } g_ub_trk;
 static _Atomic(VkCommandBuffer) g_ub_trk_cb;
 static int g_ub_prebar_elide = 1;
 static void ub_trk_reset_local(void) {
-    g_ub_trk.n = 0; g_ub_trk.overflow = (g_ub_prebar_elide == 1 && g_ub_trk.backoff > 0u) ? 1 : 0; g_ub_trk.lo = UINT64_MAX; g_ub_trk.hi = 0;
+    g_ub_trk.n = 0; g_ub_trk.last = 0;
+    g_ub_trk.overflow = (g_ub_prebar_elide <= 0 || !vka_bar_scoped() || (g_ub_prebar_elide == 1 && g_ub_trk.backoff > 0u)) ? 1 : 0;
+    g_ub_trk.lo = UINT64_MAX; g_ub_trk.hi = 0;
 }
 void vka_ub_trk_clear(VkCommandBuffer cb) {
     if (cb && cb == atomic_load_explicit(&g_ub_trk_cb, memory_order_acquire)) ub_trk_reset_local();
 }
 void vka_ub_trk_mark_all(void) { g_ub_trk.overflow = 1; }
 static void ub_trk_add(uint64_t addr, uint64_t size) {
-    if (!size) { g_ub_trk.overflow = 1; return; }
     if (g_ub_trk.overflow) return;
+    if (!size) { g_ub_trk.overflow = 1; return; }
     uint64_t hi = size <= UINT64_MAX - addr ? addr + size : UINT64_MAX;
-    if (addr < g_ub_trk.lo) g_ub_trk.lo = addr;
-    if (hi > g_ub_trk.hi) g_ub_trk.hi = hi;
-    for (int i = 0; i < g_ub_trk.n; i++) {
-        if (g_ub_trk.e[i].lo <= hi && addr <= g_ub_trk.e[i].hi) {
-            if (addr < g_ub_trk.e[i].lo) g_ub_trk.e[i].lo = addr;
-            if (hi > g_ub_trk.e[i].hi) g_ub_trk.e[i].hi = hi;
+    int n = g_ub_trk.n;
+    if (n > 0) {
+        int l = g_ub_trk.last;
+        if (g_ub_trk.e[l].lo <= addr && hi <= g_ub_trk.e[l].hi) return;
+        if (hi < g_ub_trk.lo || addr > g_ub_trk.hi) {
+            if (n >= UB_TRK_MAX) { g_ub_trk.overflow = 1; return; }
+            if (addr < g_ub_trk.lo) g_ub_trk.lo = addr;
+            if (hi > g_ub_trk.hi) g_ub_trk.hi = hi;
+            g_ub_trk.last = n;
+            g_ub_trk.e[n] = (typeof(g_ub_trk.e[0])){addr, hi};
+            g_ub_trk.n = n + 1;
             return;
         }
     }
-    if (g_ub_trk.n >= UB_TRK_MAX) { g_ub_trk.overflow = 1; return; }
-    g_ub_trk.e[g_ub_trk.n++] = (typeof(g_ub_trk.e[0])){addr, hi};
+    if (addr < g_ub_trk.lo) g_ub_trk.lo = addr;
+    if (hi > g_ub_trk.hi) g_ub_trk.hi = hi;
+    for (int i = 0; i < n; i++) {
+        if (g_ub_trk.e[i].lo <= hi && addr <= g_ub_trk.e[i].hi) {
+            if (addr < g_ub_trk.e[i].lo) g_ub_trk.e[i].lo = addr;
+            if (hi > g_ub_trk.e[i].hi) g_ub_trk.e[i].hi = hi;
+            g_ub_trk.last = i;
+            return;
+        }
+    }
+    if (n >= UB_TRK_MAX) { g_ub_trk.overflow = 1; return; }
+    g_ub_trk.last = n;
+    g_ub_trk.e[n] = (typeof(g_ub_trk.e[0])){addr, hi};
+    g_ub_trk.n = n + 1;
 }
 static int ub_trk_overlaps_q(const vka_ub_q *q) {
     if (g_ub_trk.overflow) return 1;
