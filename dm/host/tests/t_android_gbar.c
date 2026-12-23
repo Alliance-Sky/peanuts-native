@@ -136,6 +136,26 @@ int main(void) {
         fresh(); cmd(VKGB_C_DISPATCH, &ind); vkgb_game(&g, 0, 1, &s);
         CHECK(cmd(vkgb_host_bar(CS, ALL, VKGB_ACC_SHADER_WRITE, RW, 0, 0) == VKGB_H_FULL ? VKGB_C_FULL : VKGB_C_WORK, &ind) == VKGB_B_SETTLE && s.settled == 1 && g.since == VKGB_OTHER,
               "DM_VK_BAR_SCOPED=0: the settle before COMPUTE->ALL, then other work");
+        // vkgb_host_fold: fold ALL_COMMANDS(MEM_WRITE) -> non-HOST when pend or cov is active, never when idle/scoped=0/HOST/BY_REGION/others/nm!=1
+        const uint32_t HOST = VKGB_STAGE_HOST, MW = VKGB_ACC_MEM_WRITE;
+        fresh(); cmd(VKGB_C_DISPATCH, &ind);
+        CHECK(!vkgb_host_fold(&g, ALL, XFER, 0, MW, 1, 0, 1), "no fold when neither pend nor cov is set");
+        vkgb_game(&g, 0, 1, &s);
+        CHECK(vkgb_host_fold(&g, ALL, XFER, 0, MW, 1, 0, 1), "fold pending into ALL->XFER");
+        CHECK(vkgb_host_fold(&g, ALL, XFER, 0, MW | VKGB_ACC_MEM_READ, 1, 0, 1), "fold pending into ub_flush ALL(RW)->XFER");
+        CHECK(vkgb_host_fold(&g, ALL, ALL, 0, MW, 1, 0, 1), "fold pending into ALL->ALL with narrow dstAccessMask");
+        CHECK(!vkgb_host_fold(&g, ALL, XFER, 0, MW, 1, 0, 0), "no fold when DM_VK_BAR_SCOPED=0");
+        CHECK(!vkgb_host_fold(&g, ALL, HOST, 0, MW, 1, 0, 1), "no fold on HOST_BIT barrier");
+        CHECK(!vkgb_host_fold(&g, ALL, XFER | HOST, 0, MW, 1, 0, 1), "no fold when dst includes HOST_BIT");
+        CHECK(!vkgb_host_fold(&g, ALL, XFER, 1, MW, 1, 0, 1), "no fold when dependencyFlags != 0");
+        CHECK(!vkgb_host_fold(&g, ALL, XFER, 0, MW, 1, 1, 1), "no fold with buffer/image barriers");
+        CHECK(!vkgb_host_fold(&g, ALL, XFER, 0, MW, 2, 0, 1), "no fold when nm != 1");
+        CHECK(!vkgb_host_fold(&g, XFER, XFER, 0, MW, 1, 0, 1), "no fold when src != ALL_COMMANDS");
+        CHECK(!vkgb_host_fold(&g, ALL, XFER, 0, VKGB_ACC_SHADER_WRITE, 1, 0, 1), "no fold without MEMORY_WRITE");
+        CHECK(cmd(VKGB_C_FULL, &ind) == VKGB_B_NONE && s.settled == 0 && s.owed == 0 && g.since == VKGB_NONE && !g.pend && !g.cov, "fold clears pend cleanly without double settle");
+        cmd(VKGB_C_DISPATCH, &ind); vkgb_game(&g, 0, 1, &s); cmd(VKGB_C_DISPATCH, &ind);
+        CHECK(g.cov && !g.pend && vkgb_host_fold(&g, ALL, XFER, 0, MW, 1, 0, 1), "fold owed barrier into ALL->XFER");
+        CHECK(cmd(VKGB_C_FULL, &ind) == VKGB_B_NONE && s.owed == 0 && g.since == VKGB_NONE && !g.cov, "fold clears owed cleanly without double settle");
     }
     // PEANUTS end
 
