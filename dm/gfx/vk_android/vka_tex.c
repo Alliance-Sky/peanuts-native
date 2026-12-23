@@ -2245,7 +2245,7 @@ static void bc_sync_flush_locked(VkCommandBuffer cb, const int *ids, int nids, v
         }
         unref_locked(src);   // copied, or its alias is gone
     }
-    if (any_bc) vka_barrier(cb);
+    if (any_bc) vka_barrier_stages(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
     g_nbc_sync = nk;
 }
 int vka_tex_bc_sync_reads_pending(const int *ids, int n, vka_img *const *keep, int nkeep) {
@@ -5539,7 +5539,7 @@ int vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image re
     }
     g_nredo = 0;
     int any_rw = 0;
-    if (n_up && g_nreg_writes) { vka_barrier(cb); need_bar = 0; }   // the whole-image uploads above before the region copies below, which may write the same texels
+    if (n_up && g_nreg_writes) vka_barrier_stages(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);   // whole-image uploads before region copies (keep need_bar set if all region writes skip)
     rw_reset(); int rw_since = 0;   // PEANUTS: copies since the last barrier (rw_overlaps)
     for (int i = 0; i < g_nreg_writes; i++) {
         tex_region_write_t *w = &g_reg_writes[i];
@@ -5549,7 +5549,7 @@ int vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image re
         if (!im->gpu_owned && !img_pool_dead(im) && !im->rsc) {   // PEANUTS: rsc (a region in the texture's pixels: never into a scaled image, which the GPU owns anyway)
             vka_span s;
             if (vka_scratch(w->size, 16, &s)) {
-                if (rw_overlaps(w, rw_since)) { vka_barrier(cb); rw_reset(); rw_since = i; }   // PEANUTS: only copies since the last barrier, small ones by texel (rw_overlaps)
+                if (rw_overlaps(w, rw_since)) { vka_barrier_stages(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT); rw_reset(); rw_since = i; }   // PEANUTS: only copies since the last barrier, small ones by texel (rw_overlaps)
                 memcpy(s.ptr, w->data, w->size);
                 VkBufferImageCopy c = {
                     .bufferOffset = s.off,
@@ -5579,7 +5579,7 @@ int vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image re
         unref_locked(im);
     }
     g_nreg_writes = 0;
-    if (any_rw) { vka_barrier(cb); need_bar = 0; }
+    if (any_rw) { vka_barrier_stages(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT); need_bar = 0; }
     // GPU writes whose submission is done: the images over them that did not get their bytes are uploaded again (see gw_t above)
     gml_poll();
     if (vka_nan_on()) watch_scan(cb);
