@@ -255,6 +255,16 @@ int main(int argc, char **argv) {
         g_th_hr = 0.80f;
         feed_frames(1901, 3800, 19.0, 15.0, 19.0, &fl);
         assert(fl == 0);
+    } else if (!strcmp(sc, "thermal_release_keeps_p90_telemetry")) {
+        // 21. Thermal release still records span p90 telemetry once >= 20 spans are available (never reports 0.0 ms).
+        g_th_status = 3;
+        g_th_hr = 0.98f;
+        feed_frames(1, 60, 19.0, 15.0, 19.0, &fl);
+        assert(fl == 0);
+        assert(g_floor_frames[0] == 60);
+        assert(g_p90_n > 0);
+        double avg_p90 = g_p90_sum / (double)g_p90_n;
+        assert(avg_p90 > 18.5 && avg_p90 < 19.5);
     } else {
         return 2;
     }
@@ -283,6 +293,7 @@ int main(int argc, char **argv) {
             'non_host_stepped_unchanged',
             'thermal_headroom_release_hysteresis',
             'thermal_headroom_cooldown_recovery',
+            'thermal_release_keeps_p90_telemetry',
         ]
         with tempfile.TemporaryDirectory() as td:
             src, exe = Path(td) / 'floor_auto.c', Path(td) / 'floor_auto'

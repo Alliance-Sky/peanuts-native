@@ -1297,12 +1297,6 @@ static int floor_auto(int top, uint64_t f) {
     int ts = vka_thermal_status(); float hr = vka_thermal_headroom();
     if (ts >= 3 || hr >= th_hi) { th_rel = 1; th_hot_f = f; }
     else if (th_rel && ts < 3 && (!(hr >= th_lo) || (th_cool && f >= th_hot_f && f - th_hot_f >= th_cool))) th_rel = 0;
-    if (th_rel) {
-        cur = 0; lowered_f = 0; gpu_tight = 0;
-        if (cur != was) { changed_f = f; if (VKA_ENV("DM_VK_GPU_FLOOR_LOG", 0)) VLOG("GPU clock floor %d -> 0 %%: frame %llu, thermal (status %d, headroom %.2f)", was, (unsigned long long)f, ts, hr); }
-        g_floor_frames[0]++;
-        return 0;
-    }
     double per = vka_floor_period_ns() / 1e6;
     static double prev_per; static uint64_t cap_f; static uint32_t cap_pn;
     if (prev_per > 0 && (per > prev_per ? per - prev_per : prev_per - per) > prev_per * 0.05) {
@@ -1315,12 +1309,22 @@ static int floor_auto(int top, uint64_t f) {
         unsigned k = g % FSPAN;
         if (atomic_load(&g_fspan_f[k]) == g && atomic_load(&g_fspan[k])) {
             v[n++] = atomic_load(&g_fspan[k]);
-            double gm = mtl_gpu_ms(g); if (gm > 0 && ng < 30) gv[ng++] = (uint64_t)(gm * 1e6);   // PEANUTS
+            if (!th_rel) { double gm = mtl_gpu_ms(g); if (gm > 0 && ng < 30) gv[ng++] = (uint64_t)(gm * 1e6); }   // PEANUTS
         }
     }
+    double p90 = 0.0;
+    if (n >= 20) {
+        qsort(v, n, sizeof *v, cmp_u64);
+        p90 = v[n * 9 / 10] / 1e6;
+    }
+    if (th_rel) {
+        cur = 0; lowered_f = 0; gpu_tight = 0;
+        if (cur != was) { changed_f = f; if (VKA_ENV("DM_VK_GPU_FLOOR_LOG", 0)) VLOG("GPU clock floor %d -> 0 %%: frame %llu, thermal (status %d, headroom %.2f)", was, (unsigned long long)f, ts, hr); }
+        if (n >= 20) { g_p90_sum += p90; g_p90_n++; }
+        g_floor_frames[0]++;
+        return 0;
+    }
     if (n < 20) return cur;
-    qsort(v, n, sizeof *v, cmp_u64);
-    double p90 = v[n * 9 / 10] / 1e6;
     // PEANUTS: GPU busy p90 and outlier-resistant 30-frame mean present interval for host-DCVS floor_auto
     int has_gpu = ng >= 20; double gp90 = 0; if (has_gpu) { qsort(gv, ng, sizeof *gv, cmp_u64); gp90 = gv[ng * 9 / 10] / 1e6; }
     uint64_t pv[30]; int np = 0;
