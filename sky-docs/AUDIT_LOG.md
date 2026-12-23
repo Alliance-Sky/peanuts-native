@@ -167,3 +167,7 @@
 - **Scope (caught during pre-push re-audit of `3359929cf` across `vka_draw.c`, `vka_tex.c`, `vka_resscale.inc`, `vka_resscale.h`, `vka_shader.c`, and Ryujinx SPIR-V codegen):**
   - `dm/gfx/vk_android/vka_draw.c` (`vka_dispatch`, `rs_fetch_refresh`): Moved scaled storage-image demotion (`RS_WHY_STORAGE`) and `rs_fetch_fix()` to `ndsr_net:` (after `img_retype()` and NDSR stand-in, right before `bind_sets()`), and replaced `vka_tex_id_view()` with side-effect-free `vka_tex_rs_down(im, g_cb, RS_WHY_STORAGE)`. Fixes pre-`img_retype` float `r->dim` class-twin format learning/writes on integer storage images, prevents premature `img_written_core_locked()` on skipped dispatches, preserves `RS_WHY_STANDIN` attribution on NDSR outputs, and avoids redundant `rs_fetch_fix()`/`ndsr_rs_down` refresh work.
 - **Verification:** `t_android_resscale` passed (`-O2 -Wall -Wextra`), `peanuts/scripts/check-publish.sh origin/sky-perf` and `git diff --check` clean; zero `peanuts-docs/` diff.
+
+## 2026-12-23 — Gate   Storage Lookup on  (`2bda8fb1c`, `vka_draw.c`)
+- **Scope:** Added `vka_tex_id_storage_pending(r->tid)` before `vka_tex_id_img(r->tid, g_cb)` in `vka_dispatch()` `ndsr_net:` so brand-new storage images are not created without `NVN_TEXTURE_FLAGS_IMAGE` (avoiding an immediate `img_storage_upgrade()` remake in `bind_sets()`) and steady-state 1x storage images skip `treg_dead()`/`vka_tex_get()`.
+- **Verification:** `t_android_resscale` passed (`-O2 -Wall -Wextra`), `peanuts/scripts/check-publish.sh` and `git diff --check` clean; zero `peanuts-docs/` diff.
