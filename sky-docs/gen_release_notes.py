@@ -19,6 +19,26 @@ SUBSYSTEM_RULES = [
         "**In-app updater:** Fixed issues with checking for or installing updates inside the app.",
     ),
     (
+        "vka_draw.c",
+        "**Draw-path performance:** Reduced CPU replay overhead across descriptor binding, UBO/SSBO lookups, and draw-state tracking.",
+        "**Draw-path stability:** Fixed draw-state, descriptor binding, or resolution-scale ordering issues in the Vulkan replay.",
+    ),
+    (
+        "vka_resscale",
+        "**Resolution scaling:** Improved resolution-scaled texture fetch tracking so mixed-scale scenes stay crisp.",
+        "**Resolution scaling:** Fixed resolution-scale texture fetch and storage-image edge cases.",
+    ),
+    (
+        "vka_gbar",
+        "**GPU barrier optimization:** Reduced redundant full-GPU pipeline stalls by folding and scoping compute/transfer barriers.",
+        "**GPU synchronization:** Fixed GPU pipeline barrier ordering and synchronization edge cases.",
+    ),
+    (
+        "vka_tf",
+        "**Transform feedback:** Batched consecutive transform feedback captures and control writes to avoid extra render-pass splits.",
+        "**Transform feedback:** Fixed transform feedback capture hazard tracking and synchronization issues.",
+    ),
+    (
         "vka_exec.c",
         "**Frame pacing & rendering:** Improved graphics command batching and replay performance.",
         "**Frame pacing & stutter fix:** Fixed rendering batch/barrier issues that could cause FPS drops or GPU spikes.",
@@ -67,6 +87,11 @@ SUBSYSTEM_RULES = [
         "vka_framegen.c",
         "**Frame generation:** Improved frame-generation smoothness and memory handling.",
         "**Frame generation:** Fixed frame-generation stability issues.",
+    ),
+    (
+        "hle_fpslock",
+        "**Frame-rate pacing:** Improved elapsed-tick smoothing and frame-limiter pacing for steadier motion during slowdowns.",
+        "**Frame-rate pacing:** Fixed frame-limiter and cutscene interval pacing issues.",
     ),
     (
         "hle_audio",
