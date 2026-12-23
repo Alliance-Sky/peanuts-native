@@ -2894,7 +2894,7 @@ static uint8_t draw_img_alias_colors(vka_shader *const sh[VKA_NSTAGE], const vka
         const vka_res *r = g_wk.r[st];
         for (int j = 0; j < g_wk.n[st]; j++) {
             if (r[j].what != VKA_R_IMG || !(r[j].flags & (DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC)) || r[j].tid <= 0) continue;
-            vka_img *wi = vka_tex_id_img(r[j].tid, g_cb);
+            vka_img *wi = vka_tex_id_img_rec(r[j].tid, r[j].dim, g_cb);
             if (!wi) continue;
             for (int i = 0; i < n && i < 8; i++) if (catt[i] == wi) m |= (uint8_t)(1u << i);
         }
@@ -4829,7 +4829,7 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
         int tin = 0, tout = 0;
         for (int i = 0; i < g_wk.n[5]; i++) { const vka_res *r = &g_wk.r[5][i];
           if (r->desc == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER && r->tid) tin = r->tid; else if (r->desc == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE && r->tid) tout = r->tid; }
-        vka_img *a = tin ? vka_tex_id_img(tin, g_cb) : NULL, *b = tout ? vka_tex_id_img(tout, g_cb) : NULL;
+        vka_img *a = tin ? vka_tex_id_img_rec(tin, 1, g_cb) : NULL, *b = tout ? vka_tex_id_img_rec(tout, 1, g_cb) : NULL;
         if (vka_rs_on()) { if (a && a->rsc && !vka_tex_rs_down(a, g_cb, RS_WHY_STANDIN)) vka_rs_st.skip++; if (b && b->rsc && !vka_tex_rs_down(b, g_cb, RS_WHY_STANDIN)) vka_rs_st.skip++; }   // PEANUTS: DM_RES_SCALE: an upscaler's input and output at the sizes it was made for
         // The textures' own formats, not their images': an image is shared by the textures of one memory and shape and made in the first one's format (Ocarina of Time's
         // RGB9E5 input lives in a B10G11R11 image, so judged by the image it read as the colour: washed out, over-bright)
@@ -4874,7 +4874,7 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
             for (int i = 0; i < g_wk.n[5]; i++) {
                 const vka_res *r = &g_wk.r[5][i];
                 if (r->what == VKA_R_IMG && r->tid && r->desc == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE && vka_tex_id_storage_pending(r->tid)) {
-                    vka_img *im = vka_tex_id_img(r->tid, g_cb);
+                    vka_img *im = vka_tex_id_img_rec(r->tid, r->dim, g_cb);
                     if (im && im->rsc && !vka_tex_rs_down(im, g_cb, RS_WHY_STORAGE)) vka_rs_st.skip++;
                 }
             }
