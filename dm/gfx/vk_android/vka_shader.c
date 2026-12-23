@@ -758,12 +758,18 @@ static VkShaderModule spv_module_raw(const vka_shlib *L, const dmsh_vk_entry *e,
     if (variant == VKA_MOD_TERRAIN_NORMAL && !terrain_normal_centroid(&w, &nb)) { // PEANUTS (PR #164)
         free(w); *why = "terrain normal centroid variant could not be made"; return VK_NULL_HANDLE;
     }
+    if (variant == DMSH_VK_MOD_DUAL && (!m || m->variant != DMSH_VK_MOD_DUAL)) { // PEANUTS: runtime MOD_DUAL fallback when absent from shader library
+        size_t dn = 0; uint32_t *d = vka_spv_dual_source(w, nb / 4, &dn, err, errn);
+        free(w);
+        if (!d) { *why = err[0] ? err : "dual-source rewrite refused"; return VK_NULL_HANDLE; }
+        w = d; nb = dn * 4;
+    }
     if (fcomp && vka_spv_fout_comps(w, nb / 4, fcomp)) memset(fcomp, 0xf, 8);   // a pixel shader's output components (the colour write mask: vka_draw.c)
     prep_words(e, key, &w, &nb);
     VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = nb, .pCode = w};
     VkShaderModule mod = VK_NULL_HANDLE; VkResult r = vk.vkCreateShaderModule(V.dev, &ci, NULL, &mod);
     free(w);
-    if (r) { snprintf(err, errn, "vkCreateShaderModule %d (variant %u of %016llx)", r, m->variant, (unsigned long long)key); *why = err; return VK_NULL_HANDLE; }
+    if (r) { snprintf(err, errn, "vkCreateShaderModule %d (variant %d of %016llx)", r, variant, (unsigned long long)key); *why = err; return VK_NULL_HANDLE; }
     return mod;
 }
 // PEANUTS (PR #164): spv_module takes the variant itself now (above), so the one-line wrapper over spv_module_ is gone
@@ -803,7 +809,7 @@ vka_shader *vka_shader_remap(vka_shader *s, uint64_t map) {
     free(o);
     if (mod && (v = calloc(1, sizeof *v))) {
         *v = *s; memset(v->mods, 0, sizeof v->mods); v->mods[DMSH_VK_MOD_BASE] = mod;
-        v->vin = v->fout = NULL; v->img = NULL; v->tex = NULL; v->gslink = NULL; v->gs_claim = VK_NULL_HANDLE; v->inst_bind = 0; v->fs_in_locs = 0; v->fs_in_state = 0;
+        v->vin = v->fout = NULL; v->img = NULL; v->tex = NULL; v->gslink = NULL; v->gs_claim = VK_NULL_HANDLE; v->inst_bind = 0; v->fs_in_locs = 0; v->fs_in_state = 0; v->dual_state = 0;
         v->key = s->key ^ 0x52454d41505f5053ull ^ map * 0x9E3779B97F4A7C15ull;   // ("REMAP_PS"): no library key
         VLOG("pixel shader %016llx for another mesh module: inputs at locations %#x moved, at %#x made (0, 0, 0, 1) (map %016llx)", (unsigned long long)s->key, mv, cs, (unsigned long long)map);
     } else {
@@ -815,19 +821,46 @@ vka_shader *vka_shader_remap(vka_shader *s, uint64_t map) {
     return v;
 }
 VkShaderModule vka_shader_module(vka_shader *s, int variant) {
-    if (variant < 0 || variant > VKA_MOD_TERRAIN_NORMAL) return VK_NULL_HANDLE; // PEANUTS (PR #164)
+    if (!s || !s->lib || !s->e || variant < 0 || variant > VKA_MOD_TERRAIN_NORMAL) return VK_NULL_HANDLE; // PEANUTS (PR #164)
     { VkShaderModule have = __atomic_load_n(&s->mods[variant], __ATOMIC_ACQUIRE); if (have) return have; }
     const dmsh_vk_module *m = vka_shlib_module(s->lib, s->e, variant == VKA_MOD_TERRAIN_NORMAL ? DMSH_VK_MOD_UINT_MIXED : variant); // PEANUTS (PR #164)
+    int synth_dual = 0;
+    if (!m && variant == DMSH_VK_MOD_DUAL) {
+        if (__atomic_load_n(&s->dual_state, __ATOMIC_ACQUIRE) < 0) return VK_NULL_HANDLE;
+        m = vka_shlib_module(s->lib, s->e, DMSH_VK_MOD_BASE);
+        synth_dual = m != NULL;
+    }
     if (!m) return VK_NULL_HANDLE;
-    const char *why = NULL; char err[256];
+    const char *why = NULL; char err[256] = "";
     VkShaderModule mod = spv_module_raw(s->lib, s->e, m, NULL, 0, s->key, &why, err, sizeof err, NULL, variant); // PEANUTS (PR #164)
-    if (!mod) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("shader %016llx variant %d: %s", (unsigned long long)s->key, variant, why); return VK_NULL_HANDLE; }
+    if (!mod) {
+        if (synth_dual) __atomic_store_n(&s->dual_state, -1, __ATOMIC_RELEASE);
+        static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("shader %016llx variant %d: %s", (unsigned long long)s->key, variant, why);
+        return VK_NULL_HANDLE;
+    }
     pthread_mutex_lock(&g_mu);
     if (s->mods[variant]) { pthread_mutex_unlock(&g_mu); vk.vkDestroyShaderModule(V.dev, mod, NULL); return s->mods[variant]; }
     __atomic_store_n(&s->mods[variant], mod, __ATOMIC_RELEASE);
+    if (synth_dual) {
+        __atomic_store_n(&s->dual_state, 1, __ATOMIC_RELEASE);
+        static _Atomic uint64_t g_dual_made;
+        uint64_t k = atomic_fetch_add(&g_dual_made, 1) + 1;
+        if (k == 1 || !(k & (k - 1)))
+            VLOG("dual-source runtime fallback: %llu fragment shader%s rewritten to Location 0 Index 1 (this one %016llx)",
+                 (unsigned long long)k, k == 1 ? "" : "s", (unsigned long long)s->key);
+    }
     if (variant == VKA_MOD_TERRAIN_NORMAL) VLOG("single-sample terrain normal: centroid input on %s", V.props.deviceName); // PEANUTS (PR #164)
     pthread_mutex_unlock(&g_mu);
     return mod;
+}
+int vka_shader_has_dual(vka_shader *s) {
+    if (!s || !s->lib || !s->e) return 0;
+    int8_t st = __atomic_load_n(&s->dual_state, __ATOMIC_ACQUIRE);
+    if (st != 0) return st > 0;
+    if (vka_shlib_module(s->lib, s->e, DMSH_VK_MOD_DUAL)) { __atomic_store_n(&s->dual_state, 1, __ATOMIC_RELEASE); return 1; }
+    int ok = vka_shader_module(s, DMSH_VK_MOD_DUAL) != VK_NULL_HANDLE;
+    __atomic_store_n(&s->dual_state, (int8_t)(ok ? 1 : -1), __ATOMIC_RELEASE);
+    return ok;
 }
 // A geometry shader that writes memory, with those writes made by one run per primitive (vka_spv_gs_claim: the Adreno 840 runs a geometry shader several times for each
 // primitive, each run writing memory). out NULL: only counts them. Made from the base module after the one-invocation subgroup rewrite
@@ -1033,9 +1066,12 @@ VkShaderModule vka_shader_tex_module(vka_shader *s, const vka_texmod_key *key) {
     for (struct vka_texmod *v = s->tex; v; v = v->next) if (!memcmp(&v->k, &k, sizeof k)) { VkShaderModule m = v->mod; pthread_mutex_unlock(&g_mu); return m; }
     pthread_mutex_unlock(&g_mu);
     VkShaderModule mod = VK_NULL_HANDLE; char err[256] = "";
-    const dmsh_vk_module *m = vka_shlib_module(s->lib, s->e, k.variant);
+    const dmsh_vk_module *m = s && s->lib && s->e ? vka_shlib_module(s->lib, s->e, k.variant) : NULL;
+    int synth_dual = 0;
+    if (!m && k.variant == DMSH_VK_MOD_DUAL && s && s->lib && s->e) { m = vka_shlib_module(s->lib, s->e, DMSH_VK_MOD_BASE); synth_dual = m != NULL; }
     size_t nb = 0; uint32_t *w = m ? lib_words(s->lib, s->e, m, &nb, err, sizeof err) : NULL;
     if (!m) snprintf(err, sizeof err, "no module of variant %d", k.variant);
+    if (w && synth_dual) { size_t dn = 0; uint32_t *d = vka_spv_dual_source(w, nb / 4, &dn, err, sizeof err); free(w); w = d; nb = dn * 4; }
     if (w) prep_words(s->e, s->key, &w, &nb);
     size_t on = 0; uint32_t *o;
     if (w && (k.vin_u | k.vin_s)) { o = vka_spv_vin_retype(w, nb / 4, k.vin_u, k.vin_s, &on, err, sizeof err); free(w); w = o; nb = on * 4; }

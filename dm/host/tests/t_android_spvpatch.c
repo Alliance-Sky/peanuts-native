@@ -1234,6 +1234,97 @@ int main(void) {
         }
     }
     // PEANUTS end
+    // Runtime dual-source blending fallback (vka_spv_dual_source): SPIR-V 1.3 & 1.4 vec4 component stores -> whole-vector Private shadow,
+    // non-vec4 decoration-only move, already-dual refusal, unsupported opcode (OpCopyObject) refusal, non-{0,1} refusal, malformed header refusal
+    {
+        static const uint32_t DS_VEC4_13[135] = {
+            0x07230203, 0x00010300, 0x00070000, 0x00000017, 0x00000000, 0x00020011, 0x00000001, 0x0003000e, 0x00000000, 0x00000001,
+            0x0007000f, 0x00000004, 0x00000001, 0x6e69616d, 0x00000000, 0x00000002, 0x00000003, 0x00030010, 0x00000001, 0x00000007,
+            0x00040047, 0x00000002, 0x0000001e, 0x00000000, 0x00040047, 0x00000003, 0x0000001e, 0x00000001, 0x00020013, 0x00000004,
+            0x00030021, 0x00000005, 0x00000004, 0x00030016, 0x00000006, 0x00000020, 0x00040017, 0x00000007, 0x00000006, 0x00000004,
+            0x00040015, 0x00000008, 0x00000020, 0x00000000, 0x00040020, 0x00000009, 0x00000003, 0x00000007, 0x00040020, 0x0000000a,
+            0x00000003, 0x00000006, 0x0004003b, 0x00000009, 0x00000002, 0x00000003, 0x0004003b, 0x00000009, 0x00000003, 0x00000003,
+            0x0004002b, 0x00000008, 0x0000000b, 0x00000000, 0x0004002b, 0x00000008, 0x0000000c, 0x00000001, 0x0004002b, 0x00000008,
+            0x0000000d, 0x00000002, 0x0004002b, 0x00000008, 0x0000000e, 0x00000003, 0x0004002b, 0x00000006, 0x0000000f, 0x3f800000,
+            0x0004002b, 0x00000006, 0x00000010, 0x3f000000, 0x0007002c, 0x00000007, 0x00000011, 0x0000000f, 0x0000000f, 0x0000000f,
+            0x0000000f, 0x00050036, 0x00000004, 0x00000001, 0x00000000, 0x00000005, 0x000200f8, 0x00000012, 0x0003003e, 0x00000002,
+            0x00000011, 0x00050041, 0x0000000a, 0x00000013, 0x00000003, 0x0000000b, 0x0003003e, 0x00000013, 0x00000010, 0x00050041,
+            0x0000000a, 0x00000014, 0x00000003, 0x0000000c, 0x0003003e, 0x00000014, 0x00000010, 0x00050041, 0x0000000a, 0x00000015,
+            0x00000003, 0x0000000d, 0x0003003e, 0x00000015, 0x00000010, 0x00050041, 0x0000000a, 0x00000016, 0x00000003, 0x0000000e,
+            0x0003003e, 0x00000016, 0x0000000f, 0x000100fd, 0x00010038
+        };
+        static const uint32_t DS_VEC4_14[95] = {
+            0x07230203, 0x00010400, 0x00070000, 0x00000010, 0x00000000, 0x00020011, 0x00000001, 0x0003000e, 0x00000000, 0x00000001,
+            0x0007000f, 0x00000004, 0x00000001, 0x6e69616d, 0x00000000, 0x00000002, 0x00000003, 0x00030010, 0x00000001, 0x00000007,
+            0x00040047, 0x00000002, 0x0000001e, 0x00000000, 0x00040047, 0x00000003, 0x0000001e, 0x00000001, 0x00020013, 0x00000004,
+            0x00030021, 0x00000005, 0x00000004, 0x00030016, 0x00000006, 0x00000020, 0x00040017, 0x00000007, 0x00000006, 0x00000004,
+            0x00040015, 0x00000008, 0x00000020, 0x00000000, 0x00040020, 0x00000009, 0x00000003, 0x00000007, 0x00040020, 0x0000000a,
+            0x00000003, 0x00000006, 0x0004003b, 0x00000009, 0x00000002, 0x00000003, 0x0004003b, 0x00000009, 0x00000003, 0x00000003,
+            0x0004002b, 0x00000008, 0x0000000b, 0x00000000, 0x0004002b, 0x00000006, 0x0000000c, 0x3f800000, 0x0007002c, 0x00000007,
+            0x0000000d, 0x0000000c, 0x0000000c, 0x0000000c, 0x0000000c, 0x00050036, 0x00000004, 0x00000001, 0x00000000, 0x00000005,
+            0x000200f8, 0x0000000e, 0x0003003e, 0x00000002, 0x0000000d, 0x00050041, 0x0000000a, 0x0000000f, 0x00000003, 0x0000000b,
+            0x0003003e, 0x0000000f, 0x0000000c, 0x000100fd, 0x00010038
+        };
+        static const uint32_t DS_SCALAR_13[82] = {
+            0x07230203, 0x00010300, 0x00070000, 0x0000000d, 0x00000000, 0x00020011, 0x00000001, 0x0003000e, 0x00000000, 0x00000001,
+            0x0007000f, 0x00000004, 0x00000001, 0x6e69616d, 0x00000000, 0x00000002, 0x00000003, 0x00030010, 0x00000001, 0x00000007,
+            0x00040047, 0x00000002, 0x0000001e, 0x00000000, 0x00040047, 0x00000003, 0x0000001e, 0x00000001, 0x00020013, 0x00000004,
+            0x00030021, 0x00000005, 0x00000004, 0x00030016, 0x00000006, 0x00000020, 0x00040017, 0x00000007, 0x00000006, 0x00000004,
+            0x00040020, 0x00000008, 0x00000003, 0x00000007, 0x00040020, 0x00000009, 0x00000003, 0x00000006, 0x0004003b, 0x00000008,
+            0x00000002, 0x00000003, 0x0004003b, 0x00000009, 0x00000003, 0x00000003, 0x0004002b, 0x00000006, 0x0000000a, 0x3f800000,
+            0x0007002c, 0x00000007, 0x0000000b, 0x0000000a, 0x0000000a, 0x0000000a, 0x0000000a, 0x00050036, 0x00000004, 0x00000001,
+            0x00000000, 0x00000005, 0x000200f8, 0x0000000c, 0x0003003e, 0x00000002, 0x0000000b, 0x0003003e, 0x00000003, 0x0000000a,
+            0x000100fd, 0x00010038
+        };
+        static const uint32_t DS_COPY_REFUSE[82] = {
+            0x07230203, 0x00010300, 0x00070000, 0x0000000d, 0x00000000, 0x00020011, 0x00000001, 0x0003000e, 0x00000000, 0x00000001,
+            0x0007000f, 0x00000004, 0x00000001, 0x6e69616d, 0x00000000, 0x00000002, 0x00000003, 0x00030010, 0x00000001, 0x00000007,
+            0x00040047, 0x00000002, 0x0000001e, 0x00000000, 0x00040047, 0x00000003, 0x0000001e, 0x00000001, 0x00020013, 0x00000004,
+            0x00030021, 0x00000005, 0x00000004, 0x00030016, 0x00000006, 0x00000020, 0x00040017, 0x00000007, 0x00000006, 0x00000004,
+            0x00040020, 0x00000008, 0x00000003, 0x00000007, 0x0004003b, 0x00000008, 0x00000002, 0x00000003, 0x0004003b, 0x00000008,
+            0x00000003, 0x00000003, 0x0004002b, 0x00000006, 0x00000009, 0x3f800000, 0x0007002c, 0x00000007, 0x0000000a, 0x00000009,
+            0x00000009, 0x00000009, 0x00000009, 0x00050036, 0x00000004, 0x00000001, 0x00000000, 0x00000005, 0x000200f8, 0x0000000b,
+            0x0003003e, 0x00000002, 0x0000000a, 0x00040053, 0x00000008, 0x0000000c, 0x00000003, 0x0003003e, 0x0000000c, 0x0000000a,
+            0x000100fd, 0x00010038
+        };
+        char derr[160] = ""; size_t dn = 0;
+        uint32_t *d = vka_spv_dual_source(DS_VEC4_13, sizeof DS_VEC4_13 / 4, &dn, derr, sizeof derr);
+        CHECK(d && dn > sizeof DS_VEC4_13 / 4, "dual_source SPIR-V 1.3 vec4 rewritten (%s)", derr);
+        if (d) {
+            CHECK(count_op(d, dn, 61) == 1, "dual_source vec4 emits one whole-vector OpLoad before OpReturn");
+            CHECK(count_op(d, dn, 62) == count_op(DS_VEC4_13, sizeof DS_VEC4_13 / 4, 62) + 1, "dual_source vec4 emits one whole-vector OpStore before OpReturn");
+            if (val) { CHECK(validate_env(d, dn, "dual_source 1.3 vec4", "vulkan1.1"), "dual_source 1.3 vec4 valid for Vulkan 1.1");
+                       CHECK(validate_env(d, dn, "dual_source 1.3 vec4", "vulkan1.3"), "dual_source 1.3 vec4 valid for Vulkan 1.3"); }
+            // Re-running on already-dual output must be refused cleanly
+            size_t dn2 = 0; uint32_t *d2 = vka_spv_dual_source(d, dn, &dn2, derr, sizeof derr);
+            CHECK(!d2 && derr[0], "dual_source refuses already-dual module (%s)", derr);
+            free(d2); free(d);
+        }
+        d = vka_spv_dual_source(DS_VEC4_14, sizeof DS_VEC4_14 / 4, &dn, derr, sizeof derr);
+        CHECK(d && dn > sizeof DS_VEC4_14 / 4, "dual_source SPIR-V 1.4 vec4 rewritten (%s)", derr);
+        if (d) {
+            if (val) { CHECK(validate_env(d, dn, "dual_source 1.4 vec4", "vulkan1.2"), "dual_source 1.4 vec4 valid for Vulkan 1.2");
+                       CHECK(validate_env(d, dn, "dual_source 1.4 vec4", "vulkan1.3"), "dual_source 1.4 vec4 valid for Vulkan 1.3"); }
+            free(d);
+        }
+        d = vka_spv_dual_source(DS_SCALAR_13, sizeof DS_SCALAR_13 / 4, &dn, derr, sizeof derr);
+        CHECK(d && dn == sizeof DS_SCALAR_13 / 4 + 4, "dual_source non-vec4 decoration-only move (%s)", derr);
+        if (d) {
+            if (val) { CHECK(validate_env(d, dn, "dual_source scalar", "vulkan1.1"), "dual_source scalar valid for Vulkan 1.1");
+                       CHECK(validate_env(d, dn, "dual_source scalar", "vulkan1.3"), "dual_source scalar valid for Vulkan 1.3"); }
+            free(d);
+        }
+        d = vka_spv_dual_source(DS_COPY_REFUSE, sizeof DS_COPY_REFUSE / 4, &dn, derr, sizeof derr);
+        CHECK(!d && derr[0], "dual_source refuses OpCopyObject on output 1 (%s)", derr);
+        free(d);
+        d = vka_spv_dual_source(SPV_PFB_FRAG, sizeof SPV_PFB_FRAG / 4, &dn, derr, sizeof derr);
+        CHECK(!d && derr[0], "dual_source refuses single-output fragment shader (%s)", derr);
+        free(d);
+        static const uint32_t BAD_HDR[5] = {0x07230203, 0x00010300, 0, 0, 0};
+        d = vka_spv_dual_source(BAD_HDR, 5, &dn, derr, sizeof derr);
+        CHECK(!d && derr[0], "dual_source refuses zero-bound header (%s)", derr);
+        free(d);
+    }
     printf("t_android_spvpatch: %s%s\n", g_fail ? "FAILED" : "ok", val ? "" : " (no spirv-val: structure only)");
     return g_fail != 0;
 }

@@ -104,4 +104,8 @@ typedef struct { size_t nwords; int lowered; char why[160]; } vka_addr64_res;
 uint32_t *vka_spv_lower_addr64(vka_addr64_res *lo, const uint32_t *spv, size_t nspv);
 // Whether every module made goes through vka_spv_lower_addr64: sw the DM_VK_I64_ADDR_LOWER value (-1 unset, 0 off, else on), has_int64 the device's shaderInt64
 static inline int vka_spv_addr64_wanted(int sw, int has_int64) { return sw < 0 ? !has_int64 : sw != 0; }
+// Runtime dual-source blending fallback (vka_spvpatch.c, matches vk_android_spv.py dual_source): for a fragment shader whose Output interface variables have exact locations
+// {0, 1}, moves location 1 to Location 0 Index 1 (and for float vec4 output 1, shadows it in a Private variable with one whole-vector OpLoad/OpStore before every OpReturn
+// of the Fragment entry function so Qualcomm 512.676+ accepts it). A malloc'd copy (*out_nw words), or NULL with reason in err.
+uint32_t *vka_spv_dual_source(const uint32_t *w, size_t nw, size_t *out_nw, char *err, size_t errn);
 // PEANUTS end

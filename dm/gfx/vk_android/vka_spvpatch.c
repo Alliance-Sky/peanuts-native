@@ -2592,4 +2592,179 @@ done:
     if (why) { snprintf(lo->why, sizeof lo->why, "%s", why); free(o.w); lo->lowered = 0; lo->nwords = 0; return NULL; }
     return o.w;   // NULL when the module declares no Int64
 }
+
+// Runtime dual-source blending fallback (matches vk_android_spv.py dual_source): moves fragment Output location 1 to Location 0 Index 1 when outputs are exactly {0, 1}.
+// For float vec4 output 1, shadows it in a Private variable and writes one whole-vector OpLoad/OpStore to the new Output before every OpReturn of the Fragment entry
+// function (Qualcomm proprietary 512.676+ rejects per-component stores on Location 0 Index 1).
+uint32_t *vka_spv_dual_source(const uint32_t *w, size_t nw, size_t *out_nw, char *err, size_t errn) {
+#define FAIL(...) do { if (err && errn) snprintf(err, errn, __VA_ARGS__); goto fail; } while (0)
+    enum { DS_OpFunctionEnd = 56, DS_OpStore = 62, DS_OpReturn = 253, DS_ExecFragment = 4, DS_SCPrivate = 6, DS_DecIndex = 32 };
+    if (err && errn) err[0] = 0;
+    if (out_nw) *out_nw = 0;
+    if (!w || nw < 5 || w[0] != 0x07230203 || w[3] == 0 || w[3] > (1u << 24)) { if (err && errn) snprintf(err, errn, "not SPIR-V"); return NULL; }
+    uint32_t bound = w[3], ver = w[1];
+    uint32_t *loc = NULL, *vec4_elem = NULL, *ptr_sc = NULL, *ptr_ptee = NULL, *twin_ptr = NULL, *pos = NULL;
+    uint8_t *has_idx = NULL, *has_xdec = NULL, *bases = NULL;
+    vec_t o = {0};
+    if (!(loc = calloc(bound, 4)) || !(vec4_elem = calloc(bound, 4)) || !(ptr_sc = calloc(bound, 4)) || !(ptr_ptee = calloc(bound, 4))
+        || !(has_idx = calloc(bound, 1)) || !(has_xdec = calloc(bound, 1))) FAIL("out of memory");
+    for (uint32_t i = 0; i < bound; i++) loc[i] = ~0u;
+    uint32_t t_f32 = 0, ep_fn = 0; int ep_count = 0;
+    size_t first_fn = nw, max_len = 1;
+    for (size_t i = 5; i < nw; ) {
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+        if (!len || i + len > nw) FAIL("bad instruction at word %zu", i);
+        if (len > max_len) max_len = len;
+        if (op == OpEntryPoint && len >= 4 && w[i + 1] == DS_ExecFragment) { ep_count++; ep_fn = w[i + 2]; }
+        else if (op == OpDecorate && len >= 4 && w[i + 1] < bound) {
+            if (w[i + 2] == DecLocation) loc[w[i + 1]] = w[i + 3];
+            else if (w[i + 2] == DS_DecIndex && w[i + 3] != 0) has_idx[w[i + 1]] = 1;
+        } else if ((op == OpDecorateId || op == OpDecorateString) && len >= 2 && w[i + 1] < bound) has_xdec[w[i + 1]] = 1;
+        else if (op == OpTypeFloat && len >= 3 && w[i + 2] == 32 && w[i + 1] < bound) t_f32 = w[i + 1];
+        else if (op == OpTypeVector && len >= 4 && w[i + 3] == 4 && w[i + 1] < bound) vec4_elem[w[i + 1]] = w[i + 2];
+        else if (op == OpTypePointer && len >= 4 && w[i + 1] < bound) { ptr_sc[w[i + 1]] = w[i + 2]; ptr_ptee[w[i + 1]] = w[i + 3]; }
+        else if (op == OpFunction && first_fn == nw) first_fn = i;
+        i += len;
+    }
+    if (ep_count != 1 || !ep_fn || first_fn == nw) FAIL("expected one Fragment entry point");
+    uint32_t var0 = 0, var1 = 0, var1_ptr = 0; int var1_init = 0, other_loc = 0;
+    for (size_t i = 5; i < first_fn; ) {
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+        if (op == OpVariable && len >= 4 && w[i + 3] == SCOutput && w[i + 1] < bound && w[i + 2] < bound) {
+            uint32_t id = w[i + 2], l = loc[id];
+            if (l != ~0u) {
+                if (has_idx[id]) FAIL("output %u already has Index decoration", l);
+                if (l == 0) { if (var0) FAIL("duplicate output 0"); var0 = id; }
+                else if (l == 1) { if (var1) FAIL("duplicate output 1"); var1 = id; var1_ptr = w[i + 1]; var1_init = len > 4; }
+                else other_loc = 1;
+            }
+        }
+        i += len;
+    }
+    if (!var0 || !var1 || other_loc) FAIL("outputs are not exactly locations {0, 1}");
+    uint32_t t1 = var1_ptr < bound && ptr_sc[var1_ptr] == SCOutput ? ptr_ptee[var1_ptr] : 0;
+    if (!t1 || t1 >= bound) FAIL("bad output 1 pointer type");
+    int is_vec4f = t_f32 && vec4_elem[t1] == t_f32;
+    if (!is_vec4f) {
+        if (!put_n(&o, w, 5)) FAIL("out of memory");
+        int moved = 0;
+        for (size_t i = 5; i < nw; ) {
+            uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+            if (!moved && op == OpDecorate && len == 4 && w[i + 1] == var1 && w[i + 2] == DecLocation) {
+                uint32_t d0[4] = {4u << 16 | OpDecorate, var1, DecLocation, 0};
+                uint32_t d1[4] = {4u << 16 | OpDecorate, var1, DS_DecIndex, 1};
+                if (!put_n(&o, d0, 4) || !put_n(&o, d1, 4)) FAIL("out of memory");
+                moved = 1;
+            } else if (!put_n(&o, w + i, len)) FAIL("out of memory");
+            i += len;
+        }
+        if (!moved) FAIL("output 1 Location decoration not found");
+        goto ok;
+    }
+    if (var1_init) FAIL("output 1 has an initializer");
+    if (has_xdec[var1]) FAIL("output 1 has extended decoration");
+    if (!(bases = calloc(bound, 1)) || !(twin_ptr = calloc(bound, 4)) || !(pos = malloc(max_len * sizeof *pos))) FAIL("out of memory");
+    bases[var1] = 1;
+    for (int added = 1; added; ) {
+        added = 0;
+        for (size_t i = first_fn; i < nw; ) {
+            uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+            if ((op == OpAccessChain || op == OpInBoundsAccessChain) && len >= 4 && w[i + 3] < bound && bases[w[i + 3]]) {
+                uint32_t pt = w[i + 1], r = w[i + 2];
+                if (pt >= bound || r >= bound || ptr_sc[pt] != SCOutput || !ptr_ptee[pt] || ptr_ptee[pt] >= bound) FAIL("bad access chain on output 1");
+                if (!bases[r]) { bases[r] = 1; added = 1; }
+            }
+            i += len;
+        }
+    }
+    for (size_t i = first_fn; i < nw; ) {
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+        if (op != OpLoad && op != DS_OpStore && op != OpAccessChain && op != OpInBoundsAccessChain) {
+            size_t np = 0, res = 0, rt = 0;
+            vka_spv_ids(w + i, len, pos, &np, &res, &rt);
+            for (size_t k = 0; k < np; k++) {
+                uint32_t id = w[i + pos[k]];
+                if (id < bound && bases[id]) FAIL("opcode %u uses output 1 (id %u)", op, id);
+            }
+        }
+        i += len;
+    }
+    uint32_t nb = bound, pptr = nb++, nv = nb++;
+    for (size_t i = first_fn; i < nw; ) {
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+        if ((op == OpAccessChain || op == OpInBoundsAccessChain) && len >= 4 && w[i + 2] < bound && bases[w[i + 2]]) {
+            uint32_t ptee = ptr_ptee[w[i + 1]];
+            if (!twin_ptr[ptee]) twin_ptr[ptee] = nb++;
+        }
+        i += len;
+    }
+    if (!put_n(&o, w, 5)) FAIL("out of memory");
+    int in_ep = 0, emitted_dec = 0;
+    for (size_t i = 5; i < nw; ) {
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+        if (i == first_fn) {
+            uint32_t tp[4] = {4u << 16 | OpTypePointer, pptr, DS_SCPrivate, t1};
+            if (!put_n(&o, tp, 4)) FAIL("out of memory");
+            for (uint32_t pt = 1; pt < bound; pt++) if (twin_ptr[pt]) {
+                uint32_t tw[4] = {4u << 16 | OpTypePointer, twin_ptr[pt], DS_SCPrivate, pt};
+                if (!put_n(&o, tw, 4)) FAIL("out of memory");
+            }
+            uint32_t vp[4] = {4u << 16 | OpVariable, pptr, var1, DS_SCPrivate};
+            uint32_t vo[4] = {4u << 16 | OpVariable, var1_ptr, nv, SCOutput};
+            if (!put_n(&o, vp, 4) || !put_n(&o, vo, 4)) FAIL("out of memory");
+        }
+        if (op == OpEntryPoint && len >= 4 && w[i + 1] == DS_ExecFragment && w[i + 2] == ep_fn) {
+            uint32_t j = 3;
+            while (j < len) {
+                uint32_t ch = w[i + j]; j++;
+                if (!(ch & 0xffu) || !(ch & 0xff00u) || !(ch & 0xff0000u) || !(ch & 0xff000000u)) break;
+            }
+            if (j > len) FAIL("unterminated OpEntryPoint name");
+            size_t start = o.n;
+            if (!put_n(&o, w + i, j)) FAIL("out of memory");
+            for (uint32_t k = j; k < len; k++) {
+                if (ver < 0x10400u && w[i + k] == var1) continue;
+                if (!put(&o, w[i + k])) FAIL("out of memory");
+            }
+            if (!put(&o, nv)) FAIL("out of memory");
+            o.w[start] = (uint32_t)((o.n - start) << 16) | OpEntryPoint;
+            i += len; continue;
+        }
+        if (i < first_fn && op == OpDecorate && len >= 2 && w[i + 1] == var1) {
+            if (!emitted_dec) {
+                uint32_t d0[4] = {4u << 16 | OpDecorate, nv, DecLocation, 0};
+                uint32_t d1[4] = {4u << 16 | OpDecorate, nv, DS_DecIndex, 1};
+                if (!put_n(&o, d0, 4) || !put_n(&o, d1, 4)) FAIL("out of memory");
+                emitted_dec = 1;
+            }
+            i += len; continue;
+        }
+        if (i < first_fn && op == OpVariable && len >= 4 && w[i + 2] == var1) { i += len; continue; }
+        if (i >= first_fn && op == OpFunction && len >= 3 && w[i + 2] == ep_fn) in_ep = 1;
+        else if (i >= first_fn && op == DS_OpFunctionEnd) in_ep = 0;
+        if (i >= first_fn && (op == OpAccessChain || op == OpInBoundsAccessChain) && len >= 4 && w[i + 2] < bound && bases[w[i + 2]]) {
+            if (!put_n(&o, w + i, len)) FAIL("out of memory");
+            o.w[o.n - len + 1] = twin_ptr[ptr_ptee[w[i + 1]]];
+            i += len; continue;
+        }
+        if (in_ep && op == DS_OpReturn && len == 1) {
+            uint32_t tmp = nb++;
+            uint32_t ld[4] = {4u << 16 | OpLoad, t1, tmp, var1};
+            uint32_t st[3] = {3u << 16 | DS_OpStore, nv, tmp};
+            if (!put_n(&o, ld, 4) || !put_n(&o, st, 3)) FAIL("out of memory");
+        }
+        if (!put_n(&o, w + i, len)) FAIL("out of memory");
+        i += len;
+    }
+    if (!emitted_dec) FAIL("output 1 Location decoration not found");
+    o.w[3] = nb;
+ok:
+    free(loc); free(vec4_elem); free(ptr_sc); free(ptr_ptee); free(twin_ptr); free(pos); free(has_idx); free(has_xdec); free(bases);
+    if (out_nw) *out_nw = o.n;
+    return o.w;
+fail:
+    free(loc); free(vec4_elem); free(ptr_sc); free(ptr_ptee); free(twin_ptr); free(pos); free(has_idx); free(has_xdec); free(bases); free(o.w);
+    return NULL;
+#undef FAIL
+}
 // PEANUTS end
