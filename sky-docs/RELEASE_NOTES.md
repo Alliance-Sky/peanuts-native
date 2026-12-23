@@ -1,4 +1,5 @@
 ### What's New
+- **Smarter resolution-scaled texture fetches:** Tracks scaling per texture binding (`DM_VK_RS_PER_BIND`) instead of falling back an entire pass to `1x` when a shader mixes scaled and native textures, keeping scaled render passes intact and avoiding unnecessary scale-downs on games like Pokémon Legends: Arceus.
 - **Faster non-push descriptor binding:** Added a per-submission descriptor set cache (`DM_VK_SET_CACHE`) and redundant-bind filtering for shaders and drivers that don't use push descriptors, reducing driver allocation and lock overhead.
 - **Faster static texture-buffer checks:** Skips redundant tracking work on already-dynamic buffer ranges and caches dirty-span lookups (`O(1)`) on static buffers, cutting CPU replay overhead in buffer-heavy scenes.
 - **Smoother elapsed-tick frame pacing:** Added 5-frame elapsed-time smoothing with pause/load spike protection for elapsed `step_ticks_u32` FPS profiles (such as Pokémon Scarlet/Violet and custom elapsed overrides), reducing frame-to-frame physics jitter during slowdowns.
