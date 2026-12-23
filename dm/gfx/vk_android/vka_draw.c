@@ -4854,7 +4854,7 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
         if (sh[5]->rs_fetch && (g_wk.st_img & (1u << 5))) {
             for (int i = 0; i < g_wk.n[5]; i++) {
                 const vka_res *r = &g_wk.r[5][i];
-                if (r->what == VKA_R_IMG && r->tid && r->desc == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE) {
+                if (r->what == VKA_R_IMG && r->tid && r->desc == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE && vka_tex_id_storage_pending(r->tid)) {
                     vka_img *im = vka_tex_id_img(r->tid, g_cb);
                     if (im && im->rsc && !vka_tex_rs_down(im, g_cb, RS_WHY_STORAGE)) vka_rs_st.skip++;
                 }
