@@ -306,6 +306,8 @@ static int ub_trk_overlaps_q(const vka_ub_q *q) {
     }
     return 0;
 }
+static int g_set_cache_on = 1;
+static void set_cache_reset(void);
 void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     g_cb = cb; g_slot = slot % NSLOT; vka_dyn_invalidate();
     atomic_store_explicit(&g_ub_trk_cb, cb, memory_order_release);
@@ -2431,7 +2433,6 @@ static struct { uint64_t hash, set0; uint32_t off, nwords, gen; VkDescriptorSet 
 static uint64_t g_sc_arena[SC_ARENA];
 static uint64_t g_sc_key[SC_MAX_DESC * 4];
 static uint32_t g_sc_used, g_sc_gen;
-static int g_set_cache_on = 1;
 static uint64_t g_sc_hit, g_sc_miss;
 static void set_cache_reset(void) {
     if (++g_sc_gen == 0) { for (int i = 0; i < SC_SLOTS; i++) g_sc[i].gen = 0; g_sc_gen = 1; }
