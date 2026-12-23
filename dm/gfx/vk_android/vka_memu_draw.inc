@@ -83,7 +83,7 @@ static void memu_helper(int dist) {
     vk.vkCmdBindPipeline(g_cb, VK_PIPELINE_BIND_POINT_COMPUTE, dist ? pd : ps);
     g_cs_pipe = VK_NULL_HANDLE;
     vk.vkCmdPushDescriptorSetKHR(g_cb, VK_PIPELINE_BIND_POINT_COMPUTE, pl, 0, 3, w);
-    g_pd[1].n = 0; g_pool_bound[1].layout = VK_NULL_HANDLE;   // (another layout's push: the replay's last compute push is forgotten)
+    g_pd[1].n = 0; g_set0_bound[1].layout = VK_NULL_HANDLE; g_pool_bound[1].layout = VK_NULL_HANDLE;   // (another layout's push: the replay's last compute push is forgotten)
     uint32_t pc[4] = {0, (uint32_t)MB.o.n, MB.cap, 0};
     vk.vkCmdPushConstants(g_cb, pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, 16, pc);
     vk.vkCmdDispatch(g_cb, dist ? (uint32_t)MB.o.n : ((uint32_t)MB.o.n + 63) / 64, 1, 1);
