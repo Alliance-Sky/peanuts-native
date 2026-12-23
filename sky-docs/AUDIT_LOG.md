@@ -171,3 +171,8 @@
 ## 2026-12-23 — Gate `vka_dispatch` `ndsr_net:` Storage Lookup on `vka_tex_id_storage_pending` (`2bda8fb1c`, `vka_draw.c`)
 - **Scope:** Added `vka_tex_id_storage_pending(r->tid)` before `vka_tex_id_img(r->tid, g_cb)` in `vka_dispatch()` `ndsr_net:` so brand-new storage images are not created without `NVN_TEXTURE_FLAGS_IMAGE` (avoiding an immediate `img_storage_upgrade()` remake in `bind_sets()`) and steady-state 1x storage images skip `treg_dead()`/`vka_tex_get()`.
 - **Verification:** `t_android_resscale` passed (`-O2 -Wall -Wextra`), `peanuts/scripts/check-publish.sh` and `git diff --check` clean; zero `peanuts-docs/` diff.
+
+## 2026-12-23 — O(1) Fast Paths in `ub_trk_add` and `ub_trk_reset_local` (`3218924db`, `vka_draw.c`)
+- **Scope (6-dimension cross-file audit across `vka_draw.c`, `vka_tex.c`, `vka_exec.c`, `vka_ub_defer.h`, and `vka.h`):**
+  - `dm/gfx/vk_android/vka_draw.c` (`g_ub_trk`, `ub_trk_reset_local`, `ub_trk_add`): Added `int last` MRU index (`+4 B` BSS) with O(1) MRU containment check (`e[last].lo <= addr && hi <= e[last].hi`), O(1) strict-disjoint append/overflow fast path (`hi < lo || addr > hi`, preserving touching-interval coalescing in the merge loop), overflow-before-zero-size early exit, and disabled-elision bypass (`g_ub_prebar_elide <= 0 || !vka_bar_scoped()`) in `ub_trk_reset_local()`.
+- **Verification:** 400,000-op randomized + edge-case equivalence harness (`-O2 -Wall -Wextra -fsanitize=address,undefined`) and `t_android_ubdefer` (`-O2 -Wall -Wextra`) passed; `peanuts/scripts/check-publish.sh` and `git diff --check` clean; zero `peanuts-docs/` diff.
