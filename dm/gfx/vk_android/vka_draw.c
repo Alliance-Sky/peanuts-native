@@ -2441,17 +2441,16 @@ static VkPipeline g_cs_pipe;
 static uint64_t g_pd_skip, g_pd_push, g_pd_skip_all, g_pd_push_all, g_pd_delta_w, g_pd_delta_all;
 // The replay statistics' line: driver segments bound again (DM_VK_DRV_MEMO) and pushes skipped since the last line
 void vka_drv_memo_stats(char *b, size_t n) {
-    static uint64_t h0, m0, s0, p0;
-    uint64_t h = g_dm_hit - h0, m = g_dm_miss - m0, sk = g_pd_skip_all - s0, pu = g_pd_push_all - p0;
-    h0 = g_dm_hit; m0 = g_dm_miss; s0 = g_pd_skip_all; p0 = g_pd_push_all;
-    if (!h && !m && !sk && !pu && !g_sc_hit && !g_sc_miss) { if (n) b[0] = 0; return; }
+    static uint64_t h0, m0, s0, p0, sh0, sm0;
+    uint64_t h = g_dm_hit - h0, m = g_dm_miss - m0, sk = g_pd_skip_all - s0, pu = g_pd_push_all - p0, sh = g_sc_hit - sh0, sm = g_sc_miss - sm0;
+    h0 = g_dm_hit; m0 = g_dm_miss; s0 = g_pd_skip_all; p0 = g_pd_push_all; sh0 = g_sc_hit; sm0 = g_sc_miss;
+    if (!h && !m && !sk && !pu && !sh && !sm) { if (n) b[0] = 0; return; }
     snprintf(b, n, "descriptors: driver segments %.0f %% the same bytes as the draw before (bound again: DM_VK_DRV_MEMO); push descriptor sets %.0f %% skipped as the same; "
              "partial pushes (DM_VK_PUSH_DELTA) wrote %.0f %% of their descriptors", h + m ? 100.0 * h / (double)(h + m) : 0.0, sk + pu ? 100.0 * sk / (double)(sk + pu) : 0.0,
              g_pd_delta_all ? 100.0 * g_pd_delta_w / (double)g_pd_delta_all : 0.0);
     g_pd_delta_w = g_pd_delta_all = 0;
-    if (g_sc_hit || g_sc_miss) {
-        size_t l = strlen(b); if (l < n) snprintf(b + l, n - l, "; set 0 cache (DM_VK_SET_CACHE): %llu hits / %llu misses", (unsigned long long)g_sc_hit, (unsigned long long)g_sc_miss);
-        g_sc_hit = g_sc_miss = 0;
+    if (sh || sm) {
+        size_t l = strlen(b); if (l < n) snprintf(b + l, n - l, "; set 0 cache (DM_VK_SET_CACHE): %llu hits / %llu misses", (unsigned long long)sh, (unsigned long long)sm);
     }
     if (vka_desc_lock_on) {   // PEANUTS: DM_VK_DESC_LOCK (vka_dev.c): descriptor writes through its lock since the last line, and how many found the other thread in the driver
         static uint64_t c0, w0; uint64_t c = atomic_load_explicit(&vka_desc_lock_calls, memory_order_relaxed), w = atomic_load_explicit(&vka_desc_lock_waits, memory_order_relaxed);
@@ -2607,6 +2606,7 @@ static int sets_push(const vka_layout *lay, VkPipelineBindPoint bp, int any_pool
         if (ps[0]) {
             if (!g_dyn_filter || g_pool_bound[pc_].layout != lay->layout || g_pool_bound[pc_].s1 != ps[0] || g_pool_bound[pc_].s2 != ps[1]) {
                 vk.vkCmdBindDescriptorSets(g_cb, bp, lay->layout, 1, ps[1] ? 2 : 1, ps, 0, NULL);
+                if (g_set0_bound[pc_].layout != lay->layout) g_set0_bound[pc_].layout = VK_NULL_HANDLE;   // Vulkan §14.2.7: binding set 1 with another layout disturbs set 0
                 g_pool_bound[pc_].layout = lay->layout; g_pool_bound[pc_].s1 = ps[0]; g_pool_bound[pc_].s2 = ps[1];
             }
         } else VRED_ONCE("a shader reads the texture pool and there is no pool set");
