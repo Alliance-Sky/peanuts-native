@@ -187,8 +187,144 @@ static void t_fetch_bindings(void) {
     m.w[3] = 400; vkrs_spv_scan(m.w, m.n, 130, &fb); CHECK(fb.all && fb.n == VKRS_FB_MAX, "more bindings than the list holds: every texture counts (n %u)", fb.n);
 }
 
+// Emit a minimal scale helper function (OpFunction .. OpAccessChain support.render_scale[dyn] .. OpFunctionEnd)
+static void emit_scale_fn(mod *m, uint32_t fn_id, uint32_t tmp_id) {
+    op(m, 54, 4, (uint32_t)T_INT, fn_id, 0u, (uint32_t)T_INT);                                        // OpFunction
+    op(m, 65, 5, (uint32_t)T_PF, tmp_id, (uint32_t)V_SUP, (uint32_t)C_5, tmp_id + 1);                 // OpAccessChain support.render_scale[computed]
+    op(m, 56, 0);                                                                                      // OpFunctionEnd
+}
+// Emit Ryujinx-style TexelFetchScale calls (OpStore idx -> OpFunctionCall -> OpStore -> OpLoad -> OpCompositeConstruct -> OpImageFetch)
+static void emit_scaled_fetch(mod *m, uint32_t fn_id, uint32_t tex_var, uint32_t idx_const, uint32_t base_id) {
+    uint32_t loc_x = base_id, loc_idx = base_id + 1, loc_sx = base_id + 2, loc_sy = base_id + 3;
+    uint32_t call_x = base_id + 4, call_y = base_id + 5, ld_x = base_id + 6, ld_y = base_id + 7, coord = base_id + 8;
+    uint32_t ld_tex = base_id + 9, img = base_id + 10, res = base_id + 11;
+    op(m, 59, 3, (uint32_t)T_PF, loc_x, 7u); op(m, 59, 3, (uint32_t)T_PF, loc_idx, 7u);
+    op(m, 59, 3, (uint32_t)T_PF, loc_sx, 7u); op(m, 59, 3, (uint32_t)T_PF, loc_sy, 7u);
+    op(m, 62, 2, loc_idx, idx_const);
+    op(m, 57, 5, (uint32_t)T_INT, call_x, fn_id, loc_x, loc_idx);
+    op(m, 62, 2, loc_sx, call_x);
+    op(m, 62, 2, loc_idx, idx_const);
+    op(m, 57, 5, (uint32_t)T_INT, call_y, fn_id, loc_x, loc_idx);
+    op(m, 62, 2, loc_sy, call_y);
+    op(m, 61, 3, (uint32_t)T_INT, ld_x, loc_sx); op(m, 61, 3, (uint32_t)T_INT, ld_y, loc_sy);
+    op(m, 80, 4, (uint32_t)T_INT, coord, ld_x, ld_y);                                                  // OpCompositeConstruct ivec2
+    op(m, 61, 3, (uint32_t)T_SIMG2D, ld_tex, tex_var);
+    op(m, 100, 3, (uint32_t)T_IMG2D, img, ld_tex);
+    op(m, 95, 4, (uint32_t)T_FLOAT, res, img, coord);                                                 // OpImageFetch
+}
+// Emit Ryujinx-style OpImageQuerySizeLod -> OpCompositeExtract -> OpStore -> TextureSizeUnscale
+static void emit_scaled_qsize(mod *m, uint32_t fn_id, uint32_t tex_var, uint32_t idx_const, uint32_t base_id) {
+    uint32_t ld_tex = base_id, img = base_id + 1, sz = base_id + 2, ext = base_id + 3;
+    uint32_t loc_sz = base_id + 4, loc_idx = base_id + 5, res = base_id + 6;
+    op(m, 61, 3, (uint32_t)T_SIMG2D, ld_tex, tex_var);
+    op(m, 100, 3, (uint32_t)T_IMG2D, img, ld_tex);
+    op(m, 103, 4, (uint32_t)T_INT, sz, img, (uint32_t)C_0);                                           // OpImageQuerySizeLod
+    op(m, 81, 4, (uint32_t)T_INT, ext, sz, 0u);                                                       // OpCompositeExtract 0
+    op(m, 59, 3, (uint32_t)T_PF, loc_sz, 7u); op(m, 59, 3, (uint32_t)T_PF, loc_idx, 7u);
+    op(m, 62, 2, loc_sz, ext); op(m, 62, 2, loc_idx, idx_const);
+    op(m, 57, 5, (uint32_t)T_INT, res, fn_id, loc_sz, loc_idx);                                       // TextureSizeUnscale
+}
+
+static void t_fetch_per_bind(void) {
+    mod m; uint32_t f = FIRST_FREE; vkrs_fb fb;
+    // 1. Single binding (7 -> samplerIndex 0 -> slot 1)
+    base(&m, 130, 0); m.w[3] = 250;
+    emit_scale_fn(&m, f, f + 1);
+    op(&m, 54, 4, (uint32_t)T_INT, f + 5, 0u, (uint32_t)T_INT);
+    emit_scaled_fetch(&m, f, V_TEX, C_0, f + 10);
+    op(&m, 56, 0);
+    unsigned fl = vkrs_spv_scan(m.w, m.n, 130, &fb);
+    CHECK((fl & VKRS_SPV_TEX) && fb.per_bind && fb.n == 1 && vkrs_fb_slot(&fb, 7) == 1, "single scaled fetch: per_bind %u slot %u", fb.per_bind, vkrs_fb_slot(&fb, 7));
+
+    // 2. Two bindings (7 -> samplerIndex 0 -> slot 1; 9 -> samplerIndex 4 -> slot 5), helper defined AFTER main
+    base(&m, 130, 0); m.w[3] = 250;
+    op(&m, 71, 3, f + 80, 33u, 9u); op(&m, 59, 3, (uint32_t)T_PSIMG2D, f + 80, 0u);
+    op(&m, 54, 4, (uint32_t)T_INT, f + 5, 0u, (uint32_t)T_INT);
+    emit_scaled_fetch(&m, f, V_TEX, C_0, f + 10);
+    emit_scaled_fetch(&m, f, f + 80, C_4, f + 30);
+    op(&m, 56, 0);
+    emit_scale_fn(&m, f, f + 1);
+    vkrs_spv_scan(m.w, m.n, 130, &fb);
+    CHECK(fb.per_bind && fb.n == 2 && vkrs_fb_slot(&fb, 7) == 1 && vkrs_fb_slot(&fb, 9) == 5, "two bindings reverse fn order: per_bind %u s7=%u s9=%u", fb.per_bind, vkrs_fb_slot(&fb, 7), vkrs_fb_slot(&fb, 9));
+
+    // 3. OpImageQuerySizeLod + TextureSizeUnscale
+    base(&m, 130, 0); m.w[3] = 250;
+    emit_scale_fn(&m, f, f + 1);
+    op(&m, 54, 4, (uint32_t)T_INT, f + 5, 0u, (uint32_t)T_INT);
+    emit_scaled_qsize(&m, f, V_TEX, C_1, f + 10);
+    op(&m, 56, 0);
+    vkrs_spv_scan(m.w, m.n, 130, &fb);
+    CHECK(fb.per_bind && fb.n == 1 && vkrs_fb_slot(&fb, 7) == 2, "size query unscale: per_bind %u slot %u", fb.per_bind, vkrs_fb_slot(&fb, 7));
+
+    // 4. Both OpImageFetch and OpImageQuerySizeLod on same binding with AGREEING slots -> per_bind == 1
+    base(&m, 130, 0); m.w[3] = 250;
+    emit_scale_fn(&m, f, f + 1);
+    op(&m, 54, 4, (uint32_t)T_INT, f + 5, 0u, (uint32_t)T_INT);
+    emit_scaled_fetch(&m, f, V_TEX, C_1, f + 10);
+    emit_scaled_qsize(&m, f, V_TEX, C_1, f + 30);
+    op(&m, 56, 0);
+    vkrs_spv_scan(m.w, m.n, 130, &fb);
+    CHECK(fb.per_bind && vkrs_fb_slot(&fb, 7) == 2, "fetch + qsize agreeing slots");
+
+    // 5. Conflicting slots on same binding -> safe fallback (per_bind == 0)
+    base(&m, 130, 0); m.w[3] = 250;
+    emit_scale_fn(&m, f, f + 1);
+    op(&m, 54, 4, (uint32_t)T_INT, f + 5, 0u, (uint32_t)T_INT);
+    emit_scaled_fetch(&m, f, V_TEX, C_0, f + 10);
+    emit_scaled_qsize(&m, f, V_TEX, C_1, f + 30);
+    op(&m, 56, 0);
+    vkrs_spv_scan(m.w, m.n, 130, &fb);
+    CHECK(!fb.per_bind && vkrs_fb_slot(&fb, 7) == 0, "conflicting slots fall back safely");
+
+    // 6. Dynamic (non-constant) samplerIndex -> safe fallback (per_bind == 0)
+    base(&m, 130, 0); m.w[3] = 250;
+    emit_scale_fn(&m, f, f + 1);
+    op(&m, 54, 4, (uint32_t)T_INT, f + 5, 0u, (uint32_t)T_INT);
+    emit_scaled_fetch(&m, f, V_TEX, f + 99, f + 10);   // f + 99 is not a constant
+    op(&m, 56, 0);
+    vkrs_spv_scan(m.w, m.n, 130, &fb);
+    CHECK(!fb.per_bind, "dynamic samplerIndex falls back safely");
+
+    // 7. Out-of-range samplerIndex (72 -> slot 73 > 72) -> safe fallback (per_bind == 0)
+    base(&m, 130, 0); m.w[3] = 250;
+    op(&m, 43, 3, (uint32_t)T_INT, f + 90, 72u);
+    emit_scale_fn(&m, f, f + 1);
+    op(&m, 54, 4, (uint32_t)T_INT, f + 5, 0u, (uint32_t)T_INT);
+    emit_scaled_fetch(&m, f, V_TEX, f + 90, f + 10);
+    op(&m, 56, 0);
+    vkrs_spv_scan(m.w, m.n, 130, &fb);
+    CHECK(!fb.per_bind, "out-of-range samplerIndex falls back safely");
+
+    // 8. Plain 2D fetch WITHOUT scale helper alongside one WITH scale helper -> safe fallback (per_bind == 0)
+    base(&m, 130, 0); m.w[3] = 250;
+    op(&m, 71, 3, f + 80, 33u, 9u); op(&m, 59, 3, (uint32_t)T_PSIMG2D, f + 80, 0u);
+    emit_scale_fn(&m, f, f + 1);
+    op(&m, 54, 4, (uint32_t)T_INT, f + 5, 0u, (uint32_t)T_INT);
+    emit_scaled_fetch(&m, f, V_TEX, C_0, f + 10);
+    fetch(&m, T_PSIMG2D, f + 80, T_SIMG2D, T_IMG2D, f + 40);
+    op(&m, 56, 0);
+    vkrs_spv_scan(m.w, m.n, 130, &fb);
+    CHECK(!fb.per_bind, "unscaled plain 2D fetch falls back safely");
+
+    // 9. Texture2DArray (Arrayed=1) fetched without helper alongside a scaled plain 2D texture -> per_bind == 1!
+    base(&m, 130, 0); m.w[3] = 250;
+    uint32_t t_img2da = f + 70, t_simg2da = f + 71, t_psimg2da = f + 72, v_2da = f + 73;
+    op(&m, 71, 3, v_2da, 33u, 11u);
+    op(&m, 25, 8, t_img2da, (uint32_t)T_FLOAT, 1u, 0u, 1u, 0u, 1u, 0u);   // Dim 2D, Arrayed=1
+    op(&m, 27, 2, t_simg2da, t_img2da);
+    op(&m, 32, 3, t_psimg2da, 0u, t_simg2da);
+    op(&m, 59, 3, t_psimg2da, v_2da, 0u);
+    emit_scale_fn(&m, f, f + 1);
+    op(&m, 54, 4, (uint32_t)T_INT, f + 5, 0u, (uint32_t)T_INT);
+    emit_scaled_fetch(&m, f, V_TEX, C_0, f + 10);
+    fetch(&m, t_psimg2da, v_2da, t_simg2da, t_img2da, f + 40);
+    op(&m, 56, 0);
+    vkrs_spv_scan(m.w, m.n, 130, &fb);
+    CHECK(fb.per_bind && fb.n == 1 && vkrs_fb_slot(&fb, 7) == 1 && !vkrs_fb_has(&fb, 11), "2DArray beside scaled plain 2D stays per_bind=1: pb=%u n=%u", fb.per_bind, fb.n);
+}
+
 int main(void) {
-    t_parse(); t_dim(); t_px(); t_tile(); t_region(); t_deny(); t_scan(); t_fetch_bindings();   // PEANUTS: #734
+    t_parse(); t_dim(); t_px(); t_tile(); t_region(); t_deny(); t_scan(); t_fetch_bindings(); t_fetch_per_bind();   // PEANUTS: #734
     if (fails) { printf("t_android_resscale: %d FAILED\n", fails); return 1; }
     printf("t_android_resscale: ok\n");
     return 0;

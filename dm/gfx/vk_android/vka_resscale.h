@@ -72,42 +72,77 @@ static inline int vkrs_deny_add(vkrs_deny *t, uint32_t w, uint32_t h, uint32_t f
 // samples by normalized coordinates reads right at any scale (#703: Digimon Story Time Stranger's lighting pass samples a 512x512 asset beside its scaled G-buffer).
 // all: such a fetch or query whose image comes from no variable with a binding, or more bindings than b holds: every 2D texture of the stage counts
 #define VKRS_FB_MAX 24
-typedef struct { uint16_t b[VKRS_FB_MAX]; uint8_t n, all; } vkrs_fb;
+typedef struct {
+    uint16_t b[VKRS_FB_MAX];
+    uint8_t slot[VKRS_FB_MAX];   // render_scale[] index (1..72) for b[i]; 0 = unknown
+    uint8_t n, all, per_bind;    // per_bind = 1 when !all && n > 0 && every b[i] has a verified slot in 1..72
+} vkrs_fb;
 static inline int vkrs_fb_has(const vkrs_fb *f, uint32_t binding) {
     if (f->all) return 1;
     for (uint32_t i = 0; i < f->n; i++) if (f->b[i] == binding) return 1;
     return 0;
 }
+static inline uint8_t vkrs_fb_slot(const vkrs_fb *f, uint32_t binding) {
+    if (!f->per_bind) return 0;
+    for (uint32_t i = 0; i < f->n; i++) if (f->b[i] == binding) return f->slot[i];
+    return 0;
+}
+static inline int vkrs_fb_set_slot(vkrs_fb *f, uint32_t binding, uint8_t slot) {
+    for (uint32_t i = 0; i < f->n; i++) {
+        if (f->b[i] == binding) {
+            if (f->slot[i] && f->slot[i] != slot) return 0;   // conflicting slots for the same binding
+            f->slot[i] = slot;
+            return 1;
+        }
+    }
+    return 1;
+}
 enum { VKRS_SPV_RT = 1, VKRS_SPV_TEX = 2, VKRS_SPV_PIXEL = 4, VKRS_RENDER_SCALE_MEMBER = 5 };
 static inline unsigned vkrs_spv_scan(const uint32_t *w, size_t nw, uint32_t binding, vkrs_fb *fb) {   // PEANUTS: #734
     if (nw < 5 || w[0] != 0x07230203u) return 0;
     uint32_t bound = w[3]; if (!bound || bound > (1u << 22)) return 0;
-    typedef struct { uint32_t cv, bind, src; uint8_t isc, hasb, set1, dim1; } vkrs_id;   // a 32-bit constant's value; a variable's binding and set + 1; an image's Dim + 1 (types, pointers, values); src: the variable a value comes from + 1   // PEANUTS: #734
+    typedef struct {
+        uint32_t cv, bind, src, vc, qsrc;
+        uint8_t isc, hasb, set1, dim1, arr_ms, plain2d, scale_fn, hasc, sidx;
+    } vkrs_id;   // a 32-bit constant's value; a variable's binding and set + 1; an image's Dim + 1 (types, pointers, values); src: the variable a value comes from + 1   // PEANUTS: #734
     vkrs_id *id = (vkrs_id *)calloc(bound, sizeof *id); if (!id) return 0;
     unsigned out = 0;
-    if (fb) { fb->n = 0; fb->all = 0; }   // PEANUTS: #734
+    uint32_t cur_fn = 0;
+    if (fb) memset(fb, 0, sizeof *fb);   // PEANUTS: #734
     #define VKRS_OK(x) ((x) < bound)
     for (size_t p = 5; p < nw;) {
         uint32_t op = w[p] & 0xffff, n = w[p] >> 16; const uint32_t *a = w + p + 1;
         if (!n || p + n > nw) break;
         switch (op) {
+        case 54: cur_fn = (n >= 3 && VKRS_OK(a[1])) ? a[1] : 0; break;                                                                                                                       // OpFunction
+        case 56: cur_fn = 0; break;                                                                                                                                                          // OpFunctionEnd
         case 71: if (n >= 4 && VKRS_OK(a[0])) { if (a[1] == 33) { id[a[0]].bind = a[2]; id[a[0]].hasb = 1; } else if (a[1] == 34) id[a[0]].set1 = (uint8_t)(a[2] < 254 ? a[2] + 1 : 255); } break;   // OpDecorate Binding / DescriptorSet
         case 43: if (n == 4 && VKRS_OK(a[1])) { id[a[1]].cv = a[2]; id[a[1]].isc = 1; } break;                                                                                                // OpConstant, 32 bits
-        case 25: if (n >= 4 && VKRS_OK(a[0])) id[a[0]].dim1 = (uint8_t)(a[2] < 254 ? a[2] + 1 : 0); break;                                                                                   // OpTypeImage
-        case 27: case 28: case 29: if (n >= 3 && VKRS_OK(a[0]) && VKRS_OK(a[1])) id[a[0]].dim1 = id[a[1]].dim1; break;                                                                        // OpTypeSampledImage, arrays of them
-        case 32: if (n >= 4 && VKRS_OK(a[0]) && VKRS_OK(a[2])) id[a[0]].dim1 = id[a[2]].dim1; break;                                                                                          // OpTypePointer
-        case 59: case 61: case 83: case 86: case 100: if (n >= 3 && VKRS_OK(a[0]) && VKRS_OK(a[1])) id[a[1]].dim1 = id[a[0]].dim1;                                                            // OpVariable, OpLoad, OpCopyObject, OpSampledImage, OpImage: their type's   // PEANUTS: #734
+        case 25: if (n >= 4 && VKRS_OK(a[0])) {                                                                                                                                              // OpTypeImage
+                id[a[0]].dim1 = (uint8_t)(a[2] < 254 ? a[2] + 1 : 0);
+                id[a[0]].arr_ms = (uint8_t)(n >= 7 && (a[4] != 0 || a[5] != 0));
+                id[a[0]].plain2d = (uint8_t)(a[2] == 1 && !id[a[0]].arr_ms);
+            } break;
+        case 27: if (n >= 3 && VKRS_OK(a[0]) && VKRS_OK(a[1])) { id[a[0]].dim1 = id[a[1]].dim1; id[a[0]].arr_ms = id[a[1]].arr_ms; id[a[0]].plain2d = id[a[1]].plain2d; } break;             // OpTypeSampledImage
+        case 28: case 29: if (n >= 3 && VKRS_OK(a[0]) && VKRS_OK(a[1])) { id[a[0]].dim1 = id[a[1]].dim1; id[a[0]].arr_ms = id[a[1]].arr_ms; } break;                                         // OpTypeArray / OpTypeRuntimeArray (not plain2d)
+        case 32: if (n >= 4 && VKRS_OK(a[0]) && VKRS_OK(a[2])) { id[a[0]].dim1 = id[a[2]].dim1; id[a[0]].arr_ms = id[a[2]].arr_ms; id[a[0]].plain2d = id[a[2]].plain2d; } break;             // OpTypePointer
+        case 59: case 61: case 83: case 86: case 100: if (n >= 3 && VKRS_OK(a[0]) && VKRS_OK(a[1])) {                                                                                        // OpVariable, OpLoad, OpCopyObject, OpSampledImage, OpImage: their type's   // PEANUTS: #734
+                id[a[1]].dim1 = id[a[0]].dim1; id[a[1]].arr_ms = id[a[0]].arr_ms; id[a[1]].plain2d = id[a[0]].plain2d;
+            }
             if (n >= 3 && VKRS_OK(a[1])) id[a[1]].src = op == 59 ? a[1] + 1 : n >= 4 && VKRS_OK(a[2]) ? id[a[2]].src : 0;                                                                    // the variable itself; the operand's
             break;
         case 65: case 66:                                                                                                                                                                    // OpAccessChain, OpInBoundsAccessChain
-            if (n >= 4 && VKRS_OK(a[0]) && VKRS_OK(a[1])) id[a[1]].dim1 = id[a[0]].dim1;
+            if (n >= 4 && VKRS_OK(a[0]) && VKRS_OK(a[1])) { id[a[1]].dim1 = id[a[0]].dim1; id[a[1]].arr_ms = id[a[0]].arr_ms; }
             if (n >= 4 && VKRS_OK(a[1]) && VKRS_OK(a[2])) id[a[1]].src = id[a[2]].src;   // PEANUTS: #734
-            if (n >= 5 && VKRS_OK(a[2]) && VKRS_OK(a[3]) && id[a[2]].hasb && id[a[2]].bind == binding && id[a[2]].set1 <= 1 && id[a[3]].isc && id[a[3]].cv == VKRS_RENDER_SCALE_MEMBER)
-                out |= n >= 6 && VKRS_OK(a[4]) && id[a[4]].isc && id[a[4]].cv == 0 ? VKRS_SPV_RT : VKRS_SPV_TEX;
+            if (n >= 5 && VKRS_OK(a[2]) && VKRS_OK(a[3]) && id[a[2]].hasb && id[a[2]].bind == binding && id[a[2]].set1 <= 1 && id[a[3]].isc && id[a[3]].cv == VKRS_RENDER_SCALE_MEMBER) {
+                unsigned bit = n >= 6 && VKRS_OK(a[4]) && id[a[4]].isc && id[a[4]].cv == 0 ? VKRS_SPV_RT : VKRS_SPV_TEX;
+                out |= bit;
+                if ((bit & VKRS_SPV_TEX) && cur_fn && VKRS_OK(cur_fn)) id[cur_fn].scale_fn = 1;
+            }
             break;
         case 95: case 98: case 103: case 104:                                                                                                                                                // OpImageFetch, OpImageRead, OpImageQuerySizeLod, OpImageQuerySize
             if (n >= 4 && VKRS_OK(a[2]) && id[a[2]].dim1 >= 2 && id[a[2]].dim1 <= 5) out |= VKRS_SPV_PIXEL;   // Dim 2D, 3D, Cube, Rect
-            if (fb && op != 98 && n >= 4 && VKRS_OK(a[2]) && id[a[2]].dim1 == 2) {                          // a fetch or size query of a 2D image: its binding (the helpers' texture)   // PEANUTS: #734
+            if (fb && op != 98 && n >= 4 && VKRS_OK(a[2]) && id[a[2]].dim1 == 2 && !id[a[2]].arr_ms) {       // a fetch or size query of a non-arrayed, non-MS 2D image: its binding   // PEANUTS: #734
                 uint32_t v = id[a[2]].src;
                 if (!v || !VKRS_OK(v - 1) || !id[v - 1].hasb || id[v - 1].set1 > 1) fb->all = 1;
                 else if (!vkrs_fb_has(fb, id[v - 1].bind)) { if (fb->n < VKRS_FB_MAX) fb->b[fb->n++] = (uint16_t)id[v - 1].bind; else fb->all = 1; }
@@ -116,6 +151,91 @@ static inline unsigned vkrs_spv_scan(const uint32_t *w, size_t nw, uint32_t bind
         default: break;
         }
         p += n;
+    }
+    // Pass 2: recover the exact render_scale[1 + samplerIndex] slot per binding from TexelFetchScale / TextureSizeUnscale calls.
+    // Any ambiguity, dynamic index, missing slot, or conflict leaves fb->per_bind = 0 (safe fallback to legacy all-or-nothing mode).
+    if (fb && !fb->all && fb->n > 0 && (out & VKRS_SPV_TEX)) {
+        for (uint32_t i = 0; i < bound; i++) { id[i].hasc = id[i].isc; id[i].vc = id[i].cv; }
+        int in_sfn = 0, conflict = 0;
+        for (size_t p = 5; p < nw && !conflict;) {
+            uint32_t op = w[p] & 0xffff, n = w[p] >> 16; const uint32_t *a = w + p + 1;
+            if (!n || p + n > nw) break;
+            if (op == 54) { in_sfn = (n >= 3 && VKRS_OK(a[1]) && id[a[1]].scale_fn); p += n; continue; }
+            if (op == 56) { in_sfn = 0; p += n; continue; }
+            if (in_sfn) { p += n; continue; }
+            switch (op) {
+            case 62:   // OpStore ptr obj
+                if (n >= 3 && VKRS_OK(a[0]) && VKRS_OK(a[1])) {
+                    id[a[0]].hasc = id[a[1]].hasc; id[a[0]].vc = id[a[1]].vc;
+                    id[a[0]].sidx = id[a[1]].sidx; id[a[0]].qsrc = id[a[1]].qsrc;
+                }
+                break;
+            case 61: case 83: case 113: case 114: case 124:   // OpLoad, OpCopyObject, OpUConvert, OpSConvert, OpBitcast
+                if (n >= 4 && VKRS_OK(a[1]) && VKRS_OK(a[2])) {
+                    id[a[1]].hasc = id[a[2]].hasc; id[a[1]].vc = id[a[2]].vc;
+                    id[a[1]].sidx = id[a[2]].sidx; id[a[1]].qsrc = id[a[2]].qsrc;
+                }
+                break;
+            case 80:   // OpCompositeConstruct
+                if (n >= 4 && VKRS_OK(a[1])) {
+                    uint8_t s0 = 0;
+                    for (uint32_t k = 2; k + 1 < n; k++) {
+                        if (!VKRS_OK(a[k])) continue;
+                        uint8_t sk = id[a[k]].sidx;
+                        if (!sk) continue;
+                        if (sk == 0xFF || (s0 && s0 != sk)) { s0 = 0xFF; break; }
+                        s0 = sk;
+                    }
+                    id[a[1]].sidx = s0;
+                }
+                break;
+            case 81:   // OpCompositeExtract
+                if (n >= 4 && VKRS_OK(a[1]) && VKRS_OK(a[2])) { id[a[1]].sidx = id[a[2]].sidx; id[a[1]].qsrc = id[a[2]].qsrc; }
+                break;
+            case 79: case 82:   // OpVectorShuffle / OpCompositeInsert
+                if (n >= 5 && VKRS_OK(a[1]) && VKRS_OK(a[2]) && VKRS_OK(a[3])) {
+                    uint8_t s0 = id[a[2]].sidx, s1 = id[a[3]].sidx;
+                    id[a[1]].sidx = (s0 == 0xFF || s1 == 0xFF || (s0 && s1 && s0 != s1)) ? 0xFF : (s0 ? s0 : s1);
+                }
+                break;
+            case 57:   // OpFunctionCall res fn arg0 arg1 ...
+                if (n >= 4 && VKRS_OK(a[1]) && VKRS_OK(a[2]) && id[a[2]].scale_fn) {
+                    if (n >= 6 && VKRS_OK(a[3]) && VKRS_OK(a[4]) && id[a[4]].hasc && id[a[4]].vc < 72) {
+                        uint8_t slot = (uint8_t)(id[a[4]].vc + 1);
+                        id[a[1]].sidx = slot;
+                        uint32_t qv = id[a[3]].qsrc;
+                        if (qv) {
+                            if (VKRS_OK(qv - 1) && id[qv - 1].hasb && id[qv - 1].set1 <= 1) {
+                                if (!vkrs_fb_set_slot(fb, id[qv - 1].bind, slot)) conflict = 1;
+                            } else conflict = 1;
+                        }
+                    } else conflict = 1;
+                }
+                break;
+            case 95:   // OpImageFetch res img coord ...
+                if (n >= 5 && VKRS_OK(a[2]) && VKRS_OK(a[3]) && id[a[2]].dim1 == 2 && !id[a[2]].arr_ms) {
+                    uint32_t v = id[a[2]].src;
+                    uint8_t slot = id[a[3]].sidx;
+                    if (v && VKRS_OK(v - 1) && id[v - 1].hasb && id[v - 1].set1 <= 1) {
+                        if (slot >= 1 && slot <= 72) {
+                            if (!vkrs_fb_set_slot(fb, id[v - 1].bind, slot)) conflict = 1;
+                        } else if (id[a[2]].plain2d) conflict = 1;
+                    } else conflict = 1;
+                }
+                break;
+            case 103: case 104:   // OpImageQuerySizeLod / OpImageQuerySize
+                if (n >= 4 && VKRS_OK(a[1]) && VKRS_OK(a[2]) && id[a[2]].dim1 == 2 && !id[a[2]].arr_ms)
+                    id[a[1]].qsrc = id[a[2]].src;
+                break;
+            default: break;
+            }
+            p += n;
+        }
+        if (!conflict) {
+            int all_mapped = 1;
+            for (uint32_t i = 0; i < fb->n; i++) if (fb->slot[i] < 1 || fb->slot[i] > 72) { all_mapped = 0; break; }
+            if (all_mapped) fb->per_bind = 1;
+        }
     }
     #undef VKRS_OK
     free(id);
