@@ -2733,7 +2733,7 @@ static void rs_fetch_fix(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) 
         else if (!ns && !mixed) vka_rs_st.fd_none++;
     }
 }
-// Read-only refresh of g_rsx after a later scale change (vka_rp_rs or RS_WHY_STANDIN): never ends a pass or double-counts stats
+// Read-only refresh of g_rsx after a later scale change (vka_rp_rs): never ends a pass or double-counts stats
 static void rs_fetch_refresh(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) {
     memset(g_rsx, 0, sizeof g_rsx);
     for (int st = 0; st < VKA_NSTAGE; st++) {
@@ -4766,17 +4766,6 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
         make_sampled_images(sh, 0);
         bc_sync_reads(sh, 0, "dispatch sampled texture");   // (no pass is open: vka_rp_end above)
     }
-    if (vka_rs_on() && sh[5] && sh[5]->rs_fetch && (g_wk.st_img & (1u << 5))) {   // PEANUTS: demote scaled storage images (RS_WHY_STORAGE) before rs_fetch_fix snapshots im->rsc
-        for (int i = 0; i < g_wk.n[5]; i++) {
-            const vka_res *r = &g_wk.r[5][i];
-            if (r->what == VKA_R_IMG && r->tid && r->desc == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE) {
-                vka_img *im = vka_tex_id_img(r->tid, g_cb);
-                if (im && im->rsc && vka_tex_id_storage_pending(r->tid))
-                    vka_tex_id_view(r->tid, g_cb, r->dim, wbf_view_of_binding(1, r->flags, DMSH_VK_BF_RW), NULL);
-            }
-        }
-    }
-    if (vka_rs_on()) rs_fetch_fix(sh, d);   // PEANUTS: DM_RES_SCALE: a shader that fetches by pixel sees its 2D textures at one scale
     if (g_do_nk || g_do_all) dobj_note(sh[5]->key, g_wk.r[5], g_wk.n[5]);   // DM_VK_DISP_OBJ (g_do_nk -1: not read yet)
     p = img_retype(sh[5], &lay, p);
     if (!p) { g_skipped++; g_skip_warm++; return; }   // PEANUTS: its retyped variant is being made in the background
@@ -4799,7 +4788,6 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
     // own pipeline is made above (vka_cs_pipeline) whatever the mode, so 0 runs it at once; FSR's and SGSR's pipelines are made at their first use (nf_pipe, ndsr_sgsr);
     // fmt_ok is the device's answer for the formats, the same in every mode. Each change is logged once ("NDSR upscaler: DM_VK_NDSR=..."), and a network that a choice can
     // replace is reported to the launcher (nxhost_ndsr_status), which shows the panel's Upscaler rows only then
-    int ndsr_rs_down = 0;
     { static int fmt_ok = -1, noted, last = -1; int mode = g_ndsr, on = mode > 0;
       // Every variant of Donkey Kong Bananza's network: the exact 2x one (14a8aaf3e0a9edbd) and the others the game picks at other ratios (9e5597e2fcfc3c2f at 1.833: 27 ms of
       // the GPU at 1080p, a hitch at every step of the dynamic resolution, 2026-11-05), known by their shape: 128-wide workgroups in x, 8-12 KB of shared memory, flags 0x84
@@ -4823,10 +4811,7 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
         for (int i = 0; i < g_wk.n[5]; i++) { const vka_res *r = &g_wk.r[5][i];
           if (r->desc == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER && r->tid) tin = r->tid; else if (r->desc == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE && r->tid) tout = r->tid; }
         vka_img *a = tin ? vka_tex_id_img(tin, g_cb) : NULL, *b = tout ? vka_tex_id_img(tout, g_cb) : NULL;
-        if (vka_rs_on()) {   // PEANUTS: DM_RES_SCALE: an upscaler's input and output at the sizes it was made for
-            if (a && a->rsc) { if (vka_tex_rs_down(a, g_cb, RS_WHY_STANDIN)) ndsr_rs_down = 1; else vka_rs_st.skip++; }
-            if (b && b->rsc) { if (vka_tex_rs_down(b, g_cb, RS_WHY_STANDIN)) ndsr_rs_down = 1; else vka_rs_st.skip++; }
-        }
+        if (vka_rs_on()) { if (a && a->rsc && !vka_tex_rs_down(a, g_cb, RS_WHY_STANDIN)) vka_rs_st.skip++; if (b && b->rsc && !vka_tex_rs_down(b, g_cb, RS_WHY_STANDIN)) vka_rs_st.skip++; }   // PEANUTS: DM_RES_SCALE: an upscaler's input and output at the sizes it was made for
         // The textures' own formats, not their images': an image is shared by the textures of one memory and shape and made in the first one's format (Ocarina of Time's
         // RGB9E5 input lives in a B10G11R11 image, so judged by the image it read as the colour: washed out, over-bright)
         VkFormat fa = tin ? vka_tex_id_vkfmt(tin) : VK_FORMAT_UNDEFINED, fb = tout ? vka_tex_id_vkfmt(tout) : VK_FORMAT_UNDEFINED;
@@ -4865,7 +4850,18 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
         }
       } }
   ndsr_net:
-    if (ndsr_rs_down) rs_fetch_refresh(sh, d);
+    if (vka_rs_on()) {   // PEANUTS: DM_RES_SCALE: demote scaled storage images (RS_WHY_STORAGE) after img_retype/NDSR and before rs_fetch_fix snapshots im->rsc
+        if (sh[5]->rs_fetch && (g_wk.st_img & (1u << 5))) {
+            for (int i = 0; i < g_wk.n[5]; i++) {
+                const vka_res *r = &g_wk.r[5][i];
+                if (r->what == VKA_R_IMG && r->tid && r->desc == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE) {
+                    vka_img *im = vka_tex_id_img(r->tid, g_cb);
+                    if (im && im->rsc && !vka_tex_rs_down(im, g_cb, RS_WHY_STORAGE)) vka_rs_st.skip++;
+                }
+            }
+        }
+        rs_fetch_fix(sh, d);
+    }
     vktb_memo_reset(&g_tig);   // PEANUTS: this dispatch's answers (tbuf_img_gpu)
     for (int i = 0; i < g_wk.n[5]; i++) if (g_wk.r[5][i].what == VKA_R_TEX && g_wk.r[5][i].tid && g_wk.r[5][i].desc != VK_DESCRIPTOR_TYPE_STORAGE_IMAGE && vka_tex_id_is_buffer(g_wk.r[5][i].tid)
                                             && tbuf_img_gpu(g_wk.r[5][i].tid, g_wk.r[5][i].dim))   // PEANUTS: only where the choice is upstream's copy (tbuf_img_gpu)
