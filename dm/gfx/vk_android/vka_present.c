@@ -927,6 +927,8 @@ static void frame_rate(double period) {
 }
 void vka_present_rates(int *fps, double *hz) { if (fps) *fps = g_fps_set; if (hz) *hz = g_refresh_ns ? 1e9 / (double)g_refresh_ns : 0; }   // the pace line (vka_perf.c)
 static int g_fg_on;   // frame generation on (present thread): its generated frames follow the panel's refresh (vka_framegen.c), so the refresh is read on while it runs
+static _Atomic int g_fg_gen;   // 1 while frame generation is actively emitting extra frames (ng > 0); read by vka_exec.c on single-queue drivers
+int vka_present_fg_generating(void) { return atomic_load_explicit(&g_fg_gen, memory_order_relaxed); }
 static void refresh_poll(void) {
     if (!V.display_timing || !vk.vkGetRefreshCycleDurationGOOGLE) return;
     // After a window frame rate change every 30 presents until 300; with frame generation on also every 240 after that (the panel may change on its own: LTPO, thermal)
@@ -1153,6 +1155,8 @@ static int present_one(const pq_item *it) {
     void vka_qhold_add(int k, uint64_t ns); uint64_t th0 = now_ns();
     r = vka_hung() ? VK_ERROR_DEVICE_LOST : vk.vkQueueSubmit(V.q, 1, &si, g_fr[k].fence);
     uint64_t th1 = now_ns();
+    vka_qhold_add(0, th1 - th0);
+    if (V.pq) pthread_mutex_unlock(&V.qmu);   // dedicated present queue: release V.qmu before vkQueuePresentKHR so submit/encoder threads never stall on display backpressure
     VkResult pr = r;
     if (!r) {
         // PEANUTS: choose the deadline after GPU/gate/queue waits and submission. A time chosen before them could already be past at QueuePresent,
@@ -1193,11 +1197,16 @@ static int present_one(const pq_item *it) {
                         pt.presentID, (unsigned long long)now_ns(), (unsigned long long)want, (unsigned long long)grid,
                         (unsigned long long)g_panel.period, (unsigned long long)period, (unsigned long long)(th1 - th0),
                         (unsigned long long)atomic_load_explicit(&g_presentation_deadline, memory_order_relaxed));
-        pr = vk.vkQueuePresentKHR(V.q, &pi);
+        if (V.pq) {
+            pthread_mutex_lock(&V.pmu);
+            pr = vk.vkQueuePresentKHR(V.pq, &pi);
+            pthread_mutex_unlock(&V.pmu);
+        } else {
+            pr = vk.vkQueuePresentKHR(V.q, &pi);
+        }
         if (trace) VLOG("present trace return id=%u at=%llu result=%d", pt.presentID, (unsigned long long)now_ns(), pr);
     }
-    vka_qhold_add(0, th1 - th0); vka_qhold_add(1, now_ns() - th1);
-    pthread_mutex_unlock(&V.qmu);
+    if (!V.pq) { vka_qhold_add(1, now_ns() - th1); pthread_mutex_unlock(&V.qmu); }
     if (!r) { g_fr[k].used = 1; g_fr[k].held = im; vka_ctl_shot_done(g_fr[k].fence); }
     else vka_tex_drop(im);
     if (rb) vka_rb_submitted(g_fr[k].fence, !r);   // PEANUTS: texture readback: the copies recorded above are done when this fence signals
@@ -1220,7 +1229,7 @@ static void *present_main(void *arg) {
         uint64_t pq_t0 = now_ns();
         while (g_pq_read == g_pq_fill && g_win_ack == g_win_gen) pthread_cond_wait(&g_pcv, &g_pmu);
         uint64_t pq_wait_ns = now_ns() - pq_t0;
-        if (g_win_ack != g_win_gen) { window_take(); prev_acq_ns = prev_gpu_ns = 0; continue; }
+        if (g_win_ack != g_win_gen) { atomic_store_explicit(&g_fg_gen, 0, memory_order_relaxed); window_take(); prev_acq_ns = prev_gpu_ns = 0; continue; }
         pq_item it = g_pq[g_pq_read % PQ]; g_pq_read++;
         pthread_mutex_unlock(&g_pmu);
         vka_img *gen[VKA_FG_MAX]; double hold = 0, out_period = 0; uint64_t fg_wait_ns = 0;   // frame generation: the images shown before this frame, each for hold seconds
@@ -1230,6 +1239,7 @@ static void *present_main(void *arg) {
         if (vka_rs_on()) pthread_mutex_unlock(&vka_rs_mu);   // PEANUTS
         double game_period = it.period;
         g_fg_on = out_period > 0;
+        atomic_store_explicit(&g_fg_gen, ng > 0, memory_order_relaxed);
         if (out_period > 0) it.period = out_period;
         g_fg_acq_ns = 0; g_fg_gpu_ns = fg_wait_ns;   // PEANUTS(upstream-candidate): frame generation's wait for this frame's fence is game wait too
         // PEANUTS: DM_LSFG_GEN_PREWAIT (live, default 1): a generated frame's copy carries the game frame's fence, so present_one gives it the CPU pre-wait (DM_VK_PRESENT_PREWAIT)

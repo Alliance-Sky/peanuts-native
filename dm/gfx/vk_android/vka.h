@@ -109,7 +109,7 @@ void vka_exec_counts(uint64_t *ops, uint64_t *subs, uint64_t *rec_ns);   // vka_
 
 // ---------- Device (vka_dev.c) ----------
 typedef struct {
-    VkInstance inst; VkPhysicalDevice pd; VkDevice dev; VkQueue q; uint32_t qf;
+    VkInstance inst; VkPhysicalDevice pd; VkDevice dev; VkQueue q, pq; uint32_t qf;   // pq: dedicated present queue when qf exposes >= 2 queues (NULL on single-queue drivers)
     VkPhysicalDeviceProperties props; VkPhysicalDeviceMemoryProperties memp;
     int placed, placed_range, unmap_reserve, fd_alias, bda, uab, display_timing, has_android_surface;
     int mem_budget;                                 // VK_EXT_memory_budget: the texture cache's limit reads the image heap's budget and usage (vka_tex.c, vka_texlimit.h)
@@ -147,7 +147,7 @@ typedef struct {
     VkDeviceSize placed_align, max_alloc;
     uint32_t guest_type, local_type, upload_type;   // guest RAM (DEVICE_LOCAL|HOST_VISIBLE|HOST_COHERENT|HOST_CACHED, or the nearest), images, upload arenas
     VkSemaphore tl;                                 // the timeline: value n = submission n has completed
-    pthread_mutex_t qmu;                            // the queue is shared by the submit and present threads
+    pthread_mutex_t qmu, pmu;                       // qmu serializes V.q; pmu serializes V.pq (never nested with qmu)
     int sparse_buf;                                 // sparse buffers can be bound (vka_vwin_run): sparseBinding and sparseResidencyBuffer, binding on the replay's queue
     int sparse_res;                                 // sparse residency images can be made (vka_sparse.c): binding on the queue, 2D residency, standard block shape, strict non-resident reads
     uint64_t tl_queued;                             // the highest timeline value a vkQueueSubmit so far signals (under qmu): what a later submission on the queue may wait for
@@ -822,6 +822,7 @@ int vka_present_origin_ll(void);   // PEANUTS: the presented window's origin (vk
 int vka_queue_origin_ll(void);   // the submitting queue's raster origin (nvnQueueBuilder flags): the winding flips with it
 int vka_depth_zero(void);        // nvnDeviceSetDepthMode NEAR_IS_ZERO (else GL's near = -w)
 void vka_present_init(void);
+int vka_present_fg_generating(void);   // 1 while frame generation is actively emitting extra frames (vka_present.c)
 // The overlay's counts (vka_fps.c): each image the present thread handed to the swapchain (shown), the game's own or a generated one; frame generation's state
 void vka_fps_note(int shown, int generated);
 void vka_fps_fg(int state, int mult);
