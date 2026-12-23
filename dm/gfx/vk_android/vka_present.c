@@ -927,8 +927,9 @@ static void frame_rate(double period) {
 }
 void vka_present_rates(int *fps, double *hz) { if (fps) *fps = g_fps_set; if (hz) *hz = g_refresh_ns ? 1e9 / (double)g_refresh_ns : 0; }   // the pace line (vka_perf.c)
 static int g_fg_on;   // frame generation on (present thread): its generated frames follow the panel's refresh (vka_framegen.c), so the refresh is read on while it runs
-static _Atomic int g_fg_gen;   // 1 while frame generation is actively emitting extra frames (ng > 0); read by vka_exec.c on single-queue drivers
-int vka_present_fg_generating(void) { return atomic_load_explicit(&g_fg_gen, memory_order_relaxed); }
+static uint64_t g_pres_frame_ns, g_pres_ema_ns;   // present-thread only: per-game-frame vkQueuePresentKHR V.qmu hold sum and 8-frame EMA (!V.pq)
+static _Atomic int g_pres_contended;              // 1 while single-queue vkQueuePresentKHR lock hold EMA >= 4.0 ms (released <= 2.5 ms); read by vka_exec.c
+int vka_present_q_contended(void) { return atomic_load_explicit(&g_pres_contended, memory_order_relaxed); }
 static void refresh_poll(void) {
     if (!V.display_timing || !vk.vkGetRefreshCycleDurationGOOGLE) return;
     // After a window frame rate change every 30 presents until 300; with frame generation on also every 240 after that (the panel may change on its own: LTPO, thermal)
@@ -1206,7 +1207,12 @@ static int present_one(const pq_item *it) {
         }
         if (trace) VLOG("present trace return id=%u at=%llu result=%d", pt.presentID, (unsigned long long)now_ns(), pr);
     }
-    if (!V.pq) { vka_qhold_add(1, now_ns() - th1); pthread_mutex_unlock(&V.qmu); }
+    if (!V.pq) {
+        uint64_t t2 = now_ns(), pns = t2 > th1 ? t2 - th1 : 0;
+        vka_qhold_add(1, pns);
+        pthread_mutex_unlock(&V.qmu);
+        if (!r) g_pres_frame_ns += pns;
+    }
     if (!r) { g_fr[k].used = 1; g_fr[k].held = im; vka_ctl_shot_done(g_fr[k].fence); }
     else vka_tex_drop(im);
     if (rb) vka_rb_submitted(g_fr[k].fence, !r);   // PEANUTS: texture readback: the copies recorded above are done when this fence signals
@@ -1229,7 +1235,7 @@ static void *present_main(void *arg) {
         uint64_t pq_t0 = now_ns();
         while (g_pq_read == g_pq_fill && g_win_ack == g_win_gen) pthread_cond_wait(&g_pcv, &g_pmu);
         uint64_t pq_wait_ns = now_ns() - pq_t0;
-        if (g_win_ack != g_win_gen) { atomic_store_explicit(&g_fg_gen, 0, memory_order_relaxed); window_take(); prev_acq_ns = prev_gpu_ns = 0; continue; }
+        if (g_win_ack != g_win_gen) { g_pres_frame_ns = 0; g_pres_ema_ns = 0; atomic_store_explicit(&g_pres_contended, 0, memory_order_relaxed); window_take(); prev_acq_ns = prev_gpu_ns = 0; continue; }
         pq_item it = g_pq[g_pq_read % PQ]; g_pq_read++;
         pthread_mutex_unlock(&g_pmu);
         vka_img *gen[VKA_FG_MAX]; double hold = 0, out_period = 0; uint64_t fg_wait_ns = 0;   // frame generation: the images shown before this frame, each for hold seconds
@@ -1239,9 +1245,8 @@ static void *present_main(void *arg) {
         if (vka_rs_on()) pthread_mutex_unlock(&vka_rs_mu);   // PEANUTS
         double game_period = it.period;
         g_fg_on = out_period > 0;
-        atomic_store_explicit(&g_fg_gen, ng > 0, memory_order_relaxed);
         if (out_period > 0) it.period = out_period;
-        g_fg_acq_ns = 0; g_fg_gpu_ns = fg_wait_ns;   // PEANUTS(upstream-candidate): frame generation's wait for this frame's fence is game wait too
+        g_fg_acq_ns = 0; g_fg_gpu_ns = fg_wait_ns; g_pres_frame_ns = 0;   // PEANUTS(upstream-candidate): frame generation's wait for this frame's fence is game wait too
         // PEANUTS: DM_LSFG_GEN_PREWAIT (live, default 1): a generated frame's copy carries the game frame's fence, so present_one gives it the CPU pre-wait (DM_VK_PRESENT_PREWAIT)
         // and its submission waits for that timeline value as the game frame's does. With fence 0 the copy went to the queue at once, and with host-signalled timelines the
         // driver could hold it back while Android already showed the image (black bands on the AYN Thor, gone with DM_VK_TL_HOST=0). 0: fence 0, as before
@@ -1251,6 +1256,13 @@ static void *present_main(void *arg) {
         if (g_fg_on && !ng) { int nxhost_fps_limit_get(void) __attribute__((weak)); int lim = &nxhost_fps_limit_get ? nxhost_fps_limit_get() : 0; if (lim > 0 && game_period < 1.0 / lim) game_period = 1.0 / lim; }
         it.hold = ng ? hold : game_period;
         int shown = present_one(&it);
+        if (!V.pq && shown) {
+            uint64_t samp = g_pres_frame_ns > 30000000ull ? 30000000ull : g_pres_frame_ns;
+            g_pres_ema_ns = g_pres_ema_ns ? (g_pres_ema_ns * 7 + samp) / 8 : samp;
+            int was = atomic_load_explicit(&g_pres_contended, memory_order_relaxed);
+            if (!was && g_pres_ema_ns >= 4000000ull) atomic_store_explicit(&g_pres_contended, 1, memory_order_relaxed);
+            else if (was && g_pres_ema_ns <= 2500000ull) atomic_store_explicit(&g_pres_contended, 0, memory_order_relaxed);
+        }
         vka_tex_drop(it.pin);   // PEANUTS(upstream-candidate): the game's present's hold (vka_present_fill)
         prev_acq_ns = g_fg_acq_ns; prev_gpu_ns = g_fg_gpu_ns;   // PEANUTS(upstream-candidate)
         // The game's present already counted this frame (hle_nvn.c dump_frame calls dm_guest_frame_tick, the `[nvn] frame` count): a second tick here ran the

@@ -749,12 +749,12 @@ void vka_rp_sub_begin(uint64_t reserved) {   // PEANUTS: known before texture pr
     // N's GPU work (Breath of the Wild) leaves it idle that long every frame; the GPU then also ran under the clock governor's step-up (81 % busy at 550-615 MHz). Breath of
     // the Wild's field on the Thor (Turnip): 47.2 -> 52.5 fps, head 3.4 -> 1.9 ms, GPU clock 615 -> 680 MHz; 64 for the in-pass split was worse (39 fps), 100 and 250 a
     // little worse than 150 (2026-11-21)
-    int fg_single = !V.pq && vka_present_fg_generating();
+    int q_cont = !V.pq && vka_present_q_contended();
     int cd_env = VKA_ENV("DM_VK_CHUNK", -1);
-    g_chunk_draws = cd_env >= 0 ? cd_env : (fg_single ? 600 : 150);   // live: from the next submission (600 on single-queue LSFG to cut V.qmu lock contention)
+    g_chunk_draws = cd_env >= 0 ? cd_env : (q_cont ? 600 : 150);   // live: from the next submission (600 on contended single-queue present to cut V.qmu lock stalls)
     int cp_def = (V.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY || V.driver_id == VK_DRIVER_ID_MESA_PANVK) ? 0 : VKA_CHUNK_PASS_DEFAULT;
     int cp_env = VKA_ENV("DM_VK_CHUNK_PASS", -1);
-    g_chunk_pass = cp_env >= 0 ? cp_env : (fg_single && cp_def ? 600 : cp_def);   // live: from the next submission (0 on Mali/PanVK TBDR, 600 on single-queue LSFG, VKA_CHUNK_PASS_DEFAULT elsewhere)
+    g_chunk_pass = cp_env >= 0 ? cp_env : (q_cont && cp_def ? 600 : cp_def);   // live: from the next submission (0 on Mali/PanVK TBDR, 600 on contended single-queue present, VKA_CHUNK_PASS_DEFAULT elsewhere)
     g_nx = 0; g_chunk_d0 = g_stat_draws;
     g_t_begin += now_ns() - tb0;
 }
