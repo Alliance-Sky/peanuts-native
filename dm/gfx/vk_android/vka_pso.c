@@ -31,11 +31,16 @@
 #include <time.h>
 
 // PEANUTS: keep background shader compiler threads off the prime CPU cluster (highest cpuinfo_max_freq tier) to cut cold-launch die-temp spikes;
-// safe no-op on uniform SoCs or unreadable sysfs. On 2-cluster big.LITTLE SoCs with no mid tier (<75% of max_f), live frame-miss threads (as_main/cq_main) stay unpinned to avoid A55 stalls.
+// safe no-op on uniform SoCs or unreadable sysfs. On 2-cluster big.LITTLE SoCs with no non-LITTLE mid tier, live frame-miss and startup prep/prewarm threads stay unpinned to avoid A55 stalls.
 static pthread_once_t g_bg_aff_once = PTHREAD_ONCE_INIT;
 static cpu_set_t g_bg_aff_mask;
 static int g_bg_aff_ready, g_bg_aff_has_mid;
-static __thread int g_bg_thread;   // 1 = speculative/bg, 2 = live miss
+static __thread int g_bg_thread;   // 1 = speculative/bg, 2 = live miss / startup prep
+static int pso_cpu_is_known_little(unsigned impl, unsigned part) {
+    if (impl == 0x41u) return part == 0xd03u || part == 0xd04u || part == 0xd05u || part == 0xd46u || part == 0xd80u || part == 0xd88u;
+    if (impl == 0x51u) return part == 0x801u || part == 0x803u || part == 0x805u;
+    return 0;
+}
 static void pso_bg_affinity_init(void) {
     unsigned long freq[64] = {0}, max_f = 0, min_f = ~0ul;
     long ncpu = sysconf(_SC_NPROCESSORS_CONF);
@@ -58,11 +63,53 @@ static void pso_bg_affinity_init(void) {
         if (f < min_f) min_f = f;
     }
     if (n_found < 2 || max_f <= min_f) return;
+    unsigned char is_little[64] = {0};
+    int have_midr = 0, have_cap = 0;
+    FILE *f = fopen("/proc/cpuinfo", "r");
+    if (f) {
+        char line[128]; int cur = -1; unsigned impl = 0, part = 0;
+        while (fgets(line, sizeof line, f)) {
+            char *col = strchr(line, ':'); if (!col) continue;
+            if (!strncmp(line, "processor", 9) && (line[9] == ' ' || line[9] == '\t' || line[9] == ':')) {
+                if (cur >= 0 && cur < lim && (impl || part)) { have_midr = 1; if (pso_cpu_is_known_little(impl, part)) is_little[cur] = 1; }
+                cur = (int)strtol(col + 1, NULL, 10); impl = 0; part = 0;
+            } else if (!strncmp(line, "CPU implementer", 15)) impl = (unsigned)strtoul(col + 1, NULL, 0);
+            else if (!strncmp(line, "CPU part", 8) && (line[8] == ' ' || line[8] == '\t' || line[8] == ':')) part = (unsigned)strtoul(col + 1, NULL, 0);
+        }
+        if (cur >= 0 && cur < lim && (impl || part)) { have_midr = 1; if (pso_cpu_is_known_little(impl, part)) is_little[cur] = 1; }
+        fclose(f);
+    }
+    unsigned long cap[64] = {0}, max_cap = 0, min_cap = ~0ul; int n_cap = 0;
+    for (int c = 0; c < lim; c++) {
+        char path[80], buf[32];
+        snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpu_capacity", c);
+        int fd = open(path, O_RDONLY);
+        if (fd < 0) continue;
+        ssize_t n = read(fd, buf, sizeof buf - 1);
+        close(fd);
+        if (n <= 0) continue;
+        buf[n] = 0;
+        unsigned long v = strtoul(buf, NULL, 10);
+        if (v) { cap[c] = v; n_cap++; if (v > max_cap) max_cap = v; if (v < min_cap) min_cap = v; }
+    }
+    if (n_cap >= 2 && max_cap > min_cap) {
+        have_cap = 1;
+        for (int c = 0; c < lim; c++) if (cap[c] && cap[c] * 2 < max_cap) is_little[c] = 1;
+    }
+    if (!have_midr && !have_cap) {
+        int n_top = 0, has_third = 0;
+        for (int c = 0; c < lim; c++) if (freq[c]) {
+            if (freq[c] == max_f) n_top++;
+            else if (freq[c] > min_f) has_third = 1;
+        }
+        if (!has_third && n_top >= 4)
+            for (int c = 0; c < lim; c++) if (freq[c] && freq[c] < max_f) is_little[c] = 1;
+    }
     CPU_ZERO(&g_bg_aff_mask);
     int n_np = 0, n_mid = 0;
     for (int c = 0; c < lim; c++) if (freq[c] && freq[c] < max_f) {
         CPU_SET(c, &g_bg_aff_mask); n_np++;
-        if (freq[c] * 4 >= max_f * 3) n_mid++;
+        if (freq[c] * 4 >= max_f * 3 && !is_little[c]) n_mid++;
     }
     if (n_np > 0) {
         g_bg_aff_ready = 1;
@@ -1185,8 +1232,8 @@ static void *opt_main(void *a) {
         { static _Atomic int th_hold;
           for (;;) {
               int ts = vka_thermal_status(); float hr = vka_thermal_headroom();
-              if (ts >= 2 || hr >= 0.75f) atomic_store_explicit(&th_hold, 1, memory_order_relaxed);
-              else if (atomic_load_explicit(&th_hold, memory_order_relaxed) && ts < 2 && !(hr >= 0.70f)) atomic_store_explicit(&th_hold, 0, memory_order_relaxed);
+              if (ts >= 2 || hr >= 0.90f) atomic_store_explicit(&th_hold, 1, memory_order_relaxed);
+              else if (atomic_load_explicit(&th_hold, memory_order_relaxed) && ts < 2 && !(hr >= 0.85f)) atomic_store_explicit(&th_hold, 0, memory_order_relaxed);
               if (!atomic_load_explicit(&th_hold, memory_order_relaxed)) break;
               usleep(1000000); pause_point(); as_wait_idle(0);
           } }   // PEANUTS: hold speculative GPL optimization at high thermals/headroom (linked pipeline draws meanwhile)
@@ -1662,7 +1709,7 @@ static void sw_tf_make(uint32_t t) {
 static void *pw_main(void *a) {
     (void)a; pthread_setname_np(pthread_self(), "vk-prewarm"); vka_fp_host("vk-prewarm");
     setpriority(PRIO_PROCESS, 0, 10);   // this thread (Linux: per-thread nice), under the game's threads
-    pso_bg_affinity(0);
+    pso_bg_affinity(1);
     // PEANUTS: wait for the starter to publish how many threads it created.
     pthread_mutex_lock(&g_pw_start_mu); pthread_mutex_unlock(&g_pw_start_mu);
     const size_t *offs = g_pw_offsets;
@@ -1680,7 +1727,7 @@ static void *pw_main(void *a) {
         if (g_sw_only && mem_mb) { uint64_t av = mem_avail_mb(); if (av && av < mem_mb) { static _Atomic int once; if (!atomic_exchange(&once, 1)) VLOG("Smoother next start: the prewarm stopped at %llu MB available (DM_VK_PREWARM_MEM_MB=%u): this driver holds memory for each pipeline", (unsigned long long)av, mem_mb); break; } }   // PEANUTS: on a driver that does not prewarm, every thread stops (before the wait below, which would wait for a thread that stopped)
         if (me > 0 && mem_mb && !g_sw_only) { uint64_t t0 = 0, av; while (!atomic_load(&g_pp_skip) && (av = mem_avail_mb()) && av < mem_mb && nm < limit && atomic_load(&g_pw_next) < limit - nm) { if (!t0) t0 = now_ns(); usleep(250000); pause_point(); }   // PEANUTS: !g_sw_only
                                 if (t0) atomic_fetch_add(&g_pw_memwait_ns, now_ns() - t0); }
-        if (me > 0 && !g_sw_only) { while (!atomic_load(&g_pp_skip) && nm < limit && atomic_load(&g_pw_next) < limit - nm && (vka_thermal_status() >= 2 || vka_thermal_headroom() >= 0.80f)) { usleep(250000); pause_point(); } }
+        if (me > 0 && !g_sw_only) { while (!atomic_load(&g_pp_skip) && nm < limit && atomic_load(&g_pw_next) < limit - nm && (vka_thermal_status() >= 2 || vka_thermal_headroom() >= 0.85f)) { usleep(250000); pause_point(); } }
         if (g_sw_tf_n && !atomic_load(&g_pp_skip)) { uint32_t t = atomic_fetch_add(&g_sw_tf_next, 1); if (t < g_sw_tf_n) { if (!vka_pwq_worker_enter(&g_pw_quiesce, &g_pp_skip)) break; sw_tf_make(t); vka_pwq_worker_leave(&g_pw_quiesce); continue; } }   // PEANUTS: Smoother next start's capture pipelines first (sw_tf_make)
         uint32_t i = me == 0 ? atomic_fetch_add(&g_pw_next_mesh, 1) : nm;   // the mesh thread: the next mesh record while there is one
         if (i >= nm) { uint32_t q = atomic_fetch_add(&g_pw_next, 1); i = nm + q; }
@@ -2368,9 +2415,9 @@ static void pg_open(void) {
 }
 static void *pp_main(void *a) {
     int me = (int)(intptr_t)a; char nm[16]; snprintf(nm, sizeof nm, "vk-psoprep%d", me); pthread_setname_np(pthread_self(), nm); setpriority(PRIO_PROCESS, 0, 10); vka_fp_host("vk-psoprep");
-    pso_bg_affinity(0);
+    pso_bg_affinity(1);
     for (;;) {
-        while (me > 0 && atomic_load(&g_pp_next) < g_pp_total && !atomic_load(&g_pp_skip) && !atomic_load(&g_pg_lowmem) && (vka_thermal_status() >= 2 || vka_thermal_headroom() >= 0.75f)) usleep(250000);
+        while (me > 0 && atomic_load(&g_pp_next) < g_pp_total && !atomic_load(&g_pp_skip) && !atomic_load(&g_pg_lowmem) && (vka_thermal_status() >= 2 || vka_thermal_headroom() >= 0.85f)) usleep(250000);
         uint32_t i = atomic_fetch_add(&g_pp_next, 1);
         if (i < g_pp_total && !atomic_load(&g_pp_skip) && !atomic_load(&g_pg_lowmem) && vkpg_low_mem(mem_avail_mb(), g_pg_floor)) {
             if (!atomic_exchange(&g_pg_lowmem, 1)) VLOG("preparing shaders: MemAvailable %llu MiB, under %llu MiB (DM_VK_PSO_PREP_MIN_AVAIL_MB): stopped before program %u; the rest is prepared at the next start", (unsigned long long)mem_avail_mb(), (unsigned long long)g_pg_floor, i);
@@ -2387,7 +2434,7 @@ static void *pp_main(void *a) {
         if (pm) atomic_fetch_add(&g_pp_made, 1); else atomic_fetch_add(&g_pp_none, 1);
         uint64_t dpp = now_ns() - t0; if (pm && dpp < 3000000ull) atomic_fetch_add(&g_pp_quick, 1);   // PEANUTS: under 3 ms: found in the driver's cache (a kept cache walked again)
         atomic_fetch_add(&g_pp_ns, dpp);
-        if (me == 0 && pm && dpp >= 10000000ull && !atomic_load(&g_pp_skip) && !atomic_load(&g_pg_lowmem) && (vka_thermal_status() >= 2 || vka_thermal_headroom() >= 0.75f)) usleep(10000);   // PEANUTS: brief cool-down on heavy compiles when hot
+        if (me == 0 && pm && dpp >= 10000000ull && !atomic_load(&g_pp_skip) && !atomic_load(&g_pg_lowmem) && (vka_thermal_status() >= 2 || vka_thermal_headroom() >= 0.85f)) usleep(10000);   // PEANUTS: brief cool-down on heavy compiles when hot
         atomic_fetch_add(&g_pw_processed, 1);
     }
     return NULL;
@@ -2520,8 +2567,8 @@ static void *pf_main(void *a) {
         { static _Atomic int th_hold;
           for (;;) {
               int ts = vka_thermal_status(); float hr = vka_thermal_headroom();
-              if (ts >= 2 || hr >= 0.75f) atomic_store_explicit(&th_hold, 1, memory_order_relaxed);
-              else if (atomic_load_explicit(&th_hold, memory_order_relaxed) && ts < 2 && !(hr >= 0.70f)) atomic_store_explicit(&th_hold, 0, memory_order_relaxed);
+              if (ts >= 2 || hr >= 0.90f) atomic_store_explicit(&th_hold, 1, memory_order_relaxed);
+              else if (atomic_load_explicit(&th_hold, memory_order_relaxed) && ts < 2 && !(hr >= 0.85f)) atomic_store_explicit(&th_hold, 0, memory_order_relaxed);
               if (!atomic_load_explicit(&th_hold, memory_order_relaxed)) break;
               pf_drain(); usleep(1000000); pause_point();
           } }   // PEANUTS: defer speculative prefetch at high thermals/headroom while keeping queue drained & g_learn updated
@@ -2947,7 +2994,7 @@ static VkPipeline cs_obtain(vka_shader *cs, const vka_layout *lay, int prewarm, 
     pthread_mutex_lock(&g_mu);
     g = km_get(&g_cs, &k, h);
     if (g) {
-        if (!prewarm && g->swh) sw_used(g);
+        if (!prewarm && g->swh) sw_used(g);   // PEANUTS
         if (g->busy && (prewarm || async)) {
             pthread_mutex_unlock(&g_mu);
             if (async) atomic_fetch_add_explicit(&g_as_skips, 1, memory_order_relaxed);

@@ -39,6 +39,7 @@ static _Atomic int g_prep_depth_zero = 1;
 static int g_pushed_count = 0;
 static int g_pstate_calls = 0;
 static vka_gkey g_last_gkey;
+static __thread pstate tls_pstate;
 
 static uint64_t fnv(const void *p, size_t n, uint64_t h) {
     const uint8_t *b = (const uint8_t *)p;

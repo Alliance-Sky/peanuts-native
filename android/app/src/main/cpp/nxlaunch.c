@@ -663,22 +663,72 @@ static long cpu_max_khz(int c) {
     FILE *f = fopen(path, "r"); long v = 0; if (f) { if (fscanf(f, "%ld", &v) != 1) v = 0; fclose(f); }
     return v;
 }
+static int cpu_is_known_little(unsigned impl, unsigned part) {
+    if (impl == 0x41u) return part == 0xd03u || part == 0xd04u || part == 0xd05u || part == 0xd46u || part == 0xd80u || part == 0xd88u;
+    if (impl == 0x51u) return part == 0x801u || part == 0x803u || part == 0x805u;
+    return 0;
+}
+static void cpu_classify_little(int n, const long *freq, long top, unsigned char *is_little) {
+    int have_midr = 0, have_cap = 0;
+    FILE *f = fopen("/proc/cpuinfo", "r");
+    if (f) {
+        char line[128]; int cur = -1; unsigned impl = 0, part = 0;
+        while (fgets(line, sizeof line, f)) {
+            char *col = strchr(line, ':'); if (!col) continue;
+            if (!strncmp(line, "processor", 9) && (line[9] == ' ' || line[9] == '\t' || line[9] == ':')) {
+                if (cur >= 0 && cur < n && (impl || part)) { have_midr = 1; if (cpu_is_known_little(impl, part)) is_little[cur] = 1; }
+                cur = (int)strtol(col + 1, NULL, 10); impl = 0; part = 0;
+            } else if (!strncmp(line, "CPU implementer", 15)) impl = (unsigned)strtoul(col + 1, NULL, 0);
+            else if (!strncmp(line, "CPU part", 8) && (line[8] == ' ' || line[8] == '\t' || line[8] == ':')) part = (unsigned)strtoul(col + 1, NULL, 0);
+        }
+        if (cur >= 0 && cur < n && (impl || part)) { have_midr = 1; if (cpu_is_known_little(impl, part)) is_little[cur] = 1; }
+        fclose(f);
+    }
+    unsigned long cap[64] = {0}, max_cap = 0, min_cap = ~0ul; int n_cap = 0;
+    for (int c = 0; c < n; c++) {
+        char path[96]; snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpu_capacity", c);
+        FILE *cf = fopen(path, "r"); unsigned long v = 0;
+        if (cf) { if (fscanf(cf, "%lu", &v) != 1) v = 0; fclose(cf); }
+        if (v) { cap[c] = v; n_cap++; if (v > max_cap) max_cap = v; if (v < min_cap) min_cap = v; }
+    }
+    if (n_cap >= 2 && max_cap > min_cap) {
+        have_cap = 1;
+        for (int c = 0; c < n; c++) if (cap[c] && cap[c] * 2 < max_cap) is_little[c] = 1;
+    }
+    if (!have_midr && !have_cap) {
+        long min_f = top; int n_top = 0, has_third = 0;
+        for (int c = 0; c < n; c++) if (freq[c]) {
+            if (freq[c] < min_f) min_f = freq[c];
+            if (freq[c] == top) n_top++;
+        }
+        for (int c = 0; c < n; c++) if (freq[c] > min_f && freq[c] < top) has_third = 1;
+        if (top > min_f && !has_third && n_top >= 4)
+            for (int c = 0; c < n; c++) if (freq[c] && freq[c] < top) is_little[c] = 1;
+    }
+}
 JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_pinThreads(JNIEnv *env, jclass cls, jboolean separateMain) {   // PEANUTS
     (void)env; (void)cls;
     static cpu_set_t fast, mid; static int ready;
     if (!ready) {
-        int n = (int)sysconf(_SC_NPROCESSORS_CONF); if (n > CPU_SETSIZE) n = CPU_SETSIZE;
-        long top = 0;
-        for (int c = 0; c < n; c++) { long k = cpu_max_khz(c); if (k > top) top = k; }
+        int n = (int)sysconf(_SC_NPROCESSORS_CONF); if (n > CPU_SETSIZE) n = CPU_SETSIZE; if (n > 64) n = 64;
+        long freq[64] = {0}, top = 0;
+        for (int c = 0; c < n; c++) { freq[c] = cpu_max_khz(c); if (freq[c] > top) top = freq[c]; }
         if (!top) return -1;   // no cpufreq: leave the scheduler alone
-        // Fast: the cores at the top clock. Middle: the others at 75 % of it or more (a mid cluster: 2.8 of 3.19 GHz on a Snapdragon 8 Gen 2, 3.53 of 4.32 on an
-        // 8 Elite), never the small cores (1.8 of 2.8 on an older big.LITTLE). Without a middle group the encoder and the game share the fast cores
+        unsigned char is_little[64] = {0};
+        cpu_classify_little(n, freq, top, is_little);
+        // Fast: the cores at the top clock. Middle: the other non-LITTLE cores at 75 % of it or more (a mid cluster: 2.8 of 3.19 GHz on a Snapdragon 8 Gen 2,
+        // 3.53 of 4.32 on an 8 Elite), never the small cores (even high-clock A55/A520). Without a middle group, share fast only when fast has >= 4 cores (4+4);
+        // on 2+6 big.LITTLE leave mid empty so encoder/game threads stay unpinned instead of contending on 2 cores.
         CPU_ZERO(&fast); CPU_ZERO(&mid);
-        for (int c = 0; c < n; c++) { long k = cpu_max_khz(c); if (k == top) CPU_SET(c, &fast); else if (k * 4 >= top * 3) CPU_SET(c, &mid); }
-        if (!CPU_COUNT(&mid)) mid = fast;
+        for (int c = 0; c < n; c++) { long k = freq[c]; if (k == top) CPU_SET(c, &fast); else if (k * 4 >= top * 3 && !is_little[c]) CPU_SET(c, &mid); }
+        if (!CPU_COUNT(&mid) && CPU_COUNT(&fast) >= 4) mid = fast;
         ready = 1;
-        fprintf(stderr, "[nxlaunch] thread placement: the replay thread on %d core(s) at %ld MHz, the encoder and the game on %d%s\n",
-                CPU_COUNT(&fast), top / 1000, CPU_COUNT(&mid), CPU_EQUAL(&mid, &fast) ? " (the same: no middle cluster)" : "");
+        if (CPU_COUNT(&mid))
+            fprintf(stderr, "[nxlaunch] thread placement: the replay thread on %d core(s) at %ld MHz, the encoder and the game on %d%s\n",
+                    CPU_COUNT(&fast), top / 1000, CPU_COUNT(&mid), CPU_EQUAL(&mid, &fast) ? " (the same: no middle cluster)" : "");
+        else
+            fprintf(stderr, "[nxlaunch] thread placement: the replay thread on %d core(s) at %ld MHz, the encoder and the game unpinned (no middle cluster)\n",
+                    CPU_COUNT(&fast), top / 1000);
     }
     // PEANUTS: With two fast cores, give replay and guest main one each. Leave the other guest threads on the middle cores.
     cpu_set_t replay = fast, main_core = fast;
@@ -711,6 +761,7 @@ JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_pinThreads(JNIEnv *env, 
         // when it moves the app between foreground and background
         const cpu_set_t *to = g == 1 ? &replay : &mid;
         if (isolate && !strncmp(name, "0x1001 ", sizeof("0x1001 ") - 1)) to = &main_core;   // PEANUTS
+        if (to == &mid && !CPU_COUNT(&mid)) continue;
         cpu_set_t cur;
         if (!sched_getaffinity(tid, sizeof cur, &cur) && CPU_EQUAL(&cur, to)) continue;
         if (!sched_setaffinity(tid, sizeof *to, to)) placed++;   // fails while a core is parked (core control at low load): the next call places it

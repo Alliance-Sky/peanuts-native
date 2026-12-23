@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 HARNESS = r'''
 #define _POSIX_C_SOURCE 200809L
 #include <assert.h>
+#include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stddef.h>
@@ -38,7 +39,12 @@ static _Atomic uint32_t g_pairs_done = 0, g_learn_done = 0;
 static _Atomic int g_prep_depth_zero = 1;
 static _Atomic int g_prog_parts_calls = 0;
 static _Atomic uint64_t g_usleep_total_us = 0;
+static _Atomic int g_th_status = 0;
+static _Atomic float g_th_hr = 0.0f;
 
+static void pso_bg_affinity(int live_miss) { (void)live_miss; }
+static int vka_thermal_status(void) { return atomic_load(&g_th_status); }
+static float vka_thermal_headroom(void) { return atomic_load(&g_th_hr); }
 static int gpl_on(void) { return g_gpl; }
 static int vka_classic_rp(void) { return 0; }
 static int VKA_ENV(const char *name, int def) {
@@ -87,7 +93,8 @@ PL_ADD
 
 static int test_usleep(useconds_t usec) {
     atomic_fetch_add(&g_usleep_total_us, (uint64_t)usec);
-    struct timespec ts = { .tv_sec = (time_t)(usec / 1000000u), .tv_nsec = (long)((usec % 1000000u) * 1000u) };
+    useconds_t real_us = usec >= 500000u ? 5000u : usec;
+    struct timespec ts = { .tv_sec = (time_t)(real_us / 1000000u), .tv_nsec = (long)((real_us % 1000000u) * 1000u) };
     nanosleep(&ts, NULL);
     return 0;
 }
@@ -181,6 +188,32 @@ int main(void) {
     assert(wait_eq_u32(&g_learn_done, 14, 2000));
     assert(atomic_load(&g_prog_parts_calls) == 14);
     assert(atomic_load(&g_usleep_total_us) == 0);
+
+    /* 5. Thermal hold/release hysteresis (0.90 hold, 0.85 release, ts >= 2 hold, NaN no hold) */
+    atomic_store(&g_th_hr, 0.90f);
+    { lrec r = make_rec(15); pf_push(&r, 1); }
+    assert(wait_eq_size(NULL, 15, 1000));
+    nanosleep(&ts, NULL);
+    assert(atomic_load(&g_prog_parts_calls) == 14);
+
+    atomic_store(&g_th_hr, 0.87f);
+    nanosleep(&ts, NULL);
+    assert(atomic_load(&g_prog_parts_calls) == 14);
+
+    atomic_store(&g_th_hr, 0.84f);
+    assert(wait_eq_u32(&g_learn_done, 15, 2000));
+    assert(atomic_load(&g_prog_parts_calls) == 15);
+
+    atomic_store(&g_th_status, 2);
+    { lrec r = make_rec(16); pf_push(&r, 1); }
+    assert(wait_eq_size(NULL, 16, 1000));
+    nanosleep(&ts, NULL);
+    assert(atomic_load(&g_prog_parts_calls) == 15);
+
+    atomic_store(&g_th_status, 0);
+    atomic_store(&g_th_hr, NAN);
+    assert(wait_eq_u32(&g_learn_done, 16, 2000));
+    assert(atomic_load(&g_prog_parts_calls) == 16);
 
     return 0;
 }

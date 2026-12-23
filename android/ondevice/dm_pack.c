@@ -175,13 +175,58 @@ static long cpu_max_khz(int c) {
     FILE *f = fopen(path, "r"); long v = 0; if (f) { if (fscanf(f, "%ld", &v) != 1) v = 0; fclose(f); }
     return v;
 }
+static int cpu_is_known_little(unsigned impl, unsigned part) {
+    if (impl == 0x41u) return part == 0xd03u || part == 0xd04u || part == 0xd05u || part == 0xd46u || part == 0xd80u || part == 0xd88u;
+    if (impl == 0x51u) return part == 0x801u || part == 0x803u || part == 0x805u;
+    return 0;
+}
+static void cpu_classify_little(int n, const long *freq, long top, unsigned char *is_little) {
+    int have_midr = 0, have_cap = 0;
+    FILE *f = fopen("/proc/cpuinfo", "r");
+    if (f) {
+        char line[128]; int cur = -1; unsigned impl = 0, part = 0;
+        while (fgets(line, sizeof line, f)) {
+            char *col = strchr(line, ':'); if (!col) continue;
+            if (!strncmp(line, "processor", 9) && (line[9] == ' ' || line[9] == '\t' || line[9] == ':')) {
+                if (cur >= 0 && cur < n && (impl || part)) { have_midr = 1; if (cpu_is_known_little(impl, part)) is_little[cur] = 1; }
+                cur = (int)strtol(col + 1, NULL, 10); impl = 0; part = 0;
+            } else if (!strncmp(line, "CPU implementer", 15)) impl = (unsigned)strtoul(col + 1, NULL, 0);
+            else if (!strncmp(line, "CPU part", 8) && (line[8] == ' ' || line[8] == '\t' || line[8] == ':')) part = (unsigned)strtoul(col + 1, NULL, 0);
+        }
+        if (cur >= 0 && cur < n && (impl || part)) { have_midr = 1; if (cpu_is_known_little(impl, part)) is_little[cur] = 1; }
+        fclose(f);
+    }
+    unsigned long cap[64] = {0}, max_cap = 0, min_cap = ~0ul; int n_cap = 0;
+    for (int c = 0; c < n; c++) {
+        char path[96]; snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpu_capacity", c);
+        FILE *cf = fopen(path, "r"); unsigned long v = 0;
+        if (cf) { if (fscanf(cf, "%lu", &v) != 1) v = 0; fclose(cf); }
+        if (v) { cap[c] = v; n_cap++; if (v > max_cap) max_cap = v; if (v < min_cap) min_cap = v; }
+    }
+    if (n_cap >= 2 && max_cap > min_cap) {
+        have_cap = 1;
+        for (int c = 0; c < n; c++) if (cap[c] && cap[c] * 2 < max_cap) is_little[c] = 1;
+    }
+    if (!have_midr && !have_cap) {
+        long min_f = top; int n_top = 0, has_third = 0;
+        for (int c = 0; c < n; c++) if (freq[c]) {
+            if (freq[c] < min_f) min_f = freq[c];
+            if (freq[c] == top) n_top++;
+        }
+        for (int c = 0; c < n; c++) if (freq[c] > min_f && freq[c] < top) has_third = 1;
+        if (top > min_f && !has_third && n_top >= 4)
+            for (int c = 0; c < n; c++) if (freq[c] && freq[c] < top) is_little[c] = 1;
+    }
+}
 static void pin_fast_cores(void) {
-    int n = (int)sysconf(_SC_NPROCESSORS_CONF); if (n > CPU_SETSIZE) n = CPU_SETSIZE;
-    long top = 0;
-    for (int c = 0; c < n; c++) { long k = cpu_max_khz(c); if (k > top) top = k; }
+    int n = (int)sysconf(_SC_NPROCESSORS_CONF); if (n > CPU_SETSIZE) n = CPU_SETSIZE; if (n > 64) n = 64;
+    long freq[64] = {0}, top = 0;
+    for (int c = 0; c < n; c++) { freq[c] = cpu_max_khz(c); if (freq[c] > top) top = freq[c]; }
     if (!top) return;   // no cpufreq: leave the scheduler alone
+    unsigned char is_little[64] = {0};
+    cpu_classify_little(n, freq, top, is_little);
     cpu_set_t cs; CPU_ZERO(&cs); int cnt = 0;
-    for (int c = 0; c < n; c++) { long k = cpu_max_khz(c); if (k * 4 >= top * 3) { CPU_SET(c, &cs); cnt++; } }
+    for (int c = 0; c < n; c++) { long k = freq[c]; if (k == top || (k * 4 >= top * 3 && !is_little[c])) { CPU_SET(c, &cs); cnt++; } }
     if (!cnt) return;
     if (sched_setaffinity(0, sizeof cs, &cs)) fprintf(stderr, "[pack] thread placement: sched_setaffinity failed, errno %d\n", errno);
     else fprintf(stderr, "[pack] thread placement: %d of %d cores (%ld MHz or more): the little cores stay with the system\n", cnt, n, top * 3 / 4000);
