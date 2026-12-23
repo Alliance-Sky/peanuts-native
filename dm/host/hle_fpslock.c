@@ -102,6 +102,7 @@ static int limit_raw(void);
 __attribute__((weak)) int dm_fpslocker_plan_active(void) { return 0; }
 static struct fpw_rows g_fpw; static uint8_t *g_fpw_main,*g_fpw_aux; static uint64_t g_fpw_last;
 static int g_fpw_pair; static struct fpw_step_filter g_fpw_filter;
+static int g_fpw_step_ticks; static struct fpw_step_filter g_fpw_tick_filter;   // PEANUTS: 5-frame elapsed smoothing for step_ticks_u32 (ticks_max > 1)
 // PEANUTS: the game time the plan's time_step_pair_f32 row gave the game since the last take (the game's present adds, peanuts_tick on the present thread takes)
 static _Atomic uint64_t g_fpw_pair_ns; static _Atomic int g_fpw_pair_on;
 int dm_fps_plan_step_take(uint64_t *ns) { *ns=atomic_exchange(&g_fpw_pair_ns,0); return atomic_load(&g_fpw_pair_on); }
@@ -114,7 +115,13 @@ static int fpslocker_tick(void) {
         for (int i=0;i<g_nmod;i++) if (!strcmp(g_mod[i].name,"main")) {
             int n=fpw_parse(e,g_mod[i].build_id,&g_fpw);
             if (n>0) {
-                for (unsigned r=0;r<g_fpw.n;r++) if (g_fpw.row[r].kind==13) g_fpw_pair=1;
+                int has_raw_elapsed=0;
+                for (unsigned r=0;r<g_fpw.n;r++) {
+                    if (g_fpw.row[r].kind==13) g_fpw_pair=1;
+                    if (g_fpw.row[r].kind==9 || g_fpw.row[r].kind==15) has_raw_elapsed=1;
+                    if (g_fpw.row[r].kind==17 && g_fpw.row[r].ticks_max>1) g_fpw_step_ticks=1;
+                }
+                if (has_raw_elapsed) g_fpw_step_ticks=0;
                 g_fpw_main=g_mod[i].base;
                 g_fpw_aux=g_mod[i].fpslocker_data_off?g_mod[i].base+g_mod[i].fpslocker_data_off:NULL;
                 state=1;LOG("main: reviewed FPS memory rows: %d reviewed memory rows for build %s",n,g_mod[i].build_id);
@@ -123,7 +130,9 @@ static int fpslocker_tick(void) {
     }
     if (state<0) return dm_fpslocker_plan_active();
     int fps=limit_raw();uint64_t now=now_ns();double elapsed=g_fpw_last?(double)(now-g_fpw_last)/1e9:0;g_fpw_last=now;
-    double pair_elapsed=elapsed;
+    double step_elapsed=elapsed, pair_elapsed=elapsed;
+    if (g_fpw_step_ticks && !fpw_step_filter_push(&g_fpw_tick_filter,elapsed,&step_elapsed))
+        step_elapsed=0;
     if (g_fpw_pair) {
         if (fpw_step_filter_push(&g_fpw_filter,elapsed,&pair_elapsed))
             fpw_step_whole(&g_fpw_filter,fps,&pair_elapsed);
@@ -136,7 +145,7 @@ static int fpslocker_tick(void) {
         atomic_store(&g_fpw_pair_on,on);
     }
     unsigned wrote_bytes=fpw_apply_bytes(&g_fpw,(uint64_t)(uintptr_t)g_fpw_main,(uint64_t)(uintptr_t)g_fpw_aux,fps,rd,fpslocker_store8);   // PEANUTS: zero_u8 rows
-    if ((fpw_apply_context_storage(&g_fpw,(uint64_t)(uintptr_t)g_fpw_main,(uint64_t)(uintptr_t)g_fpw_aux,fps,elapsed,pair_elapsed,rd,fpslocker_store,fpslocker_store16,fpslocker_store64) || wrote_bytes) && !logged) {
+    if ((fpw_apply_context_storage(&g_fpw,(uint64_t)(uintptr_t)g_fpw_main,(uint64_t)(uintptr_t)g_fpw_aux,fps,step_elapsed,pair_elapsed,rd,fpslocker_store,fpslocker_store16,fpslocker_store64) || wrote_bytes) && !logged) {
         logged=1;LOG("main: reviewed FPS memory writes applied at %d fps; presentation limiter controls the live cap",fps);
     }
     return 1;
