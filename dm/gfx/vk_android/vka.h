@@ -401,9 +401,12 @@ extern uint32_t vka_rs_q;   // the factor in quarters (VKRS_ONE = 1x: off), set 
 static inline int vka_rs_on(void) { return vka_rs_q != VKRS_ONE; }
 // Why a scaled image went back to 1x (counted; the first 16 of each logged)
 enum { RS_WHY_PASS_MIX, RS_WHY_B2T, RS_WHY_T2B, RS_WHY_STORAGE, RS_WHY_COPY_KIND, RS_WHY_RESOLVE, RS_WHY_FETCH_MIX, RS_WHY_STANDIN, RS_WHY_UPLOAD, RS_WHY_N };
+// Why rs_can_locked() refused to scale a candidate image (counted once per rejected image)
+enum { RS_NO_CONTENT, RS_NO_SHAPE, RS_NO_FLAGS, RS_NO_POT, RS_NO_DIM, RS_NO_BLIT, RS_NO_DENY, RS_NO_STORAGE, RS_NO_N };
 // The counts of the `res scale:` statistics line (written by the recording thread, or under the texture cache's lock; read for the line without either)
 typedef struct {
     uint64_t up, up_no_mem, busy, down[RS_WHY_N];   // images scaled; not scaled for their size; a change put off because a holder read the image; scaled down, by reason
+    uint64_t no[RS_NO_N];                           // candidate images rejected by rs_can_locked(), by predicate
     uint64_t skip;                                   // work left out once because a change of scale could not be made then (a draw, a copy, a clear, a binding)
     uint64_t conv;                                   // texture copies between a scaled and an unscaled image, done as a converting blit
     uint64_t pass_s, pass_1, pass_forced;            // passes over scaled targets; over targets at 1x; of those, ones with a target that could have been scaled

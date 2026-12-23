@@ -35,6 +35,7 @@ static const char *const g_rs_why[RS_WHY_N] = {"its pass has a target that canno
                                                "a copy with an unscaled image that a blit cannot convert", "a multisample resolve into it", "a shader fetches from it by pixel beside unscaled textures",
                                                "an upscaler stand-in reads or writes it", "its storage is uploaded into it"};
 static const char *const g_rs_short[RS_WHY_N] = {"pass mix", "B2T", "T2B", "storage", "copy kind", "resolve", "fetch mix", "stand-in", "upload"};
+static const char *const g_rs_no_short[RS_NO_N] = {"content", "shape", "flags", "pot", "dim", "blit", "deny", "storage"};
 
 static int rs_blit_ok(VkFormat f) { VkFormatFeatureFlags ff = feats(f); return (ff & VK_FORMAT_FEATURE_BLIT_SRC_BIT) && (ff & VK_FORMAT_FEATURE_BLIT_DST_BIT); }
 // The device's start (vka_dev.c vka_init_once, once V.pd is there): the factor, and which depth formats can be blitted, said in every run so the first log of a device
@@ -59,18 +60,18 @@ void vka_rs_init(void) {
 // im may be scaled: what it is and how it is filled, and its shape is not denied. Caller holds g_tmu
 static int rs_can_locked(vka_img *im) {
     if (im->rs_no || !im->inited) return 0;
-    const nvn_texdesc *d = &im->d; int no = 0;
+    const nvn_texdesc *d = &im->d; int why = -1;
     static int pot = -1; if (pot < 0) { const char *e = getenv("DM_RES_SCALE_POT"); pot = e && atoi(e) != 0; }
     uint32_t lim = V.props.limits.maxImageDimension2D;
-    if (im->mode != ST_ZERO || im->from_mem || im->track || im->vtrack || im->wt || im->is_video || im->rs || im->vpool || im->soft || im->base) no = 1;   // not GPU content alone
-    else if (d->target != NVN_TEXTURE_TARGET_2D || im->layers != 1 || im->levels != 1 || im->samples != 1 || im->depth != 1 || compressed(&im->f)) no = 1;   // PEANUTS: #734
-    else if (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET | NVN_TEXTURE_FLAGS_IMAGE | NVN_TEXTURE_FLAGS_SPARSE | NVN_TEXTURE_FLAGS_VIDEO_DECODE)) no = 1;
-    else if (!pot && d->width == d->height && !(d->width & (d->width - 1))) no = 1;                      // a power-of-two square
-    else if (vkrs_dim((uint32_t)d->width, vka_rs_q) > lim || vkrs_dim((uint32_t)d->height, vka_rs_q) > lim) no = 1;
-    else if (im->f.kind <= 2 && !rs_blit_ok(im->f.vk)) no = 1;                                           // a colour format without blits: no scaled copy into or out of it (an integer one blits nearest, #703)   // PEANUTS: #734
-    else if (vkrs_deny_find(&g_rs_deny, (uint32_t)d->width, (uint32_t)d->height, (uint32_t)im->f.vk, (uint32_t)d->flags) >= 0) no = 1;
-    if (!no && (im->usage & VK_IMAGE_USAGE_STORAGE_BIT)) no = 1;   // (remade with storage use since: a shader writes it in the texture's pixels; every swap keeps the use, so it is not asked again either)
-    if (no) { im->rs_no = 1; return 0; }   // (none of these changes for an image; a shape denied later is found at the next question)
+    if (im->mode != ST_ZERO || im->from_mem || im->track || im->vtrack || im->wt || im->is_video || im->rs || im->vpool || im->soft || im->base) why = RS_NO_CONTENT;   // not GPU content alone
+    else if (d->target != NVN_TEXTURE_TARGET_2D || im->layers != 1 || im->levels != 1 || im->samples != 1 || im->depth != 1 || compressed(&im->f)) why = RS_NO_SHAPE;   // PEANUTS: #734
+    else if (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET | NVN_TEXTURE_FLAGS_IMAGE | NVN_TEXTURE_FLAGS_SPARSE | NVN_TEXTURE_FLAGS_VIDEO_DECODE)) why = RS_NO_FLAGS;
+    else if (!pot && d->width == d->height && !(d->width & (d->width - 1))) why = RS_NO_POT;                                                                           // a power-of-two square
+    else if (vkrs_dim((uint32_t)d->width, vka_rs_q) > lim || vkrs_dim((uint32_t)d->height, vka_rs_q) > lim) why = RS_NO_DIM;
+    else if (im->f.kind <= 2 && !rs_blit_ok(im->f.vk)) why = RS_NO_BLIT;                                                                                                // a colour format without blits: no scaled copy into or out of it (an integer one blits nearest, #703)   // PEANUTS: #734
+    else if (vkrs_deny_find(&g_rs_deny, (uint32_t)d->width, (uint32_t)d->height, (uint32_t)im->f.vk, (uint32_t)d->flags) >= 0) why = RS_NO_DENY;
+    if (why < 0 && (im->usage & VK_IMAGE_USAGE_STORAGE_BIT)) why = RS_NO_STORAGE;   // (remade with storage use since: a shader writes it in the texture's pixels; every swap keeps the use, so it is not asked again either)
+    if (why >= 0) { im->rs_no = 1; vka_rs_st.no[why]++; return 0; }   // (none of these changes for an image; a shape denied later is found at the next question)
     return 1;
 }
 static void rs_event(const vka_img *im, int up, int why, uint32_t ow, uint32_t oh, const char *content) {
@@ -159,20 +160,26 @@ void vka_rs_stats(char *b, size_t n, double frames) {
     if (!vka_rs_on() || frames <= 0) return;
     static vka_rs_stat p;   // the counts at the last line (the per-frame rates)
     const vka_rs_stat *s = &vka_rs_st;
-    int ni = 0; uint64_t by = 0;
+    int ni = 0; uint64_t by = 0, no_snap[RS_NO_N];
     pthread_mutex_lock(&g_tmu);
     for (int i = 0; i < g_nlive; i++) if (g_live[i]->rsc) { ni++; by += g_live[i]->bytes; }
     uint32_t nd = g_rs_deny.n;
+    memcpy(no_snap, s->no, sizeof no_snap);
     pthread_mutex_unlock(&g_tmu);
     uint64_t downs = 0; for (int i = 0; i < RS_WHY_N; i++) downs += s->down[i];
     size_t k = (size_t)snprintf(b, n, "res scale: x%.2f, %d images scaled %.1f MiB (%.1f MiB at 1x); passes per frame %.1f scaled / %.1f at 1x / %.1f forced to 1x by a mix; scale-ups %llu (refused: memory %llu, busy %llu); scale-downs %llu [",
                                 vka_rs_q / 4.0, ni, by / 1048576.0, by * 16.0 / (vka_rs_q * vka_rs_q) / 1048576.0, (s->pass_s - p.pass_s) / frames, (s->pass_1 - p.pass_1) / frames, (s->pass_forced - p.pass_forced) / frames,
                                 (unsigned long long)s->up, (unsigned long long)s->up_no_mem, (unsigned long long)s->busy, (unsigned long long)downs);
-    for (int i = 0; i < RS_WHY_N && k < n; i++) k += (size_t)snprintf(b + k, n - k, "%s%s %llu", i ? ", " : "", g_rs_short[i], (unsigned long long)s->down[i]);
-    if (k < n) snprintf(b + k, n - k, "]; work left out %llu; shapes kept at 1x %u; converting copies per frame %.1f; draws and dispatches that fetch by pixel, per frame: all scaled %.1f / none %.1f / mixed %.1f; "
-                        "shaders made %u: %u with the fetch helper, %u with a fetch or size query and no helper",
-                        (unsigned long long)s->skip, nd, (s->conv - p.conv) / frames, (s->fd_all - p.fd_all) / frames, (s->fd_none - p.fd_none) / frames, (s->fd_mixed - p.fd_mixed) / frames,
-                        (unsigned)atomic_load(&vka_rs_sh[0]), (unsigned)atomic_load(&vka_rs_sh[1]), (unsigned)atomic_load(&vka_rs_sh[2]));
+    for (int i = 0; i < RS_WHY_N && k < n; i++) { int r = snprintf(b + k, n - k, "%s%s %llu", i ? ", " : "", g_rs_short[i], (unsigned long long)s->down[i]); if (r > 0) k += (size_t)r; }
+    if (k < n) {
+        int r = snprintf(b + k, n - k, "]; work left out %llu; shapes kept at 1x %u; converting copies per frame %.1f; draws and dispatches that fetch by pixel, per frame: all scaled %.1f / none %.1f / mixed %.1f; "
+                         "shaders made %u: %u with the fetch helper, %u with a fetch or size query and no helper; kept 1x [",
+                         (unsigned long long)s->skip, nd, (s->conv - p.conv) / frames, (s->fd_all - p.fd_all) / frames, (s->fd_none - p.fd_none) / frames, (s->fd_mixed - p.fd_mixed) / frames,
+                         (unsigned)atomic_load(&vka_rs_sh[0]), (unsigned)atomic_load(&vka_rs_sh[1]), (unsigned)atomic_load(&vka_rs_sh[2]));
+        if (r > 0) k += (size_t)r;
+    }
+    for (int i = 0; i < RS_NO_N && k < n; i++) { int r = snprintf(b + k, n - k, "%s%s %llu", i ? ", " : "", g_rs_no_short[i], (unsigned long long)no_snap[i]); if (r > 0) k += (size_t)r; }
+    if (k < n) snprintf(b + k, n - k, "]");
     p = *s;
 }
 // A 1x scratch image for a texel read of a scaled image (rt_gpu): transfer use only, kept and grown; under g_rtmu, whose holder waits for its copy before returning
