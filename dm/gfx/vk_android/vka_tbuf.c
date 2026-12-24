@@ -86,10 +86,49 @@ VkBufferView vka_tbuf_view(int id, int writes) {
 // ---------- Images of buffer textures ----------
 typedef struct { uint64_t addr, bytes, last, copied_frame; uint32_t elems, w, h; int format, is2d, laid, dirty; VkImage img; VkDeviceMemory mem; VkImageView v; } timg;
 static timg g_i[NIMG]; static _Atomic int g_ni;
+// PEANUTS: 256-bit 64 KiB page-hash bitset + wide-range flag for lockless fast-reject in vka_tbuf_wrote (32 B .bss)
+static _Atomic uint64_t g_i_mask[4]; static _Atomic int g_i_wide;
+static inline uint32_t timg_pg_bit(uint64_t pg) { return (uint32_t)((pg * 0x9e3779b97f4a7c15ULL) >> 56); }
+static void timg_mask_or(uint64_t addr, uint64_t bytes) {
+    if (!bytes || addr + bytes < addr) { atomic_store_explicit(&g_i_wide, 1, memory_order_release); return; }
+    uint64_t p0 = addr >> 16, p1 = (addr + bytes - 1) >> 16;
+    if (p1 - p0 >= 256) { atomic_store_explicit(&g_i_wide, 1, memory_order_release); return; }
+    uint64_t m[4] = {0, 0, 0, 0};
+    for (uint64_t p = p0; p <= p1; p++) { uint32_t b = timg_pg_bit(p); m[b >> 6] |= 1ULL << (b & 63); }
+    for (int k = 0; k < 4; k++) if (m[k]) atomic_fetch_or_explicit(&g_i_mask[k], m[k], memory_order_release);
+}
+static void timg_mask_rebuild(int n) {
+    uint64_t m[4] = {0, 0, 0, 0}; int wide = 0;
+    for (int i = 0; i < n; i++) {
+        uint64_t addr = g_i[i].addr, bytes = g_i[i].bytes;
+        if (!bytes || addr + bytes < addr) { wide = 1; continue; }
+        uint64_t p0 = addr >> 16, p1 = (addr + bytes - 1) >> 16;
+        if (p1 - p0 >= 256) { wide = 1; continue; }
+        for (uint64_t p = p0; p <= p1; p++) { uint32_t b = timg_pg_bit(p); m[b >> 6] |= 1ULL << (b & 63); }
+    }
+    if (wide) atomic_store_explicit(&g_i_wide, 1, memory_order_release);
+    for (int k = 0; k < 4; k++) atomic_store_explicit(&g_i_mask[k], m[k], memory_order_release);
+    if (!wide) atomic_store_explicit(&g_i_wide, 0, memory_order_release);
+}
 void vka_tbuf_wrote(uint64_t addr, uint64_t n) {
-    if (!atomic_load_explicit(&g_ni, memory_order_relaxed)) return;
+    if (!atomic_load_explicit(&g_ni, memory_order_acquire)) return;
+    if (n && addr + n >= addr && !atomic_load_explicit(&g_i_wide, memory_order_acquire)) {
+        uint64_t p0 = addr >> 16, p1 = (addr + n - 1) >> 16;
+        if (p1 - p0 < 256) {
+            uint64_t m[4] = {
+                atomic_load_explicit(&g_i_mask[0], memory_order_acquire),
+                atomic_load_explicit(&g_i_mask[1], memory_order_acquire),
+                atomic_load_explicit(&g_i_mask[2], memory_order_acquire),
+                atomic_load_explicit(&g_i_mask[3], memory_order_acquire),
+            };
+            int hit = 0;
+            for (uint64_t p = p0; p <= p1; p++) { uint32_t b = timg_pg_bit(p); if (m[b >> 6] & (1ULL << (b & 63))) { hit = 1; break; } }
+            if (!hit) return;
+        }
+    }
     pthread_mutex_lock(&g_mu);
-    for (int i = 0; i < g_ni; i++) if (addr < g_i[i].addr + g_i[i].bytes && g_i[i].addr < addr + n) g_i[i].dirty = 1;
+    int ni = atomic_load_explicit(&g_ni, memory_order_relaxed);
+    for (int i = 0; i < ni; i++) if (addr < g_i[i].addr + g_i[i].bytes && g_i[i].addr < addr + n) g_i[i].dirty = 1;
     pthread_mutex_unlock(&g_mu);
 }
 static void destroy_img(void *a) {
@@ -146,9 +185,18 @@ static timg *img_make(const tb_t *t, int is2d) {   // (g_mu held)
         x.laid = 0; timg *c = malloc(sizeof *c); if (c) { *c = x; destroy_img(c); }
         return NULL;
     }
-    int slot = g_ni < NIMG ? g_ni++ : 0;
-    if (slot == 0 && g_ni == NIMG) { for (int i = 1; i < NIMG; i++) if (g_i[i].last < g_i[slot].last) slot = i; retire_img(&g_i[slot]); }
+    int ni = atomic_load_explicit(&g_ni, memory_order_relaxed);
+    if (ni < NIMG) {
+        g_i[ni] = x;
+        timg_mask_or(x.addr, x.bytes);
+        atomic_store_explicit(&g_ni, ni + 1, memory_order_release);
+        return &g_i[ni];
+    }
+    int slot = 0;
+    for (int i = 1; i < NIMG; i++) if (g_i[i].last < g_i[slot].last) slot = i;
+    retire_img(&g_i[slot]);
     g_i[slot] = x;
+    timg_mask_rebuild(NIMG);
     return &g_i[slot];
 }
 int vka_tbuf_pending(int id, uint8_t dim) {
