@@ -18,7 +18,8 @@
 #include <dirent.h>
 #include <string.h>
 #include <pthread.h>
-uint64_t vka_frame(void); double mtl_gpu_ms(uint64_t f);
+uint64_t vka_frame(void); double mtl_gpu_ms(uint64_t f); int vka_floor_adpf(void);
+extern int dm_movie_playing(void) __attribute__((weak));
 
 typedef struct APerformanceHintManager APerformanceHintManager;
 typedef struct APerformanceHintSession APerformanceHintSession;
@@ -41,7 +42,7 @@ static APerformanceHintSession *g_s; static int g_state;   // 0 not tried, 1 usa
 enum { MAXT = 16, MAXGT = 4 };
 static int32_t g_tid[MAXT], g_gtid[MAXGT]; static int g_nt, g_dirty, g_guest_refused, g_guest_fails; static _Atomic int g_ngt;
 int64_t vka_cap_period_clamp(int64_t ns);   // PEANUTS: the active frame cap's period as the shortest (vka_dev.c, the GPU floor's rule too)
-static int64_t g_target = 16666667;
+static int64_t g_target = 16666667, g_last_inc;
 
 static int avail(void) {
     if (g_state) return g_state > 0;
@@ -129,7 +130,20 @@ void vka_perf_thread(int nice) {
 // sets the CPU clocks and cores of the replay's threads, and the old reports read a frame recorded in 30 ms at 20 fps as on target against the 50 ms period; whether that
 // holds the frame rate low after the phone cools is open (peanuts-docs/reference/frame-rate.md "A dynamic interval that does not step back up after the phone cools on the Vulkan
 // replay"): DM_VK_ADPF_SPAN=100 is that A/B arm, the default stays until a phone run shows it helps
-static int span_pct(void) { int vka_floor_adpf(void); int p = VKA_ENV("DM_VK_ADPF_SPAN", -1); if (p < 0) p = vka_floor_adpf() ? 100 : 0; return p <= 0 ? 0 : p > 100 ? 100 : p; }
+void vka_perf_gpu_wake(void) {
+    if (pthread_mutex_trylock(&g_mu) != 0) return;
+    if (g_s && H.increase && VKA_ENV("DM_VK_ADPF_GPU", 1) && !vka_thermal_is_released()) {
+        struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+        int64_t w = (int64_t)ts.tv_sec * 1000000000ll + ts.tv_nsec;
+        if (w - g_last_inc > 500000000ll) {
+            g_last_inc = w;
+            int r = H.increase(g_s, 0, 1, "gpu idle wake");
+            static int nw; if (nw++ < 5) VLOG("ADPF GPU idle wake signalled%s", r ? " refused" : "");
+        }
+    }
+    pthread_mutex_unlock(&g_mu);
+}
+static int span_pct(void) { int p = VKA_ENV("DM_VK_ADPF_SPAN", -1); if (p < 0) p = vka_floor_adpf() ? 100 : 0; return p <= 0 ? 0 : p > 100 ? 100 : p; }
 static int64_t span_target(double period_s, int pct) { (void)period_s; int64_t vka_floor_period_ns(void); return vka_floor_period_ns() * pct / 100; }
 static int64_t adpf_target_ns(int64_t raw_ns) {
     int p = VKA_ENV("DM_VK_ADPF_TARGET_PCT", 70);
@@ -158,16 +172,16 @@ void vka_perf_frame(double period_s) {
     int64_t gpu = 0;   // the newest frame whose GPU time is in (it comes in a few frames late)
     int64_t s_start = 0, s_total = 0;   // DM_VK_ADPF_SPAN: that frame's start (CLOCK_MONOTONIC) and its span
     int with_gpu = H.report2 && H.wd_create && H.wd_gpu && VKA_ENV("DM_VK_ADPF_GPU", 1), pct = with_gpu ? span_pct() : 0;   // (the span goes in the reports with GPU time only)
-    static __thread uint64_t reported; uint64_t rep_cand = 0;
+    static __thread uint64_t reported; uint64_t rep_cand = 0, gpu_f = 0;
     if (with_gpu) {
         uint64_t f = vka_frame();
         for (uint64_t k = 2; k < 14 && k < f; k++) {
             uint64_t g = f - k; double gm = mtl_gpu_ms(g); if (!(gm > 0)) continue;
-            if (!pct) { gpu = (int64_t)(gm * 1e6); break; }
+            if (!pct) { gpu = (int64_t)(gm * 1e6); gpu_f = g; break; }
             if (g <= reported) break;   // reported already: nothing newer is in
             uint64_t sp = vka_floor_span_of(g), st = vka_frame_start_ns(g), now = now_ns();
             if (!sp || !st || st > now || now - st > 2000000000ull) continue;
-            gpu = (int64_t)(gm * 1e6); s_total = (int64_t)sp; s_start = w - (int64_t)(now - st); rep_cand = g;
+            gpu = (int64_t)(gm * 1e6); s_total = (int64_t)sp; s_start = w - (int64_t)(now - st); rep_cand = g; gpu_f = g;
             break;
         }
     }
@@ -189,14 +203,21 @@ void vka_perf_frame(double period_s) {
                   int r = H.report2(g_s, wd); static int nl; if (r && nl++ < 3) VRED("ADPF report with GPU time: %d", r); else if (!r && !nl++) VLOG("ADPF: frames report their GPU time (%.2f ms)", gpu / 1e6); }
     } else if (g_s && work > 0) H.report(g_s, work);
     if (g_s && H.increase && raw_tgt > 0 && (!pct || s_total > 0)) {
-        static int over; static int64_t last_inc;
+        static int over; static uint64_t last_gpu_spike_f;
         int64_t span = pct ? s_total : (w0 && w > w0 ? w - w0 : 0);
         int64_t worst = span > gpu ? span : gpu;
         over = worst > raw_tgt * 105 / 100 ? over + 1 : 0;
-        if (over >= 3 && w - last_inc > 500000000ll) {
-            last_inc = w;
+        if (over >= 3 && w - g_last_inc > 500000000ll) {
+            g_last_inc = w;
             int r = H.increase(g_s, 1, gpu > raw_tgt * 70 / 100, "frame over its period");
             static int ni; if (ni++ < 5) VLOG("ADPF workload increase signalled (span %.1f ms, GPU %.1f ms, target %.1f ms)%s", span / 1e6, gpu / 1e6, raw_tgt / 1e6, r ? " refused" : "");
+        } else if (vka_floor_adpf() && gpu > 0 && gpu_f > last_gpu_spike_f && gpu >= raw_tgt * 90 / 100 && gpu < 2000000000ll
+                   && VKA_ENV("DM_VK_GPU_FLOOR_WAKE_MS", 400) > 0 && !(&dm_movie_playing && dm_movie_playing())
+                   && !vka_thermal_is_released() && w - g_last_inc > 500000000ll) {
+            last_gpu_spike_f = gpu_f;
+            g_last_inc = w;
+            int r = H.increase(g_s, 0, 1, "gpu frame spike");
+            static int ng; if (ng++ < 5) VLOG("ADPF GPU spike increase signalled (GPU %.1f ms, target %.1f ms)%s", gpu / 1e6, raw_tgt / 1e6, r ? " refused" : "");
         }
     }
     pthread_mutex_unlock(&g_mu);

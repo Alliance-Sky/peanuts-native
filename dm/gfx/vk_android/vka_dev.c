@@ -692,6 +692,7 @@ typedef struct after_rec { struct after_rec *next; uint64_t fence; void (*fn)(vo
 enum { AFTER_FREE_CAP = 256 };
 static after_rec *g_after, *g_after_free; static int g_after_nfree;
 static uint64_t g_fence, g_submitted, g_done;
+static _Atomic uint64_t g_last_done_ns;
 static pthread_mutex_t g_fmu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_fcv = PTHREAD_COND_INITIALIZER, g_scv = PTHREAD_COND_INITIALIZER;
 static int g_comp_idle;   // the completion thread sleeps on g_scv (under g_fmu): vka_fence_post wakes it only then
@@ -1020,7 +1021,7 @@ static void *completion_main(void *arg) {
         }
         pthread_mutex_lock(&g_fmu);
         for (uint64_t f = done + 1; f <= v; f++) if (g_post[f % POST_RING].fence == f) g_post[f % POST_RING].fence = 0;
-        if (v > g_done) __atomic_store_n(&g_done, v, __ATOMIC_RELEASE);
+        if (v > g_done) { atomic_store_explicit(&g_last_done_ns, now_ns(), memory_order_relaxed); __atomic_store_n(&g_done, v, __ATOMIC_RELEASE); }
         after_rec *run = NULL, **pp = &g_after;
         while (*pp) { after_rec *a = *pp; if (a->fence <= g_done) { *pp = a->next; a->next = run; run = a; } else pp = &a->next; }
         pthread_cond_broadcast(&g_fcv); pthread_mutex_unlock(&g_fmu);
@@ -1291,30 +1292,47 @@ void vka_floor_present(uint64_t dt_ns) {
     atomic_store_explicit(&g_fpres[i % FPRES], dt_ns, memory_order_relaxed);
 }
 static int cmp_u64(const void *a, const void *b) { uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b; return x < y ? -1 : x > y; }
-static int g_kg_host;   // KGSL host DCVS: only "highest" (1) or default governor (0)   // PEANUTS: #506
-static int floor_auto(int top, uint64_t f) {
-    double mtl_gpu_ms(uint64_t f);   // PEANUTS: GPU busy time for host-DCVS headroom check
-    int host_bin = !V.perf_hint && g_kg_host;
-    static int cur = -1; static uint64_t last_f, changed_f;
-    if (cur < 0 || cur > top) cur = top;
-    if (f == last_f) return cur;
-    last_f = f;
-    int was = cur;
-    static uint64_t hold_until, backoff = 300, lowered_f;
-    static unsigned gpu_tight;
-    static int th_rel; static uint64_t th_hot_f;   // PEANUTS: thermal-headroom hysteresis latch + bounded cooldown so a spike never disables floor permanently
-    static int th_init; static float th_hi, th_lo; static uint64_t th_cool;
+static _Atomic int g_th_rel;
+static int vka_thermal_update(uint64_t f, int *ts_out, float *hr_out) {
+    static uint64_t last_f = UINT64_MAX, th_hot_f, th_cool;
+    static int th_rel, th_init, last_ts = -1;
+    static float th_hi, th_lo, last_hr;
     if (!th_init) {
         th_hi = (float)VKA_ENVF("DM_VK_GPU_FLOOR_TH_HI", 0.95);
         th_lo = (float)VKA_ENVF("DM_VK_GPU_FLOOR_TH_LO", 0.85);
         if (th_lo > th_hi) th_lo = th_hi;
         int c = VKA_ENV("DM_VK_GPU_FLOOR_TH_COOL", 1800);
         th_cool = c > 0 ? (uint64_t)c : 0;
+        last_hr = __builtin_nanf("");
         th_init = 1;
     }
-    int ts = vka_thermal_status(); float hr = vka_thermal_headroom();
-    if (ts >= 3 || hr >= th_hi) { th_rel = 1; th_hot_f = f; }
-    else if (th_rel && ts < 3 && (!(hr >= th_lo) || (th_cool && f >= th_hot_f && f - th_hot_f >= th_cool))) th_rel = 0;
+    if (f != last_f) {
+        last_f = f;
+        last_ts = vka_thermal_status();
+        last_hr = vka_thermal_headroom();
+        if (last_ts >= 3 || last_hr >= th_hi) { th_rel = 1; th_hot_f = f; }
+        else if (th_rel && last_ts < 3 && (!(last_hr >= th_lo) || (th_cool && f >= th_hot_f && f - th_hot_f >= th_cool))) th_rel = 0;
+        atomic_store_explicit(&g_th_rel, th_rel, memory_order_release);
+    }
+    if (ts_out) *ts_out = last_ts;
+    if (hr_out) *hr_out = last_hr;
+    return th_rel;
+}
+int vka_thermal_is_released(void) { return atomic_load_explicit(&g_th_rel, memory_order_acquire); }
+static int g_kg_host;   // KGSL host DCVS: only "highest" (1) or default governor (0)   // PEANUTS: #506
+static int floor_auto_ex(int top, uint64_t f, int *sampled) {
+    double mtl_gpu_ms(uint64_t f);   // PEANUTS: GPU busy time for host-DCVS headroom check
+    int host_bin = !V.perf_hint && g_kg_host;
+    static int cur = -1; static uint64_t last_f, changed_f;
+    if (sampled) *sampled = 0;
+    if (cur < 0 || cur > top) cur = top;
+    if (f == last_f) return cur;
+    last_f = f;
+    int was = cur;
+    static uint64_t hold_until, backoff = 300, lowered_f;
+    static unsigned gpu_tight;
+    int ts = -1; float hr = __builtin_nanf("");
+    int th_rel = vka_thermal_update(f, &ts, &hr);
     double per = vka_floor_period_ns() / 1e6;
     static double prev_per; static uint64_t cap_f; static uint32_t cap_pn;
     if (prev_per > 0 && (per > prev_per ? per - prev_per : prev_per - per) > prev_per * 0.05) {
@@ -1339,7 +1357,7 @@ static int floor_auto(int top, uint64_t f) {
         cur = 0; lowered_f = 0; gpu_tight = 0;
         if (cur != was) { changed_f = f; if (VKA_ENV("DM_VK_GPU_FLOOR_LOG", 0)) VLOG("GPU clock floor %d -> 0 %%: frame %llu, thermal (status %d, headroom %.2f)", was, (unsigned long long)f, ts, hr); }
         if (n >= 20) { g_p90_sum += p90; g_p90_n++; }
-        g_floor_frames[0]++;
+        if (sampled) *sampled = 1; else g_floor_frames[0]++;
         return 0;
     }
     if (n < 20) return cur;
@@ -1384,9 +1402,10 @@ static int floor_auto(int top, uint64_t f) {
     if (cur > was && lowered_f && f - lowered_f < fail_win) { hold_until = f + backoff; backoff = backoff * 2 > 4800 ? 4800 : backoff * 2; lowered_f = 0; }
     if (lowered_f && f - lowered_f > 600) { backoff = 300; lowered_f = 0; }   // a step down that held
     if (cur != was) { changed_f = f; if (VKA_ENV("DM_VK_GPU_FLOOR_LOG", 0)) VLOG("GPU clock floor %d -> %d %%: frame %llu, span p90 %.1f ms of %.1f (gpu %.1f, pres %.1f)", was, cur, (unsigned long long)f, p90, per, has_gpu ? gp90 : -1.0, has_pres ? pres_avg : -1.0); }   // PEANUTS
-    g_floor_frames[cur / 25 < 5 ? cur / 25 : 4]++;
+    if (sampled) *sampled = 1; else g_floor_frames[cur / 25 < 5 ? cur / 25 : 4]++;
     return cur;
 }
+static int floor_auto(int top, uint64_t f) { return floor_auto_ex(top, f, NULL); }
 void vka_floor_stats(char *b, size_t n) {   // the replay statistics: frames at each floor step since the last call
     uint64_t t = 0; for (int i = 0; i < 5; i++) t += g_floor_frames[i];
     if (!t) { if (n) b[0] = 0; return; }
@@ -1492,10 +1511,11 @@ const char *vka_floor_state(int *pct, int *res) {
     return V.perf_hint ? "queue hint" : g_kg_n ? "KGSL" : vka_floor_adpf() ? "ADPF" : "off";
 }
 static void floor_set_(int s, int tail, int again) {   // again: send it even if unchanged (the KGSL rule, see kg_apply)
+    if (vka_hung()) return;
     static _Atomic int cur = -1;
     if (!tail && !again && atomic_load(&cur) == s) return;
     pthread_mutex_lock(&V.qmu); uint64_t th = now_ns();
-    if (tail) s = atomic_load(&g_tail_n) > 0 ? s : 0;
+    if (tail) s = (atomic_load(&g_tail_n) > 0 && !vka_thermal_is_released()) ? s : 0;
     if (!again && atomic_load(&cur) == s) { pthread_mutex_unlock(&V.qmu); return; }
     VkResult r;
     if (V.perf_hint) {
@@ -1522,20 +1542,69 @@ static int floor_top(void) { int s = VKA_ENV("DM_VK_GPU_FLOOR", 100); return s <
 // DM_VK_GPU_FLOOR=0. It has no level: DM_VK_GPU_FLOOR > 0 turns it on, 0 off, as does DM_VK_GPU_FLOOR_VIA=kgsl or off (live); DM_VK_ADPF_SPAN set explicitly decides the reports. On the Adreno 840 with Turnip it did not raise the GPU clock (282-646 MHz, mean 380; 2026-11-05)
 int vka_floor_adpf(void) { return !V.perf_hint && !g_kg_n && floor_top() > 0 && VKA_ENV("DM_VK_GPU_FLOOR_ADPF", 1) && floor_via("adpf"); }   // DM_VK_GPU_FLOOR_ADPF=0: the old name of DM_VK_GPU_FLOOR_VIA=kgsl (or off)
 int vka_floor_tail_add(void) { if (floor_mode() != 2) return 0; atomic_fetch_add(&g_tail_n, 1); return 1; }   // vka_exec.c, a submission with draws: 1 = counted
-void vka_floor_commit(int counted) { if (counted) floor_set_(floor_top(), 1, 0); }   // before that submission is handed to the queue
+uint64_t vka_frame(void);
+extern int dm_movie_playing(void) __attribute__((weak));
+void vka_floor_commit(int counted) { if (counted) { vka_thermal_update(vka_frame(), NULL, NULL); floor_set_(floor_top(), 1, 0); } }   // before that submission is handed to the queue
 void vka_floor_done(int counted) {     // the completion thread, that submission done
     if (!counted) return;
     atomic_fetch_sub(&g_tail_n, 1);
     if (floor_mode() == 2) floor_set_(floor_top(), 1, 0);
 }
 void vka_gpu_floor(void) {
-    int mode = floor_mode(); if (mode < 0 || mode == 2) return;
-    int s = VKA_ENV("DM_VK_GPU_FLOOR", 100); if (s < 0) s = 0; if (s > 100) s = 100;
-    uint64_t vka_frame(void);
+    if (vka_hung()) return;
+    int mode = floor_mode(); if (mode == 2) return;
+    int adpf = mode < 0 && vka_floor_adpf();
+    if (mode < 0 && !adpf) return;
+    double mtl_gpu_ms(uint64_t f);
+    int top = floor_top(), s = top;
     uint64_t f = vka_frame();
-    if (mode == 1) s = floor_auto(s, f);
-    static uint64_t sent_f;   // the KGSL rule again every 30 frames (it is lost when the GMU registers the context again)
-    int again = !V.perf_hint && (f >= sent_f + 30 || f < sent_f);
+    int th_rel = 0;
+    if (mode == 1 || adpf) th_rel = vka_thermal_update(f, NULL, NULL);
+    int sampled = 0;
+    if (mode == 1) s = floor_auto_ex(top, f, &sampled);
+    uint64_t now = now_ns(), done = vka_done(), last_done = atomic_load_explicit(&g_last_done_ns, memory_order_relaxed);
+    int gap_ms = VKA_ENV("DM_VK_GPU_FLOOR_WAKE_GAP_MS", 60), wake_ms = VKA_ENV("DM_VK_GPU_FLOOR_WAKE_MS", 400);
+    if (wake_ms > 5000) wake_ms = 5000;
+    uint64_t gap_ns = gap_ms > 0 ? (uint64_t)gap_ms * 1000000ull : 0;
+    uint64_t hold_ns = wake_ms > 0 ? (uint64_t)wake_ms * 1000000ull : 0;
+    int idle_gap = gap_ns > 0 && done >= vka_fence_queued() && last_done && now > last_done && now - last_done >= gap_ns;
+    static uint64_t sent_f, boost_until_ns, last_norm_f = UINT64_MAX, last_spike_f;
+    static int normal_frames = 3;
+    if ((mode == 1 || adpf) && hold_ns > 0) {
+        if (th_rel) {
+            boost_until_ns = 0;
+            if (mode == 1) s = 0;
+        } else {
+            if (now >= boost_until_ns && f != last_norm_f) {
+                last_norm_f = f;
+                if (!idle_gap && normal_frames < 3) normal_frames++;
+            }
+            double per = vka_floor_period_ns() / 1e6, recent_gpu = 0.0;
+            int found_gpu = 0, spike_hit = 0;
+            uint64_t max_spike_f = last_spike_f;
+            for (uint64_t k = 1; k <= 5 && k <= f; k++) {
+                uint64_t g = f - k; double gm = mtl_gpu_ms(g);
+                if (gm > 0.0) {
+                    if (!found_gpu) { found_gpu = 1; recent_gpu = gm; }
+                    if (g > last_spike_f && gm >= per * 0.90 && gm < 2000.0) { spike_hit = 1; if (g > max_spike_f) max_spike_f = g; }
+                }
+            }
+            if (spike_hit) last_spike_f = max_spike_f;
+            if (idle_gap && normal_frames >= 3 && !(&dm_movie_playing && dm_movie_playing()) && (!found_gpu || recent_gpu >= 4.0)) {
+                if (mode == 1) {
+                    if (s < top && now >= boost_until_ns) { boost_until_ns = now + hold_ns; normal_frames = 0; }
+                } else if (now >= boost_until_ns) {
+                    boost_until_ns = now + hold_ns; normal_frames = 0; vka_perf_gpu_wake();
+                }
+            } else if (mode == 1 && spike_hit && s < top && now >= boost_until_ns && !(&dm_movie_playing && dm_movie_playing())) {
+                boost_until_ns = now + hold_ns;
+            }
+            if (mode == 1 && now < boost_until_ns) s = top;
+        }
+    } else boost_until_ns = 0;
+    if (adpf) return;
+    if (mode == 1 && sampled) g_floor_frames[s / 25 < 5 ? s / 25 : 4]++;
+    int again = !V.perf_hint && (f >= sent_f + 30 || f < sent_f || (!g_kg_host && s > 0 && idle_gap));
     if (again) sent_f = f;
     floor_set_(s, 0, again);
     { extern void peanuts_gpu_floor_beat(int, int) __attribute__((weak)); if (g_kg_host && !V.perf_hint && peanuts_gpu_floor_beat && VKA_ENV("PN_GPU_FLOOR_BEAT", 1)) peanuts_gpu_floor_beat(s, VKA_ENV("PN_GPU_FLOOR_BEAT_MS", 15)); }   // PEANUTS: the floor reaches the clock on "highest only" kernels (dm/peanuts/peanuts_gpufloor.c)

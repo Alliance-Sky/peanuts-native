@@ -226,6 +226,8 @@ void vka_after(uint64_t fence, void (*fn)(void *), void *arg);   // deferred des
 uint64_t vka_retire_fence(void);   // (vka_exec.c) the fence to retire an object at while the replay records: the recording submission's (vka_retire.h)
 int vka_thermal_status(void);   // cached 1 Hz AThermal_getCurrentThermalStatus (-1 if unavailable; vka_perf.c)
 float vka_thermal_headroom(void);   // cached 10 s AThermal_getThermalHeadroom(0) (NaN if unavailable; vka_perf.c)
+int vka_thermal_is_released(void);   // single-writer thermal release latch (vka_dev.c)
+void vka_perf_gpu_wake(void);        // ADPF GPU-only wake hint after idle gap (vka_perf.c)
 
 // Host-visible scratch memory for one submission (uploads, deswizzled texels, readbacks); valid until the submission's fence
 typedef struct { VkBuffer buf; uint8_t *ptr; VkDeviceSize off; } vka_span;
