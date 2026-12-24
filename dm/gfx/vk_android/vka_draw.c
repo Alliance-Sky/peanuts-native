@@ -325,7 +325,7 @@ static int ub_trk_overlaps_q(const vka_ub_q *q) {
     }
     return 0;
 }
-static int g_set_cache_on = 1;
+static int g_set_cache_mode = 1;
 static int g_rs_per_bind = 1;
 static void set_cache_reset(void);
 void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
@@ -359,7 +359,7 @@ void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     g_img_retype = VKA_ENV("DM_VK_IMG_RETYPE", 1); g_img_float = VKA_ENV("DM_VK_IMG_FLOAT", 2);
     g_ndsr = VKA_ENV("DM_VK_NDSR", 4); g_skip_ndve = VKA_ENV("DM_VK_SKIP_NDVE", 1); g_dispatch_order = VKA_ENV("DM_VK_DISPATCH_ORDER", 0);
     g_ub_stats_ms = VKA_ENV("DM_VK_UB_STATS", 0); g_gar_memo = VKA_ENV("DM_VK_GAR_MEMO", 1) != 0;
-    g_set_cache_on = VKA_ENV("DM_VK_SET_CACHE", 1) != 0;
+    g_set_cache_mode = VKA_ENV("DM_VK_SET_CACHE", 1);
     g_rs_per_bind = VKA_ENV("DM_VK_RS_PER_BIND", 1) != 0;
     set_cache_reset();
     for (int i = 0; i < g_ndp[g_slot]; i++) vk.vkResetDescriptorPool(V.dev, g_dp[g_slot][i], 0);   // the slot's last submission is done (mtl_sub_begin waited for it)
@@ -2515,14 +2515,16 @@ static void tex_masks(vka_shader *const sh[VKA_NSTAGE], uint64_t tu[5], uint64_t
 static struct { uint64_t *w; size_t n, cap; } g_pd[2];
 static struct { VkPipelineLayout layout; VkDescriptorSet set; } g_set0_bound[2];   // PEANUTS: last non-push set 0 bound per bind point
 static struct { VkPipelineLayout layout; VkDescriptorSet s1, s2; } g_pool_bound[2];
-// PEANUTS: per-submission immutable descriptor set cache for !lay->push layouts (DM_VK_SET_CACHE, default 1).
+// PEANUTS: per-submission immutable descriptor set cache for !lay->push layouts (DM_VK_SET_CACHE: 0 = off, 1 = default adaptive backoff, 2 = always-on).
 // Lazily heap-allocated on the first !lay->push draw (0 bytes on push-descriptor GPUs; -284 KiB static .bss).
 // Reset in O(1) at vka_draw_sub_begin alongside vkResetDescriptorPool(g_dp[g_slot]).
-enum { SC_SLOTS = 2048, SC_MASK = SC_SLOTS - 1, SC_PROBE = 8, SC_MAX_DESC = 256, SC_ARENA_INIT = 32768, SC_ARENA_MAX = 131072 };
+enum { SC_SLOTS = 2048, SC_MASK = SC_SLOTS - 1, SC_PROBE = 8, SC_MAX_DESC = 256, SC_ARENA_INIT = 32768, SC_ARENA_MAX = 131072,
+       SC_PROBE_WIN = 512, SC_BACKOFF_DRAWS = 8192 };
 typedef struct { uint64_t hash, set0; uint32_t off, nwords, gen; VkDescriptorSet set; } sc_ent;
 static sc_ent *g_sc;
 static uint64_t *g_sc_arena, *g_sc_key;
 static uint32_t g_sc_arena_cap, g_sc_used, g_sc_gen = 1;
+static uint32_t g_sc_backoff, g_sc_win_n, g_sc_win_h;
 static int g_sc_oom;
 static uint64_t g_sc_hit, g_sc_miss;
 static int sc_ensure(void) {
@@ -2548,6 +2550,7 @@ static int sc_arena_grow(uint32_t need) {
 static void set_cache_reset(void) {
     if (++g_sc_gen == 0) { if (g_sc) for (int i = 0; i < SC_SLOTS; i++) g_sc[i].gen = 0; g_sc_gen = 1; }
     g_sc_used = 0;
+    if (g_set_cache_mode != 1) { g_sc_backoff = 0; g_sc_win_n = 0; g_sc_win_h = 0; }
 }
 static VkPipeline g_cs_pipe;
 static uint64_t g_pd_skip, g_pd_push, g_pd_skip_all, g_pd_push_all, g_pd_delta_w, g_pd_delta_all;
@@ -2659,7 +2662,10 @@ static int sets_push(const vka_layout *lay, VkPipelineBindPoint bp, int any_pool
         g_pd[pc_].n = 0;   // set 0 bound as a set: the last push is no longer what the draws see
         set_no_nulls();   // PEANUTS: substitute placeholders before keying so cache key matches written descriptors (Adreno 740 #249)
         VkDescriptorSet set = VK_NULL_HANDLE;
-        int cacheable = g_set_cache_on && g_w.n > 0 && g_w.n <= SC_MAX_DESC && sc_ensure();
+        int sc_hit = 0;
+        int cacheable = g_set_cache_mode > 0 && g_w.n > 0 && g_w.n <= SC_MAX_DESC;
+        if (cacheable && g_set_cache_mode == 1 && g_sc_backoff > 0u) { g_sc_backoff--; cacheable = 0; }
+        if (cacheable) cacheable = sc_ensure();
         uint64_t *key = g_sc_key; uint32_t nw = 0; uint64_t h = 0x9E3779B97F4A7C15ull ^ (uint64_t)lay->set0 ^ ((uint64_t)g_w.n << 32);
         if (cacheable) {
             for (uint32_t i = 0; i < g_w.n; i++) {
@@ -2681,7 +2687,7 @@ static int sets_push(const vka_layout *lay, VkPipelineBindPoint bp, int any_pool
                     if (g_sc[idx].gen != g_sc_gen) break;
                     if (g_sc[idx].hash == h && g_sc[idx].set0 == (uint64_t)lay->set0 && g_sc[idx].nwords == nw
                         && !memcmp(g_sc_arena + g_sc[idx].off, key, (size_t)nw * sizeof(uint64_t))) {
-                        set = g_sc[idx].set; g_sc_hit++; break;
+                        set = g_sc[idx].set; g_sc_hit++; sc_hit = 1; break;
                     }
                 }
             }
@@ -2704,6 +2710,14 @@ static int sets_push(const vka_layout *lay, VkPipelineBindPoint bp, int any_pool
                         }
                     }
                 }
+            }
+        }
+        if (cacheable && g_set_cache_mode == 1) {
+            g_sc_win_n++;
+            if (sc_hit) g_sc_win_h++;
+            if (g_sc_win_n >= SC_PROBE_WIN) {
+                if (g_sc_win_h * 20u < g_sc_win_n) g_sc_backoff = SC_BACKOFF_DRAWS;
+                g_sc_win_n = 0; g_sc_win_h = 0;
             }
         }
         if (!g_dyn_filter || g_set0_bound[pc_].layout != lay->layout || g_set0_bound[pc_].set != set) {
