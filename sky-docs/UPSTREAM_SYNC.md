@@ -57,6 +57,7 @@
 | `c505122bf` (`img_retype` `st_tmask` / `st_img` fast-out) | Fast-out `img_retype()` on `!((st_tmask \| st_img) & (1u << 5))`, guard Loop 1 on `st_tmask` (covering `STORAGE_TEXEL_BUFFER`) and Loop 2 on `imf && st_img` | `dm/gfx/vk_android/vka_draw.c` | Fork-only |
 | `72337db6c` (`__builtin_ctz` bitmask walks & `ub_trk` overflow short-circuit) | Walk active bits via `__builtin_ctz` in `make_sampled_images`, `bc_sync_sampled_ids`, `depth_sampled`, `vin_build`, `vin_bind`, `inst_same_draw`, and `draw_body` (plus `!g_ub_trk.overflow` short-circuit) | `dm/gfx/vk_android/vka_draw.c` | Fork-only |
 | `937259d0d` (`vka_tex.c` OOM `realloc`/`calloc` guards) | Guard `gw_grow` (3-alloc partial-failure safe + post-dedup in `gw_add`), `dirty` (non-wedged flag), `mtl_reg_samp` (`g_sreg`), and `vka_tex_prepare` (`by` -> `g_live` fallback) against OOM NULL derefs | `dm/gfx/vk_android/vka_tex.c` | Fork-only |
+| `8c0bcf1b0` (`vka_tex_prepare` `!any`/`first` self-copy skip) | Skip the `O(g_ngw)` 64-byte `g_gw` self-copy loop, `DM_VK_GW_SORT_KEEP`/`g_gw_tb` loads, and redundant `g_ngw_atom` store when no GPU write retired (`first < 0`), and start compaction at `first` when `first >= 0` | `dm/gfx/vk_android/vka_tex.c` | Fork-only |
 | `sky-docs/` init | Branch tracking, audit log, and release notes | `sky-docs/*` | Fork-only |
 
 ## Sync Procedure (with `igawa6/peanuts-native`)
