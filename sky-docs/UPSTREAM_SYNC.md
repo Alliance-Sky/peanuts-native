@@ -2,7 +2,7 @@
 
 - **Branch:** `sky-perf`
 - **Base (`origin/main` / `igawa6` `0.2.2.1`):** `f96bf82a465bbf9f93af7d937a2ceaf6753ae175` (2026-12-17)
-- **Last synced:** 2026-12-24
+- **Last synced:** 2026-12-25
 
 ## Carried Patches on Top of Base
 | Commit / Source | Summary | Touched Paths | Status |
