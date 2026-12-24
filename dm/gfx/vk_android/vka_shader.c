@@ -350,7 +350,7 @@ size_t vka_shader_drop_modules(void) {
     for (size_t i = 0; i < g_shcap; i++) {
         vka_shader *s = g_sh[i].sh;
         if (!s || s->vin || s->fout || s->img || s->tex || s->gslink || s->gs_claim || s->frz[0] || s->frz[1]) continue;
-        for (size_t v = 0; v < sizeof s->mods / sizeof *s->mods; v++) if (s->mods[v]) { vk.vkDestroyShaderModule(V.dev, s->mods[v], NULL); __atomic_store_n(&s->mods[v], VK_NULL_HANDLE, __ATOMIC_RELEASE); n++; }
+        for (size_t v = 0; v < sizeof s->mods / sizeof *s->mods; v++) if (s->mods[v]) { VkShaderModule m = s->mods[v]; __atomic_store_n(&s->mods[v], VK_NULL_HANDLE, __ATOMIC_RELEASE); vk.vkDestroyShaderModule(V.dev, m, NULL); n++; }
     }
     pthread_mutex_unlock(&g_mu);
     return n;
@@ -839,7 +839,7 @@ VkShaderModule vka_shader_module(vka_shader *s, int variant) {
         return VK_NULL_HANDLE;
     }
     pthread_mutex_lock(&g_mu);
-    if (s->mods[variant]) { pthread_mutex_unlock(&g_mu); vk.vkDestroyShaderModule(V.dev, mod, NULL); return s->mods[variant]; }
+    if (s->mods[variant]) { VkShaderModule have = s->mods[variant]; pthread_mutex_unlock(&g_mu); vk.vkDestroyShaderModule(V.dev, mod, NULL); return have; }
     __atomic_store_n(&s->mods[variant], mod, __ATOMIC_RELEASE);
     if (synth_dual) {
         __atomic_store_n(&s->dual_state, 1, __ATOMIC_RELEASE);
