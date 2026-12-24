@@ -1247,40 +1247,70 @@ NVN(nvnProgramFinalize, void, NVNprogram *p) {
 // from the control section, which NVN guarantees only during SetShaders: Ori and the Will of the Wisps (Unity 2018.4) drew with copies whose sections it had reused, and
 // 32 vertex shaders got keys no split has. owner: the object SetShaders ran on (nvn_pk_may_drop)
 typedef struct { uint8_t key[6][8]; uint8_t ok; const prog_t *owner; } prog_keys_t;
-static pthread_rwlock_t g_pk_mu = PTHREAD_RWLOCK_INITIALIZER; static plat_ptrmap_t *g_pk;   // a dedicated table (keys not shared with other side tables)
+typedef struct { uint64_t serial; uint8_t key[6][8]; uint8_t ok; uint8_t pad[7]; } pk_slot_t;
+_Static_assert(sizeof(pk_slot_t) == 64, "pk_slot_t should fit one cacheline");
+#define PK_TLS_N 32
+static pthread_mutex_t g_pk_mu = PTHREAD_MUTEX_INITIALIZER; static plat_ptrmap_t *g_pk;   // a dedicated table (keys not shared with other side tables)
+static _Atomic uint64_t g_pk_gen = 1;   // bumped under g_pk_mu on overwrite or drop so readers' TLS caches stay coherent
+static __thread uint64_t t_pk_gen;
+static __thread pk_slot_t t_pk[PK_TLS_N];
 static const void *pk_id(const prog_t *p) { return nvn_pk_id(p->serial); }
-static prog_keys_t *pk_get(const prog_t *p, int make) {
-    pthread_rwlock_rdlock(&g_pk_mu);
-    prog_keys_t *k = g_pk ? (prog_keys_t *)plat_ptrmap_get(g_pk, pk_id(p)) : NULL;
-    pthread_rwlock_unlock(&g_pk_mu);
-    if (k || !make) return k;
-    pthread_rwlock_wrlock(&g_pk_mu);
-    if (!g_pk) g_pk = plat_ptrmap_create();
-    k = (prog_keys_t *)plat_ptrmap_get(g_pk, pk_id(p));
-    if (!k) { k = calloc(1, sizeof *k); if (!k) { pthread_rwlock_unlock(&g_pk_mu); die("prog_keys allocation failed"); } plat_ptrmap_set(g_pk, pk_id(p), k); }
-    pthread_rwlock_unlock(&g_pk_mu);
-    return k;
+static unsigned pk_tls_idx(uint64_t s) { return (unsigned)((s * 0x9e3779b97f4a7c15ull) >> 59); }
+static void pk_set(const prog_t *p, const uint8_t key[6][8], uint8_t ok, const prog_t *owner) {
+    pthread_mutex_lock(&g_pk_mu);
+    if (!g_pk) { g_pk = plat_ptrmap_create(); if (!g_pk) { pthread_mutex_unlock(&g_pk_mu); die("prog_keys map allocation failed"); } }
+    prog_keys_t *k = (prog_keys_t *)plat_ptrmap_get(g_pk, pk_id(p));
+    int existed = k != NULL;
+    if (!k) {
+        k = calloc(1, sizeof *k);
+        if (!k) { pthread_mutex_unlock(&g_pk_mu); die("prog_keys allocation failed"); }
+        plat_ptrmap_set(g_pk, pk_id(p), k);
+    }
+    memcpy(k->key, key, sizeof k->key);
+    k->ok = ok;
+    k->owner = owner;
+    if (existed) atomic_fetch_add_explicit(&g_pk_gen, 1, memory_order_release);
+    pthread_mutex_unlock(&g_pk_mu);
 }
 // Whether p may drop the keys its serial finds (as pk_drop decides); also when there are none left
 static int pk_owned_by(const prog_t *p) {
-    pthread_rwlock_rdlock(&g_pk_mu);
+    pthread_mutex_lock(&g_pk_mu);
     prog_keys_t *k = g_pk ? (prog_keys_t *)plat_ptrmap_get(g_pk, pk_id(p)) : NULL; int r = !k || nvn_pk_may_drop(k->owner, p);
-    pthread_rwlock_unlock(&g_pk_mu);
+    pthread_mutex_unlock(&g_pk_mu);
     return r;
 }
 // The keys SetShaders made for p's serial, copied for a BindProgram record (nvn_progsnap.h); 0 = none
 static uint8_t pk_copy(const prog_t *p, uint8_t key[6][8]) {
-    pthread_rwlock_rdlock(&g_pk_mu);
-    prog_keys_t *k = g_pk ? (prog_keys_t *)plat_ptrmap_get(g_pk, pk_id(p)) : NULL; uint8_t ok = k ? k->ok : 0;
+    uint64_t s = p->serial;
+    unsigned idx = pk_tls_idx(s);
+    uint64_t gen = atomic_load_explicit(&g_pk_gen, memory_order_acquire);
+    if (s && t_pk_gen == gen && t_pk[idx].serial == s) {
+        memcpy(key, t_pk[idx].key, sizeof t_pk[idx].key);
+        return t_pk[idx].ok;
+    }
+    pthread_mutex_lock(&g_pk_mu);
+    prog_keys_t *k = g_pk ? (prog_keys_t *)plat_ptrmap_get(g_pk, pk_id(p)) : NULL;
+    uint8_t ok = k ? k->ok : 0;
     if (k) memcpy(key, k->key, sizeof k->key);
-    pthread_rwlock_unlock(&g_pk_mu);
+    uint64_t gen2 = atomic_load_explicit(&g_pk_gen, memory_order_relaxed);
+    pthread_mutex_unlock(&g_pk_mu);
+    if (t_pk_gen != gen2) { memset(t_pk, 0, sizeof t_pk); t_pk_gen = gen2; }
+    if (k && s) {
+        t_pk[idx].serial = s;
+        memcpy(t_pk[idx].key, key, sizeof t_pk[idx].key);
+        t_pk[idx].ok = ok;
+    }
     return ok;
 }
 static void pk_drop(const prog_t *p) {
-    pthread_rwlock_wrlock(&g_pk_mu);
+    pthread_mutex_lock(&g_pk_mu);
     prog_keys_t *k = g_pk ? (prog_keys_t *)plat_ptrmap_get(g_pk, pk_id(p)) : NULL;
-    if (k && nvn_pk_may_drop(k->owner, p)) { plat_ptrmap_remove(g_pk, pk_id(p)); free(k); }
-    pthread_rwlock_unlock(&g_pk_mu);
+    if (k && nvn_pk_may_drop(k->owner, p)) {
+        plat_ptrmap_remove(g_pk, pk_id(p));
+        free(k);
+        atomic_fetch_add_explicit(&g_pk_gen, 1, memory_order_release);
+    }
+    pthread_mutex_unlock(&g_pk_mu);
 }
 // PEANUTS(upstream-candidate) end
 // mapped = 1: computed only when the code area is in a registered memory pool (at SetShaders: Mario sets some programs with an unmapped address first and fills it in before the first draw)
@@ -1322,18 +1352,45 @@ static int keys_hash(const NVNshaderData *sd, int mapped, uint8_t out[8]) {
 __attribute__((weak)) void nvn_tf_ctl_note(const uint8_t key[8], const void *control) { (void)key; (void)control; }
 // PEANUTS: whether nvnProgramSetShaders made the stage's key (prog_key would otherwise hash the stage's code now, which is not known to be readable or
 // written yet at that time: the reason the key is left to the first draw). For the Android replay's program list (vka_shader.c mtl_prog_prefetch)
-int prog_key_ready(const prog_t *p, unsigned st) { if (st >= p->nstage) return 0; prog_keys_t *k = pk_get(p, 0); return k && (k->ok >> st & 1); }
+int prog_key_ready(const prog_t *p, unsigned st) {
+    if (st >= p->nstage || st >= 6) return 0;
+    pthread_mutex_lock(&g_pk_mu);
+    prog_keys_t *k = g_pk ? (prog_keys_t *)plat_ptrmap_get(g_pk, pk_id(p)) : NULL;
+    int r = k && (k->ok >> st & 1);
+    pthread_mutex_unlock(&g_pk_mu);
+    return r;
+}
 int prog_key(const prog_t *p, unsigned st, uint8_t key[8]) {
-    if (st >= p->nstage) return 0;
+    if (st >= p->nstage || st >= 6) return 0;
     if (nvn_prog_snap_key(p, st, key)) return 1;   // a BindProgram record's copy carries the keys SetShaders made
-    prog_keys_t *k = pk_get(p, 1);
+    pthread_mutex_lock(&g_pk_mu);
+    prog_keys_t *k = g_pk ? (prog_keys_t *)plat_ptrmap_get(g_pk, pk_id(p)) : NULL;
+    if (k && (k->ok >> st & 1)) { memcpy(key, k->key[st], 8); pthread_mutex_unlock(&g_pk_mu); return 1; }
+    pthread_mutex_unlock(&g_pk_mu);
     // a stage without a control section has no key (0: the replay skips the program's draws); it used to get key 0, logged as a missing shader 0000000000000000
-    if (!(k->ok >> st & 1)) { if (!keys_hash(&p->sd[st], 0, k->key[st])) return 0; nvn_tf_ctl_note(k->key[st], p->sd[st].control); /* PEANUTS: transform feedback layout (above) */ k->ok |= (uint8_t)(1u << st); }
+    uint8_t h[8];
+    if (!keys_hash(&p->sd[st], 0, h)) return 0;
+    nvn_tf_ctl_note(h, p->sd[st].control);   // PEANUTS: transform feedback layout (above)
+    pthread_mutex_lock(&g_pk_mu);
+    if (!g_pk) { g_pk = plat_ptrmap_create(); if (!g_pk) { pthread_mutex_unlock(&g_pk_mu); die("prog_keys map allocation failed"); } }
+    k = (prog_keys_t *)plat_ptrmap_get(g_pk, pk_id(p));
+    int existed = k != NULL;
+    if (!k) {
+        k = calloc(1, sizeof *k);
+        if (!k) { pthread_mutex_unlock(&g_pk_mu); die("prog_keys allocation failed"); }
+        plat_ptrmap_set(g_pk, pk_id(p), k);
+    }
+    if (!(k->ok >> st & 1)) {
+        memcpy(k->key[st], h, 8);
+        k->ok |= (uint8_t)(1u << st);
+        if (existed) atomic_fetch_add_explicit(&g_pk_gen, 1, memory_order_release);
+    }
     memcpy(key, k->key[st], 8);
+    pthread_mutex_unlock(&g_pk_mu);
     return 1;
 }
 // The Android frame replayer (vka_replay.c): a captured program's stage keys (its shader data is not in the capture)
-void nvn_prog_keys_set(const prog_t *p, const uint8_t key[6][8], uint8_t ok) { prog_keys_t *k = pk_get(p, 1); memcpy(k->key, key, sizeof k->key); k->ok = ok; }
+void nvn_prog_keys_set(const prog_t *p, const uint8_t key[6][8], uint8_t ok) { pk_set(p, key, ok, NULL); }
 NVN(nvnProgramSetShaders, NVNboolean, NVNprogram *p, int n, const NVNshaderData *sd) {
     prog_t *o = (prog_t *)p;
     if (n < 0 || n > 6) { LOG("[RED] ProgramSetShaders stage count %d", n); return 0; }
@@ -1342,15 +1399,15 @@ NVN(nvnProgramSetShaders, NVNboolean, NVNprogram *p, int n, const NVNshaderData 
     static int dump = -1; if (dump < 0) dump = getenv("DM_NVN_SHDUMP") != NULL;
     static const char *trace; static int trace_init;
     if (!trace_init) { trace = getenv("DM_NVN_PROGTRACE"); trace_init = 1; }
-    prog_keys_t *k = pk_get(o, 1);
-    k->ok = 0; k->owner = o;   // PEANUTS(upstream-candidate): the record's owner (nvn_pk_may_drop)
+    uint8_t key[6][8]; memset(key, 0, sizeof key);
+    uint8_t ok = 0;
     for (int i = 0; i < n; i++) {
-        if (keys_hash(&sd[i], 1, k->key[i])) { k->ok |= (uint8_t)(1u << i); nvn_tf_ctl_note(k->key[i], sd[i].control); /* PEANUTS: transform feedback layout (above) */ }
+        if (keys_hash(&sd[i], 1, key[i])) { ok |= (uint8_t)(1u << i); nvn_tf_ctl_note(key[i], sd[i].control); /* PEANUTS: transform feedback layout (above) */ }
         // Diagnostic: trace the loader of selected shader keys (comma-separated hex).
-        if (trace && (k->ok & (1u << i))) {
-            char key[17]; for (int j = 0; j < 8; j++) snprintf(key + j * 2, 3, "%02x", k->key[i][j]);
-            if (strstr(trace, key)) {
-                LOG("[nvn] ProgramSetShaders key=%s control=%p code=%#llx", key, sd[i].control, (unsigned long long)sd[i].data);
+        if (trace && (ok & (1u << i))) {
+            char hex[17]; for (int j = 0; j < 8; j++) snprintf(hex + j * 2, 3, "%02x", key[i][j]);
+            if (strstr(trace, hex)) {
+                LOG("[nvn] ProgramSetShaders key=%s control=%p code=%#llx", hex, sd[i].control, (unsigned long long)sd[i].data);
                 dm_backtrace((uint64_t)__builtin_frame_address(0));
             }
         }
@@ -1358,6 +1415,7 @@ NVN(nvnProgramSetShaders, NVNboolean, NVNprogram *p, int n, const NVNshaderData 
         // (an NVN2 section is 0xd8 bytes: only those are read, the rest of the copy is zero; a Maxwell one is 0x880 or more)
         if (dump && sd[i].control) { void *c = calloc(1, 0x880); if (c) { memcpy(c, sd[i].control, nvn2_ctl(sd[i].control) ? 0xd8 : 0x880); o->sd[i].control = c; } }
     }
+    pk_set(o, key, ok, o);   // PEANUTS(upstream-candidate): publish complete keys with owner (nvn_pk_may_drop)
     OLOG("ProgramSetShaders %p n=%d data0=%#llx", (void *)p, n, n ? (unsigned long long)sd[0].data : 0ull);
     mtl_prog_prefetch(o);   // its libraries load in the background now, not at its first draw
     return 1;
