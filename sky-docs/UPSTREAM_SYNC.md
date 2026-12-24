@@ -2,7 +2,7 @@
 
 - **Branch:** `sky-perf`
 - **Base (`origin/main` / `igawa6` `0.2.2.1`):** `f96bf82a465bbf9f93af7d937a2ceaf6753ae175` (2026-12-17)
-- **Last synced:** 2026-12-23
+- **Last synced:** 2026-12-24
 
 ## Carried Patches on Top of Base
 | Commit / Source | Summary | Touched Paths | Status |
@@ -34,6 +34,7 @@
 | `b7da46ef2` (`walk_all` hazard masks + active vertex-stream filtering) | Cache per-stage `st_gmem_map`, `st_tbuf`, `st_buf`, and `st_err` masks in `g_wk`/`g_wk_c` and filter `ub_hazard`/`tf_hazard` vertex buffer checks via `vin_used_mask(d, sh[0])` to avoid redundant scans and false TBDR `vka_rp_end()` splits | `dm/gfx/vk_android/vka_draw.c` | Fork-only |
 | `00be19aa6` (lazy lock-free `nvn_dirty` chunk-to-group index) | Add a 0 KiB static `.bss` lazy 64 KiB heap 64 KiB-chunk-to-64-slot-group index (`g_nr >= 128`, release/acquire backfill, `g_cidx_all` overflow mask, async-signal-safe `on_fault`, OOM fallback) for `on_fault`/`prep_write`/`find_span` | `dm/gfx/nvn/nvn_dirty.c` | Fork-only |
 | `8ede7824a` (lazy `!lay->push` descriptor set cache, `-284 KiB` `.bss`) | Convert `g_sc`/`g_sc_arena`/`g_sc_key` from 284 KiB static `.bss` to lazy heap allocation (`SC_SLOTS = 2048`, dynamic `32768 -> 131072`-word arena, `g_sc_gen = 1`, OOM-safe fallback) | `dm/gfx/vk_android/vka_draw.c` | Fork-only |
+| `ff4bb53f7` (batched texture eviction redirty, `O(1)` `map_del_im` & compressed-overlap filter) | Batch `redirty_evicting()` in `vka_tex_prune_locked`/`img_dead_sweep_locked` (`evicting`/`comp_ov` in `vka_img` trailing pad, `0 B` growth), guard `realloc(c, ...)`, add `O(1)` `im->serial` probe in `map_del_im()`, and add lazy `8 KiB` 64 KiB-chunk filter (`comp_ov_*`) for overwritten compressed texture checks | `dm/gfx/vk_android/vka.h`, `dm/gfx/vk_android/vka_tex.c` | Fork-only |
 | `sky-docs/` init | Branch tracking, audit log, and release notes | `sky-docs/*` | Fork-only |
 
 ## Sync Procedure (with `igawa6/peanuts-native`)
@@ -80,3 +81,4 @@
 - **`walk_all` Hazard Masks & Active Vertex-Stream Filtering (`sky-perf`, `b7da46ef2`):** Cached `st_gmem_map`, `st_tbuf`, `st_buf`, and `st_err` bitmasks in `g_wk`/`g_wk_c` and added `vin_used_mask(d, sh[0])` in `vka_draw.c` (`ub_hazard`, `tf_hazard`) to skip non-buffer stages and avoid false TBDR `vka_rp_end()` splits from stale unused vertex streams.
 - **Lazy Lock-Free `nvn_dirty` Chunk-to-Group Index (`sky-perf`, `00be19aa6`):** Added a `0 KiB` static `.bss` lazy `64 KiB` heap chunk-to-group index (`g_nr >= 128`, release/acquire backfill + `g_cidx_all` overflow mask, async-signal-safe `on_fault`, OOM fallback) in `nvn_dirty.c` for `on_fault()`, `prep_write()`, and `find_span()`.
 - **Lazy `!lay->push` Descriptor Set Cache (`sky-perf`, `8ede7824a`):** Converted `g_sc`/`g_sc_arena`/`g_sc_key` in `vka_draw.c` from `284 KiB` static `.bss` to lazy heap allocation (`SC_SLOTS = 2048`, dynamic `32768 -> 131072`-word arena, `g_sc_gen = 1`, OOM-safe fallback), saving `284 KiB` static `.bss` with `0 B` heap on push-descriptor GPUs.
+- **Batched Texture Eviction Redirty, `O(1)` `map_del_im` & Compressed-Overlap Filter (`sky-perf`, `ff4bb53f7`):** Placed `evicting`/`comp_ov` in `vka_img`'s trailing padding (`0 B` growth, `_Static_assert` `848`/`268` intact), replaced per-image `redirty_ids()` in `vka_tex_prune_locked()` and `img_dead_sweep_locked()` with 1-pass `redirty_evicting()` (sub-batching only on synchronous `m.z`/`m.fam` `vka_after()`), guarded `realloc(c, ...)` against OOM NULL dereference, added an `O(1)` primary `im->serial` probe in `map_del_im()`, and added a lazy `8 KiB` 64 KiB-chunk refcount filter (`comp_ov_*`) for overwritten compressed texture checks in `vka_tex_get()`.
