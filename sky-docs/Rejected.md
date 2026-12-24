@@ -22,6 +22,8 @@ Every candidate below was audited directly against source code and connected cal
   - **Why rejected:** Barrier/hang hazard—`bar_hazard()` checks `(g_wk.pool[st] & VKA_POOL_READS) || g_wk.n[st] < 0` before `g_wk.st_tex`; walking only `st_tex` would miss bindless texture pool reads and walk overflows on active stages.
 - **`vka_draw.c:544` (`rp_obtain` `g_rpmu` lock refactor) & `vka_draw.c:3681, 3691, 4083` (`vka_env_gen` hoist to `vka_draw_sub_begin`):**
   - **Why rejected:** `rp_obtain()` is default-off (`DM_VK_CLASSIC_RP=1` only) and shares `g_rpmu` with PSO worker threads (`vka_pso.c:698` `vka_rp_compat`); hoisting `vka_env_gen` saves only ~3 relaxed atomic loads (~0.5 ns each) while breaking mid-submission live toggling of `skip_fs`, `bisect_drop`, and `DM_VK_BIND_LOG`.
+- **`vka_tex.c:5356` (`DM_VK_IMG_DECL_REMAKE` hoist to `vka_tex_sub_begin`) & `vka_tex.c:5879` (`DM_VK_ROWS` hoist out of `scan_n`):**
+  - **Why rejected:** `DM_VK_IMG_DECL_REMAKE` is epoch-1 gated in `vka_dgates.h:4`, so hoisting it into `vka_tex_sub_begin()` would emit spurious `[gate]` logs on `baseline < 1` games (same hazard as `DM_VK_REUP_SAME`). `DM_VK_ROWS` is only evaluated after `nvn_dirty_bounds_since()` + `same_skip()` on an actual CPU texture re-upload, where a single cached acquire load is negligible vs. deswizzle/copy cost.
 
 ## Earlier Verified Rejections (Cross-Referenced from `AUDIT_LOG.md`)
 

@@ -56,6 +56,7 @@
 | `69b468eec` (compute dispatch binding-scan & `tbuf_gw` fast-outs) | Gate `cs_img_alias_prep()` on `has_rw_img && st_img`, hoist `tbuf_gw` in `make_sampled_images()`, gate `vka_dispatch()` BC sync on `st_img` and tbuf-as-image scan on `st_tex && vka_tex_gw_tbuf_pending(0, UINT64_MAX)` | `dm/gfx/vk_android/vka_draw.c` | Fork-only |
 | `c505122bf` (`img_retype` `st_tmask` / `st_img` fast-out) | Fast-out `img_retype()` on `!((st_tmask \| st_img) & (1u << 5))`, guard Loop 1 on `st_tmask` (covering `STORAGE_TEXEL_BUFFER`) and Loop 2 on `imf && st_img` | `dm/gfx/vk_android/vka_draw.c` | Fork-only |
 | `72337db6c` (`__builtin_ctz` bitmask walks & `ub_trk` overflow short-circuit) | Walk active bits via `__builtin_ctz` in `make_sampled_images`, `bc_sync_sampled_ids`, `depth_sampled`, `vin_build`, `vin_bind`, `inst_same_draw`, and `draw_body` (plus `!g_ub_trk.overflow` short-circuit) | `dm/gfx/vk_android/vka_draw.c` | Fork-only |
+| `937259d0d` (`vka_tex.c` OOM `realloc`/`calloc` guards) | Guard `gw_grow` (3-alloc partial-failure safe + post-dedup in `gw_add`), `dirty` (non-wedged flag), `mtl_reg_samp` (`g_sreg`), and `vka_tex_prepare` (`by` -> `g_live` fallback) against OOM NULL derefs | `dm/gfx/vk_android/vka_tex.c` | Fork-only |
 | `sky-docs/` init | Branch tracking, audit log, and release notes | `sky-docs/*` | Fork-only |
 
 ## Sync Procedure (with `igawa6/peanuts-native`)
