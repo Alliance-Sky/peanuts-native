@@ -683,12 +683,16 @@ static void sh_save(unsigned slot) {   // the slot's last use is done: its segme
     for (int i = 0; i < nq && i < SEGQ; i++) { uint64_t t = 0; if (g_sq_get(V.dev, g_sqp, (uint32_t)(slot * SEGQ + (unsigned)i), 1, 8, &t, 8, VK_QUERY_RESULT_64_BIT)) t = 0; g_sh[slot][j][i] = t; }
     atomic_store(&g_sh_use[slot][j], use); g_slot_nq[slot] = 0;
 }
-static int g_sub_cont;
+static int g_sub_cont, g_pass_clears = 1, g_rc_query_mem = 0, g_memu_cross = 1;
 void vka_rp_sub_cont(int on) { g_sub_cont = on != 0; }
 void vka_rp_sub_begin(uint64_t reserved) {   // PEANUTS: known before texture prepare, not only when replaying the first handle
     int cont = g_sub_cont; g_sub_cont = 0;
     uint64_t tb0 = now_ns();
     vka_perf_thread(0); vka_ctl_sub();
+    g_pass_clears = VKA_ENV("DM_VK_PASS_CLEARS", 1) != 0;
+    g_rc_query_mem = VKA_ENV("DM_VK_RC_QUERY_MEM", 0) != 0;
+    g_memu_cross = VKA_ENV("DM_VK_MESH_EMU_BAR", 1) && VKA_ENV("DM_VK_BAR_KEEP", 1);
+    vka_gbar_sub_begin();
     atomic_store_explicit(&g_rec_tid, gettid(), memory_order_relaxed); replay_nice();
     { uint64_t f = g_job_frame_set ? g_job_frame : g_frame; if (atomic_load(&g_fstart_f[f % 64]) != f) { atomic_store(&g_fstart[f % 64], now_ns()); atomic_store(&g_fstart_f[f % 64], f); } }
     g_npost = 0; g_rc_rec = 0; g_cb = VK_NULL_HANDLE;
@@ -1073,8 +1077,7 @@ static int scissored(const vka_img *im, uint32_t lv, VkRect2D *rc) {   // 1 = th
 // Clears of the bound targets go into the render pass over them (vka_rp_clear): the title's 63 draws took 59 passes when each clear and rebinding ended the pass. Outside a
 // pass otherwise (vka_clear_outside); DM_VK_PASS_CLEARS=0 keeps them all outside
 static int clear_in_pass(const vka_pclear *c) {
-    int on = VKA_ENV("DM_VK_PASS_CLEARS", 1);
-    if (on && vka_rp_clear(&S.rt, S.has_rt, &S.d, c)) { g_n_pclear++; return 1; }
+    if (g_pass_clears && vka_rp_clear(&S.rt, S.has_rt, &S.d, c)) { g_n_pclear++; return 1; }
     vka_rp_end();
     return 0;
 }
@@ -1790,7 +1793,7 @@ static void not_yet(uint32_t op) {
 }
 static int rc_known(uint64_t a, uint64_t *v) {   // a counter at a: 1 = known (*v), 0 = unknown (the condition draws; Render conditions, above)
     const rc_ent *e = rcm_find(a);
-    if (e && (e->kind == RCK_TS || VKA_ENV("DM_VK_RC_QUERY_MEM", 0) == 0)) {   // DM_VK_RC_QUERY_MEM=1: other counters' records read from memory, as before a9f7d1ac (A/B only)
+    if (e && (e->kind == RCK_TS || !g_rc_query_mem)) {   // DM_VK_RC_QUERY_MEM=1: other counters' records read from memory, as before a9f7d1ac (A/B only)
         if (e->kind == RCK_CONST) return 0;
         if (!rc_sub_done(e->sub)) { if (e->kind != RCK_TS) return 0; *v = 0; return 1; }
     }
@@ -1810,7 +1813,7 @@ _Static_assert((int)NSLOT == (int)VKA_RCG_SLOTS, "the predicate buffer has one r
 static int rcg_on(void) { static int on = -1; if (on < 0) on = VKA_ENV("DM_VK_RC_GPU", 0) == 1 && vka_rcg_ready(); return on; }
 static vka_rcs rc_side(uint64_t a, uint64_t *bda) {   // as rc_known; *bda: a memory side's device address (0: the GPU cannot read it)
     vka_rcs r = {VKA_RCS_UNKNOWN, 0}; *bda = 0;
-    const rc_ent *e = rcm_find(a); int tracked = e && (e->kind == RCK_TS || VKA_ENV("DM_VK_RC_QUERY_MEM", 0) == 0);
+    const rc_ent *e = rcm_find(a); int tracked = e && (e->kind == RCK_TS || !g_rc_query_mem);
     if (tracked) {
         if (e->kind == RCK_CONST) return r;
         if (!rc_sub_done(e->sub)) { if (e->kind != RCK_TS) return r; r.kind = VKA_RCS_KNOWN; return r; }
@@ -1983,7 +1986,7 @@ int vka_memu_on(void); int vka_memu_has(const uint8_t *p); void vka_memu_cur(con
 static int g_memu_cover; static uint64_t g_memu_sub = ~0ull; static vka_dstate g_memu_st;
 enum { MEMU_STOP_BARRIER, MEMU_STOP_UB, MEMU_STOP_RT, MEMU_STOP_DISPATCH, MEMU_STOP_COPY, MEMU_STOP_WAIT, MEMU_STOP_COND, MEMU_STOP_OTHER, MEMU_STOP_LIMIT, MEMU_STOP_HOIST, MEMU_STOP_N };
 static uint64_t g_memu_stop[MEMU_STOP_N];
-static int memu_cross(void) { return VKA_ENV("DM_VK_MESH_EMU_BAR", 1) && VKA_ENV("DM_VK_BAR_KEEP", 1); }
+static int memu_cross(void) { return g_memu_cross; }
 static int memu_stop_kind(uint32_t op) {
     switch (op) {
     case OP_BARRIER: return MEMU_STOP_BARRIER;

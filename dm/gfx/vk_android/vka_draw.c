@@ -345,7 +345,7 @@ void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     vka_texu_elem = VKA_ENV("DM_VK_TEXU_ELEM", 1);
     g_ubm_hash = VKA_ENV("DM_VK_UBM_HASH", 1); g_ub_inc = VKA_ENV("DM_VK_UB_INC", 1);
     g_sb_watch = VKA_ENV("DM_VK_SB_WATCH", 0); g_sb_unbounded = VKA_ENV("DM_VK_SB_UNBOUNDED", 1); g_sb_gw = VKA_ENV("DM_VK_SB_GW", 1);
-    g_tbuf_mode = VKA_ENV("DM_VK_TBUF", 1); g_tbuf_gw = VKA_ENV("DM_VK_TBUF_GW", 1);
+    g_tbuf_mode = VKA_ENV("DM_VK_TBUF", 1); g_tbuf_gw = VKA_ENV("DM_VK_TBUF_GW", 1); vka_tbuf_sub_begin(g_tbuf_mode);
     g_push_delta = VKA_ENV("DM_VK_PUSH_DELTA", V.driver_id == VK_DRIVER_ID_MESA_TURNIP || V.driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY);
     g_table_premake = VKA_ENV("DM_VK_TABLE_PREMAKE", 1); g_shader_stats = VKA_ENV("DM_VK_SHADER_STATS", 0);
     g_dloop_keep = VKA_ENV("DM_VK_DLOOP_KEEP", 0); g_dfeed_split_on = VKA_ENV("DM_VK_DEPTH_FEEDBACK_SPLIT", 1); g_blend_copy = VKA_ENV("DM_VK_BLEND_COPY", 1);

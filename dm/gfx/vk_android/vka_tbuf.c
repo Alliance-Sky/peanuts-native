@@ -42,7 +42,9 @@ static tview g_v[NVIEW]; static int g_nv; static uint32_t g_vgen;
 static void destroy_view(void *a) { vk.vkDestroyBufferView(V.dev, (VkBufferView)a, NULL); }
 static void retire_view(VkBufferView v) { if (v) vka_after(vka_retire_fence(), destroy_view, (void *)v); }
 // DM_VK_TBUF (live; A/B): 1 (default) binds buffer textures as above, 2 leaves the storage texel buffers unbound (shaders read buffer textures but write none), 0 binds none (as before)
-static int tbuf_mode(void) { return VKA_ENV("DM_VK_TBUF", 1); }
+static int g_tbuf_mode = 1;
+void vka_tbuf_sub_begin(int mode) { g_tbuf_mode = mode; }
+static int tbuf_mode(void) { return g_tbuf_mode; }
 VkBufferView vka_tbuf_view(int id, int writes) {
     int mode = tbuf_mode(); if (!mode || (writes && mode == 2)) return VK_NULL_HANDLE;
     tb_t t; if (!tb_of(id, &t)) return VK_NULL_HANDLE;

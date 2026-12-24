@@ -83,6 +83,8 @@ void vka_gbar_install(void) {   // vka_dev.c, after vka_enc_install
     static int done; if (done) return; done = 1;
     GB_FNS(GB_HOOK)
 }
+static int g_bar_narrow = 1;
+void vka_gbar_sub_begin(void) { g_bar_narrow = VKA_ENV("DM_VK_BAR_NARROW", 1) != 0; }
 // The replay's command buffer: a submission's first, or the next part's (vka_exec.c). What came before it is not known until its first full barrier
 void vka_gbar_cb(VkCommandBuffer cb) { vkgb_reset(&G); atomic_store_explicit(&g_tcb, cb, memory_order_relaxed); }
 // Before the command buffer ends (a part of the submission goes to the queue): what is pending or owed, recorded (a barrier in one part covers the parts after it)
@@ -90,7 +92,7 @@ void vka_gbar_settle(VkCommandBuffer cb) { pre(cb, VKGB_C_WORK); }
 // A game barrier outside a draw pass (vka_exec.c OP_BARRIER): 1 = taken, 0 = the caller records the full barrier
 int vka_gbar_game(VkCommandBuffer cb, uint32_t bits) {
     if (!cb || cb != atomic_load_explicit(&g_tcb, memory_order_relaxed) || vka_rp_is_open()) { GS.full++; return 0; }
-    if (!vkgb_game(&G, bits, VKA_ENV("DM_VK_BAR_NARROW", 1) != 0, &GS)) return 0;
+    if (!vkgb_game(&G, bits, g_bar_narrow, &GS)) return 0;
     // The dispatches before it need no barrier of the host's after them ("Dispatch order"): this one is recorded before any other work
     { extern uint64_t vka_disp_cleared; VkCommandBuffer p = cb; if (atomic_compare_exchange_strong(&vka_disp_pend, &p, VK_NULL_HANDLE)) vka_disp_cleared++; }
     return 1;

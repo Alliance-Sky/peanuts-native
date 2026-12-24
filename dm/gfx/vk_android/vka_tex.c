@@ -296,7 +296,7 @@ static pthread_mutex_t g_tmu = PTHREAD_MUTEX_INITIALIZER;
 static vksm g_tfcpuw; static vka_gwr g_tfgw; static uint64_t g_tf_epoch, g_tf_n[VKA_TF_N];
 static _Thread_local int g_tf_first, g_tf_empty, g_tf_rule, g_tf_rkey;   // storage_mode's answer for the texture it decided: tracked by the follow rule's first-use path / its storage all zero then /
                                                                          // tracked by the rule alone (vka_tf_takes: vka_img.tf) / the profile key the rule stood in for is set (vka_img.tf_key)
-static _Atomic int g_tex_follow = -1;
+static _Atomic int g_tex_follow = -1; static int g_tbuf_on = 1;
 static int tex_follow_refresh(void) { int m = vka_tf_mode(VKA_ENV("DM_VK_TEX_FOLLOW", 1)); atomic_store_explicit(&g_tex_follow, m, memory_order_relaxed); return m; }
 int nvn_tex_follow(void) { int m = atomic_load_explicit(&g_tex_follow, memory_order_relaxed); return m >= 0 ? m : tex_follow_refresh(); }   // on for every game (0: the old path, the profile keys alone; hle_nvn.c reads it too: its weak default says 0 on the other hosts)
 // Mode 0's own paths (a key's or WriteTexels' CPU-write mark, a CPU write over a live image, WriteTexels ending its tracking) take a texture back from the rule: from then on it
@@ -699,7 +699,7 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
     // (InstEmitTexture.cs, nvn_mtl.m tbuf_as_2d; KTGL's light and decal lists, Three Houses: 1,052,640 RGBA32F elements, 65 rows). Metal views the pool memory itself; here the
     // rows are copied from the storage as a linear texture's are (tbuf_rows_copy: at first use, then the rows the CPU wrote), the last row ending at the storage's end
     int tbuf = d->target == NVN_TEXTURE_TARGET_BUFFER; uint32_t tbw = 0, tbh = 0, tbrow = 0;
-    if (tbuf && !VKA_ENV("DM_VK_TBUF", 1)) { VRED_ONCE("texture buffers are off (DM_VK_TBUF=0; first: serial %llu)", (unsigned long long)t->serial); return NULL; }   // the comparison switch
+    if (tbuf && !g_tbuf_on) { VRED_ONCE("texture buffers are off (DM_VK_TBUF=0; first: serial %llu)", (unsigned long long)t->serial); return NULL; }   // the comparison switch
     if (tbuf && (f->kind >= 3 || compressed(f) || !nvn_tbuf_rows(d->width, f->bpb, 1, &tbw, &tbh, &tbrow) || tbw > V.props.limits.maxImageDimension2D || tbh > V.props.limits.maxImageDimension2D)) {
         VRED_ONCE("buffer texture serial %llu: %u elements of format %#x have no 2D-row image (first case)", (unsigned long long)t->serial, d->width, d->format); return NULL; }
     vka_img *im = calloc(1, sizeof *im);
@@ -4659,6 +4659,7 @@ static vmemo g_vm[8192];   // PEANUTS
 static int g_tex_memo = 1;   // PEANUTS: DM_VK_TEX_MEMO cached per submission (default 1 for startup selftest)
 void vka_tex_sub_begin(void) {
     g_tex_memo = VKA_ENV("DM_VK_TEX_MEMO", 1) != 0;
+    g_tbuf_on = VKA_ENV("DM_VK_TBUF", 1) != 0;
     atomic_store_explicit(&g_xp_ts, VKA_ENV("DM_VK_XP_TS", 0), memory_order_relaxed);
     atomic_store_explicit(&g_bar_scoped, VKA_ENV("DM_VK_BAR_SCOPED", 1) != 0, memory_order_relaxed);
     tex_follow_refresh();
@@ -5349,7 +5350,7 @@ int vka_tex_id_decl_pending(int id, VkFormat decl, int mark) {
 int vka_tex_id_pending(int id) {
     pthread_mutex_lock(&g_tmu);
     const treg_ent *te = treg_lookup(id);   // PEANUTS(upstream-candidate)
-    int r = id > 0 && te->t.serial && (te->t.d.target != NVN_TEXTURE_TARGET_BUFFER || VKA_ENV("DM_VK_TBUF", 1)) && !map_get(te->t.serial);
+    int r = id > 0 && te->t.serial && (te->t.d.target != NVN_TEXTURE_TARGET_BUFFER || g_tbuf_on) && !map_get(te->t.serial);
     if (!r) r = relist_pending_locked(id);   // (or its image waits to be remade with a view format in its list, outside the pass: img_relist)
     pthread_mutex_unlock(&g_tmu);
     return r;
