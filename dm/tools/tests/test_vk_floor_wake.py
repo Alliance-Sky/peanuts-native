@@ -51,7 +51,7 @@ static int g_ts = 0;
 static float g_hr = 0.2f;
 static int g_env_auto = 1;
 static int g_env_top = 100;
-static int g_env_wake_gap = 60;
+static int g_env_wake_gap = 80;
 static int g_env_wake_ms = 400;
 static int g_env_adpf = 1;
 static int g_env_via_adpf = 1;
@@ -69,7 +69,8 @@ uint64_t vka_frame(void) { return g_frame_num; }
 int dm_movie_playing(void) { return g_movie; }
 
 static double g_gpu_hist[4096];
-double mtl_gpu_ms(uint64_t f) { return f < 4096 ? g_gpu_hist[f] : 0.0; }
+static int g_mtl_gpu_calls = 0;
+double mtl_gpu_ms(uint64_t f) { g_mtl_gpu_calls++; return f < 4096 ? g_gpu_hist[f] : 0.0; }
 
 static int VKA_ENV(const char *k, int d) {
     if (!strcmp(k, "DM_VK_GPU_FLOOR_AUTO")) return g_env_auto;
@@ -158,18 +159,30 @@ int main(void) {
     g_movie = 1;
     step_frame(7.0, 6.0, 120, 120);
     assert(g_last_s == 0);
-    step_frame(7.0, 16.0, 16, 4); // 16.0 >= 0.90 * 16.67, but movie playing
+    step_frame(7.0, 17.5, 16, 4); // 17.5 >= 16.67, but movie playing
     step_frame(7.0, 6.0, 16, 4);
     assert(g_last_s == 0);
     g_movie = 0;
 
-    // --- 6. Single-frame GPU spike (>= 0.90*per, < 2000ms) triggers boost; >= 2000ms ignored ---
+    // --- 5b. 65 ms gap (< 80 ms default) does NOT trigger wake ---
+    step_frame(7.0, 6.0, 65, 65);
+    assert(g_last_s == 0);
+
+    // --- 6. Single-frame GPU spike (>= per, < 2000ms) triggers boost; in-budget (15.5ms) & >= 2000ms ignored ---
+    step_frame(7.0, 15.5, 16, 4); // < 16.67 ms (in-budget, zero dropped frames)
+    step_frame(7.0, 5.5, 16, 4);
+    assert(g_last_s == 0);
     step_frame(7.0, 2500.0, 16, 4); // hang/suspend outlier
     step_frame(7.0, 5.5, 16, 4);
     assert(g_last_s == 0);
-    step_frame(7.0, 15.5, 16, 4); // 15.5 >= 15.0 (0.90 * 16.67)
-    step_frame(7.0, 5.5, 16, 4);  // k=1 sees 15.5 ms -> boosts!
+    step_frame(7.0, 17.2, 16, 4); // 17.2 >= 16.67 (over budget)
+    step_frame(7.0, 5.5, 16, 4);  // k=1 sees 17.2 ms -> boosts!
     assert(g_last_s == 100);
+
+    // --- 6b. Multi-submission per frame skips redundant mtl_gpu_ms scans ---
+    g_mtl_gpu_calls = 0;
+    for (int sub = 0; sub < 20; sub++) vka_gpu_floor(); // boosted -> 0 scans
+    assert(g_mtl_gpu_calls == 0);
 
     // --- 7. Live DM_VK_GPU_FLOOR_WAKE_MS=0 cancels active boost immediately ---
     g_env_wake_ms = 0;
@@ -311,6 +324,7 @@ static void pace_tick(double p) { (void)p; }
 static void vka_perf_thread(int n) { (void)n; }
 static void session_update(void) {}
 static int span_pct(void) { return g_adpf_floor ? 100 : 0; }
+static int64_t vka_floor_period_ns(void) { return 16666667; }
 static int64_t span_target(double p, int pct) { (void)p; (void)pct; return 16666667; }
 static int64_t adpf_target_ns(int64_t raw) { return raw * 70 / 100; }
 static int64_t vka_cap_period_clamp(int64_t ns) { return ns; }
@@ -355,9 +369,17 @@ int main(void) {
     assert(g_inc_calls == 1);
     g_adpf_gpu = 1;
 
-    // 4. vka_perf_frame single-frame GPU spike fast path (ADPF-only).
+    // 4. vka_perf_frame single-frame GPU spike fast path (ADPF-only): in-budget (15.5ms) ignored, over-budget (17.2ms) fires.
+    g_f = 29;
+    g_gpu_ms[27] = 15.5; // < 16.67 ms (in-budget)
+    g_span_ns[27] = 10000000;
+    g_start_ns[27] = g_now_ns - 30000000ull;
+    g_last_inc = 0; g_inc_calls = 0;
+    vka_perf_frame(1.0 / 60.0);
+    assert(g_inc_calls == 0);
+
     g_f = 30;
-    g_gpu_ms[28] = 15.5; // >= 90% of 16.67 ms
+    g_gpu_ms[28] = 17.2; // >= 16.67 ms (over budget)
     g_span_ns[28] = 10000000;
     g_start_ns[28] = g_now_ns - 30000000ull;
     g_last_inc = 0; g_inc_calls = 0;
@@ -377,19 +399,19 @@ int main(void) {
     assert(g_inc_calls == 1);
 
     // 7. Movie playing and thermal release suppress spike fast path.
-    g_f = 32; g_gpu_ms[30] = 15.5; g_span_ns[30] = 10000000; g_start_ns[30] = g_now_ns - 30000000ull;
+    g_f = 32; g_gpu_ms[30] = 17.2; g_span_ns[30] = 10000000; g_start_ns[30] = g_now_ns - 30000000ull;
     g_movie = 1; g_last_inc = 0;
     vka_perf_frame(1.0 / 60.0);
     assert(g_inc_calls == 1);
     g_movie = 0; g_th_rel = 1;
-    g_f = 33; g_gpu_ms[31] = 15.5; g_span_ns[31] = 10000000; g_start_ns[31] = g_now_ns - 30000000ull;
+    g_f = 33; g_gpu_ms[31] = 17.2; g_span_ns[31] = 10000000; g_start_ns[31] = g_now_ns - 30000000ull;
     vka_perf_frame(1.0 / 60.0);
     assert(g_inc_calls == 1);
     g_th_rel = 0;
 
     // 8. Non-ADPF device (vka_floor_adpf() == 0) does NOT fire spike fast path.
     g_adpf_floor = 0;
-    g_f = 34; g_gpu_ms[32] = 15.5; g_span_ns[32] = 10000000; g_start_ns[32] = g_now_ns - 30000000ull;
+    g_f = 34; g_gpu_ms[32] = 17.2; g_span_ns[32] = 10000000; g_start_ns[32] = g_now_ns - 30000000ull;
     g_last_inc = 0;
     vka_perf_frame(1.0 / 60.0);
     assert(g_inc_calls == 1);

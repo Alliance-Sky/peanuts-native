@@ -18,7 +18,7 @@
 #include <dirent.h>
 #include <string.h>
 #include <pthread.h>
-uint64_t vka_frame(void); double mtl_gpu_ms(uint64_t f); int vka_floor_adpf(void);
+uint64_t vka_frame(void); double mtl_gpu_ms(uint64_t f); int vka_floor_adpf(void); int64_t vka_floor_period_ns(void);
 extern int dm_movie_playing(void) __attribute__((weak));
 
 typedef struct APerformanceHintManager APerformanceHintManager;
@@ -211,7 +211,7 @@ void vka_perf_frame(double period_s) {
             g_last_inc = w;
             int r = H.increase(g_s, 1, gpu > raw_tgt * 70 / 100, "frame over its period");
             static int ni; if (ni++ < 5) VLOG("ADPF workload increase signalled (span %.1f ms, GPU %.1f ms, target %.1f ms)%s", span / 1e6, gpu / 1e6, raw_tgt / 1e6, r ? " refused" : "");
-        } else if (vka_floor_adpf() && gpu > 0 && gpu_f > last_gpu_spike_f && gpu >= raw_tgt * 90 / 100 && gpu < 2000000000ll
+        } else if (vka_floor_adpf() && gpu > 0 && gpu_f > last_gpu_spike_f && gpu >= vka_floor_period_ns() && gpu < 2000000000ll
                    && VKA_ENV("DM_VK_GPU_FLOOR_WAKE_MS", 400) > 0 && !(&dm_movie_playing && dm_movie_playing())
                    && !vka_thermal_is_released() && w - g_last_inc > 500000000ll) {
             last_gpu_spike_f = gpu_f;

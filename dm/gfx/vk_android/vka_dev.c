@@ -1021,7 +1021,7 @@ static void *completion_main(void *arg) {
         }
         pthread_mutex_lock(&g_fmu);
         for (uint64_t f = done + 1; f <= v; f++) if (g_post[f % POST_RING].fence == f) g_post[f % POST_RING].fence = 0;
-        if (v > g_done) { atomic_store_explicit(&g_last_done_ns, now_ns(), memory_order_relaxed); __atomic_store_n(&g_done, v, __ATOMIC_RELEASE); }
+        if (v > g_done) { atomic_store_explicit(&g_last_done_ns, now_ns(), memory_order_release); __atomic_store_n(&g_done, v, __ATOMIC_RELEASE); }
         after_rec *run = NULL, **pp = &g_after;
         while (*pp) { after_rec *a = *pp; if (a->fence <= g_done) { *pp = a->next; a->next = run; run = a; } else pp = &a->next; }
         pthread_cond_broadcast(&g_fcv); pthread_mutex_unlock(&g_fmu);
@@ -1562,13 +1562,13 @@ void vka_gpu_floor(void) {
     if (mode == 1 || adpf) th_rel = vka_thermal_update(f, NULL, NULL);
     int sampled = 0;
     if (mode == 1) s = floor_auto_ex(top, f, &sampled);
-    uint64_t now = now_ns(), done = vka_done(), last_done = atomic_load_explicit(&g_last_done_ns, memory_order_relaxed);
-    int gap_ms = VKA_ENV("DM_VK_GPU_FLOOR_WAKE_GAP_MS", 60), wake_ms = VKA_ENV("DM_VK_GPU_FLOOR_WAKE_MS", 400);
+    uint64_t now = now_ns(), done = vka_done(), last_done = atomic_load_explicit(&g_last_done_ns, memory_order_acquire);
+    int gap_ms = VKA_ENV("DM_VK_GPU_FLOOR_WAKE_GAP_MS", 80), wake_ms = VKA_ENV("DM_VK_GPU_FLOOR_WAKE_MS", 400);
     if (wake_ms > 5000) wake_ms = 5000;
     uint64_t gap_ns = gap_ms > 0 ? (uint64_t)gap_ms * 1000000ull : 0;
     uint64_t hold_ns = wake_ms > 0 ? (uint64_t)wake_ms * 1000000ull : 0;
     int idle_gap = gap_ns > 0 && done >= vka_fence_queued() && last_done && now > last_done && now - last_done >= gap_ns;
-    static uint64_t sent_f, boost_until_ns, last_norm_f = UINT64_MAX, last_spike_f;
+    static uint64_t sent_f, boost_until_ns, last_norm_f = UINT64_MAX, last_spike_f, last_scan_f = UINT64_MAX;
     static int normal_frames = 3;
     if ((mode == 1 || adpf) && hold_ns > 0) {
         if (th_rel) {
@@ -1579,25 +1579,25 @@ void vka_gpu_floor(void) {
                 last_norm_f = f;
                 if (!idle_gap && normal_frames < 3) normal_frames++;
             }
-            double per = vka_floor_period_ns() / 1e6, recent_gpu = 0.0;
-            int found_gpu = 0, spike_hit = 0;
-            uint64_t max_spike_f = last_spike_f;
-            for (uint64_t k = 1; k <= 5 && k <= f; k++) {
-                uint64_t g = f - k; double gm = mtl_gpu_ms(g);
-                if (gm > 0.0) {
-                    if (!found_gpu) { found_gpu = 1; recent_gpu = gm; }
-                    if (g > last_spike_f && gm >= per * 0.90 && gm < 2000.0) { spike_hit = 1; if (g > max_spike_f) max_spike_f = g; }
+            if (now >= boost_until_ns && (adpf || s < top) && (idle_gap || f != last_scan_f)) {
+                last_scan_f = f;
+                double per = vka_floor_period_ns() / 1e6, recent_gpu = 0.0;
+                int found_gpu = 0, spike_hit = 0;
+                uint64_t max_spike_f = last_spike_f;
+                for (uint64_t k = 1; k <= 5 && k <= f; k++) {
+                    uint64_t g = f - k; double gm = mtl_gpu_ms(g);
+                    if (gm > 0.0) {
+                        if (!found_gpu) { found_gpu = 1; recent_gpu = gm; }
+                        if (g > last_spike_f && gm >= per && gm < 2000.0) { spike_hit = 1; if (g > max_spike_f) max_spike_f = g; }
+                    }
                 }
-            }
-            if (spike_hit) last_spike_f = max_spike_f;
-            if (idle_gap && normal_frames >= 3 && !(&dm_movie_playing && dm_movie_playing()) && (!found_gpu || recent_gpu >= 4.0)) {
-                if (mode == 1) {
-                    if (s < top && now >= boost_until_ns) { boost_until_ns = now + hold_ns; normal_frames = 0; }
-                } else if (now >= boost_until_ns) {
-                    boost_until_ns = now + hold_ns; normal_frames = 0; vka_perf_gpu_wake();
+                if (spike_hit) last_spike_f = max_spike_f;
+                if (idle_gap && normal_frames >= 3 && !(&dm_movie_playing && dm_movie_playing()) && (!found_gpu || recent_gpu >= 4.0)) {
+                    boost_until_ns = now + hold_ns; normal_frames = 0;
+                    if (adpf) vka_perf_gpu_wake();
+                } else if (mode == 1 && spike_hit && normal_frames >= 3 && !(&dm_movie_playing && dm_movie_playing())) {
+                    boost_until_ns = now + hold_ns; normal_frames = 0;
                 }
-            } else if (mode == 1 && spike_hit && s < top && now >= boost_until_ns && !(&dm_movie_playing && dm_movie_playing())) {
-                boost_until_ns = now + hold_ns;
             }
             if (mode == 1 && now < boost_until_ns) s = top;
         }
