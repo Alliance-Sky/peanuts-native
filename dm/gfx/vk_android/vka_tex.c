@@ -241,8 +241,52 @@ static void watch_del(vka_img *im) {
     if (i < g_nwatch) { g_watch[i] = last; if (last) last->watch_ix = i + 1; }
 }
 static inline void watch_sync(vka_img *im) { if (img_watched(im)) watch_add(im); else watch_del(im); }
+// PEANUTS begin: conservative zero-false-negative 64 KiB chunk refcount filter for overwritten CPU-filled compressed texture eviction (vka_tex_get).
+// Lazy 8 KiB heap table (0 B static BSS) tracking live CPU-filled compressed 1-layer non-sparse non-video images; >256-chunk (>16 MiB) images,
+// saturating buckets (UINT16_MAX), or OOM fall back conservatively via g_comp_ov_all so no overlap is ever missed. All under g_tmu.
+enum { COMP_OV_SHIFT = 16, COMP_OV_BUCKETS = 4096, COMP_OV_MASK = COMP_OV_BUCKETS - 1, COMP_OV_MAX_CHUNKS = 256 };
+static uint16_t *g_comp_ov; static uint32_t g_comp_ov_all;
+static void comp_ov_add(vka_img *im) {
+    if (!im->live_ix || im->comp_ov || !im->L.size || im->gpu_owned || !compressed(&im->f) || im->vpool || im->layers != 1 || im->is_video || !im->mem) return;
+    uintptr_t c0 = (uintptr_t)im->mem >> COMP_OV_SHIFT;
+    uintptr_t c1 = ((uintptr_t)im->mem + im->L.size - 1) >> COMP_OV_SHIFT;
+    if (c1 < c0 || c1 - c0 >= COMP_OV_MAX_CHUNKS) { im->comp_ov = 2; g_comp_ov_all++; return; }
+    if (!g_comp_ov) {
+        g_comp_ov = calloc(COMP_OV_BUCKETS, sizeof *g_comp_ov);
+        if (!g_comp_ov) { im->comp_ov = 2; g_comp_ov_all++; return; }
+    }
+    for (uintptr_t c = c0; c <= c1; c++) {
+        uint16_t *slot = &g_comp_ov[c & COMP_OV_MASK];
+        if (*slot < UINT16_MAX) (*slot)++;
+    }
+    im->comp_ov = 1;
+}
+static void comp_ov_del(vka_img *im) {
+    if (!im->comp_ov) return;
+    if (im->comp_ov == 2) { if (g_comp_ov_all) g_comp_ov_all--; im->comp_ov = 0; return; }
+    im->comp_ov = 0;
+    if (!g_comp_ov || !im->mem || !im->L.size) return;
+    uintptr_t c0 = (uintptr_t)im->mem >> COMP_OV_SHIFT;
+    uintptr_t c1 = ((uintptr_t)im->mem + im->L.size - 1) >> COMP_OV_SHIFT;
+    if (c1 < c0 || c1 - c0 >= COMP_OV_MAX_CHUNKS) return;
+    for (uintptr_t c = c0; c <= c1; c++) {
+        uint16_t *slot = &g_comp_ov[c & COMP_OV_MASK];
+        if (*slot && *slot < UINT16_MAX) (*slot)--;
+    }
+}
+static int comp_ov_may_hit(const uint8_t *mem, size_t size) {
+    if (g_comp_ov_all) return 1;
+    if (!g_comp_ov || !mem || !size) return 0;
+    uintptr_t c0 = (uintptr_t)mem >> COMP_OV_SHIFT;
+    uintptr_t c1 = ((uintptr_t)mem + size - 1) >> COMP_OV_SHIFT;
+    if (c1 < c0 || c1 - c0 >= COMP_OV_MAX_CHUNKS) return 1;
+    for (uintptr_t c = c0; c <= c1; c++)
+        if (g_comp_ov[c & COMP_OV_MASK]) return 1;
+    return 0;
+}
+// PEANUTS end
 static void live_add(vka_img *im) { if (vkl_add(&g_live, &g_nlive, &g_livecap, &g_lvx, im)) { g_live_gen++; watch_sync(im); } }   // caller holds g_tmu
-static void live_del(vka_img *im) { if (vkl_del(g_live, &g_nlive, &g_lvx, im)) { g_live_gen++; watch_del(im); } }                 // caller holds g_tmu; nothing when im is not live
+static void live_del(vka_img *im) { if (vkl_del(g_live, &g_nlive, &g_lvx, im)) { g_live_gen++; watch_del(im); comp_ov_del(im); } }   // caller holds g_tmu; nothing when im is not live
 static vka_img *live_first(const uint8_t *mem, int *k) { return vkl_first(g_live, g_nlive, &g_lvx, mem, k); }   // the live images whose storage starts at mem: the first, then live_next
 static vka_img *live_next(const vka_img *im, const uint8_t *mem, int *k) { return vkl_next(g_live, g_nlive, &g_lvx, im, mem, k); }
 static vksm g_cpuw;   // (under g_tmu) serials the CPU wrote before their image existed (a set: vksm with no images)
@@ -304,7 +348,14 @@ static void map_put(uint64_t s, vka_img *im) { vksm_put(&g_smap, s, im); }   // 
 static void map_del(uint64_t s) {   // PEANUTS(upstream-candidate)
     if (vksm_del_scoped(&g_smap, g_tmap_gen, s)) atomic_fetch_add_explicit(&g_treg_gen, 1, memory_order_release);
 }
-static void map_del_im(vka_img *im) { if (im && vksm_del_im(&g_smap, im)) atomic_fetch_add_explicit(&g_tgen, 1, memory_order_release); }
+static void map_del_im(vka_img *im) {   // PEANUTS: O(1) primary serial probe before falling back to vksm_del_im for secondary aliases
+    if (!im || !im->smap_n) return;
+    int n = 0;
+    smap_ent *e = vksm_get(&g_smap, im->serial);
+    if (e && e->im == im) { vksm_del_ent(&g_smap, e); n++; }
+    if (im->smap_n) n += vksm_del_im(&g_smap, im);
+    if (n) atomic_fetch_add_explicit(&g_tgen, 1, memory_order_release);
+}
 static int cpuw_take(uint64_t s, int add) {   // add: insert; else: remove and say whether it was there
     if (add) { vksm_put(&g_cpuw, s, NULL); return 0; }
     return vksm_del(&g_cpuw, s);
@@ -1763,6 +1814,22 @@ static unsigned redirty_ids(vka_img *im) {   // the texture IDs registered with 
     }
     return nid;
 }
+static unsigned redirty_evicting(void) {   // PEANUTS: single-pass redirty for all live images marked im->evicting (caller holds g_tmu)
+    unsigned nid = 0;
+    for (int i = 0; i < g_ntreg; ) {
+        int id0 = (int)g_torigin[i / TREG_PAGE];
+        if (id0 >= TREG_GPU) { i += TREG_PAGE; continue; }
+        treg_ent *pg = g_tpage[id0 / TREG_PAGE];
+        for (int j = 0; j < TREG_PAGE; j++) {
+            uint64_t ser = pg[j].t.serial;
+            if (!ser) continue;
+            smap_ent *e = map_get(ser);
+            if (e && e->im && e->im->evicting) { dirty(&g_tdirty, &g_ntd, &g_tdcap, &g_tdflag, TREG_GPU, id0 + j); nid++; }
+        }
+        i += TREG_PAGE;
+    }
+    return nid;
+}
 static int img_rebase(vka_img *im, uint32_t base, VkCommandBuffer cb) {
     tex_t t = {0}; t.serial = im->serial; t.d = im->d; t.L = im->L; t.mem = (uint8_t *)im->mem; t.pool = (pool_t *)im->vpool;   // (the pool: a sparse residency image again)
     if (im->usage & VK_IMAGE_USAGE_STORAGE_BIT) t.d.flags |= NVN_TEXTURE_FLAGS_IMAGE;   // (made with storage use, or upgraded to it: its storage use and learned formats stay)
@@ -2317,7 +2384,7 @@ static void img_first_use(vka_img *im, const tex_t *t, VkCommandBuffer cb, int m
         if (fuse == VKIF_USE_ALL) { vk.vkCmdFillBuffer(cb, zb, 0, zn, 0); vka_barrier(cb); }
         if ((fuse == VKIF_USE_KEEP && (mode == ST_ZERO || mode == ST_FILL)) || (fuse == VKIF_USE_ALL && mode == ST_ZERO)) { im->mode = (uint8_t)mode; g_st_up[mode]++; vka_barrier(cb); return; }
     }
-    if (mode != ST_ZERO) { im->from_mem = 1; g_gw_gen++; }
+    if (mode != ST_ZERO) { im->from_mem = 1; comp_ov_add(im); g_gw_gen++; }
     im->mode = (uint8_t)mode;
     if (im->rs && mode == ST_ZERO && sparse_gpu(t, &im->f)) { im->vbind = 1; watch_sync(im); sparse_bind(im, cb, 1); }   // (a GPU-written sparse texture: its tiles bound before the clear below)
     // (an upload into the upload batch may send it and go on in the next one: vka_up_cur is where it ended; NULL: none could be begun after a GPU hang)
@@ -2328,13 +2395,20 @@ static void img_first_use(vka_img *im, const tex_t *t, VkCommandBuffer cb, int m
     VkImageSubresourceRange rg = {im->aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
     if (im->f.kind >= 3) { VkClearDepthStencilValue z = {0, 0}; vk.vkCmdClearDepthStencilImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &z, 1, &rg); }
     else if (!compressed(&im->f)) { VkClearColorValue z = {{0}}; vk.vkCmdClearColorImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &z, 1, &rg); }
-    else if (t->mem) { im->from_mem = 1; g_gw_gen++; upload_fill(im, t, cb); cb = vka_up_cur(cb); }   // a compressed texture with no data yet: its storage (zeros) is a valid block pattern; Vulkan cannot clear it
+    else if (t->mem) { im->from_mem = 1; comp_ov_add(im); g_gw_gen++; upload_fill(im, t, cb); cb = vka_up_cur(cb); }   // a compressed texture with no data yet: its storage (zeros) is a valid block pattern; Vulkan cannot clear it
     if (cb && (!fast || !vka_scr_up)) vka_barrier(cb);
 }
 
 static void img_evict_locked(vka_img *im) {
     if (!im) return;
     redirty_ids(im);
+    map_del_im(im);
+    im->refs = 1;
+    unref_locked(im);
+}
+static void img_evict_noredirty_locked(vka_img *im) {   // PEANUTS: caller already ran redirty_evicting()
+    if (!im) return;
+    im->evicting = 0;
     map_del_im(im);
     im->refs = 1;
     unref_locked(im);
@@ -2504,7 +2578,12 @@ static void vka_tex_prune_locked(const img_sys_snap *snap) {
         t_prune = now_ns();
     }
     static prune_ent *c; static int ccap; int nc = 0;
-    if (ccap < g_nlive) { ccap = g_nlive + 256; c = realloc(c, (size_t)ccap * sizeof *c); }
+    if (ccap < g_nlive) {
+        int ncap = g_nlive + 256;
+        prune_ent *nb = realloc(c, (size_t)ncap * sizeof *nb);
+        if (!nb) return;
+        c = nb; ccap = ncap;
+    }
     uint64_t done_fence = vka_done(); int video = dm_movie_playing();
     // A texture a shader reads only through the pool (a bindless handle from a record in a storage buffer: Ocarina of Time's lightmaps) is never bound by a draw,
     // so its last_frame does not move: evicting it rewrote its slot (redirty_ids), write_tex made it again at the next submission, and the cache evicted and
@@ -2551,19 +2630,39 @@ static void vka_tex_prune_locked(const img_sys_snap *snap) {
     // in the working set either (that exclusion ran above), and the working set is what this guard protects. The prerequisite is vktl_sub's: a lone image is the whole cache
     uint64_t last_age = 0;
     int cut = 0;
-    for (int k = 0; k < nc && total_bytes > target; k++) {
-        if (budget_ns && vktl_budget_spent(budget_ns, k, prune_ns + (now_ns() - t_prune))) { cut = 1; break; }
-        if (vktl_guard_ws(&cfg, pinned, total_bytes, (uint64_t)c[k].im->bytes, g_img_ws)) continue;
-        uint64_t before = g_img_bytes + vka_imem_zbytes();
-        if (c[k].gpu) {   // (only under hard memory pressure: the image comes back empty, so say so)
-            static _Atomic int ng;
-            if (atomic_fetch_add(&ng, 1) < 8) VRED("image cache: GPU-written image serial %llu %ux%u format %#x evicted under memory pressure: it is made again empty when the game uses it",
-                                                   (unsigned long long)c[k].im->serial, c[k].im->w, c[k].im->h, c[k].im->d.format);
+    // PEANUTS: batch redirty_evicting() across evicted candidates (1 pass over g_treg instead of K passes);
+    // break sub-batches only after a shared-memory (m.z / m.fam) image whose vka_after() runs synchronously,
+    // so total_bytes reflects any freed shared allocation before selecting subsequent candidates.
+    for (int k = 0; k < nc && total_bytes > target && !cut; ) {
+        int b0 = k, nb = 0;
+        uint64_t sim_bytes = total_bytes;
+        while (k < nc && sim_bytes > target) {
+            vka_img *im = c[k].im;
+            if (vktl_guard_ws(&cfg, pinned, sim_bytes, (uint64_t)im->bytes, g_img_ws)) { k++; continue; }
+            im->evicting = 1;
+            c[b0 + nb++] = c[k++];
+            sim_bytes = sim_bytes > im->bytes ? sim_bytes - im->bytes : 0;
+            if ((im->m.z || im->m.fam) && vka_done() >= vto_retire_fence(im->last_fence, g_recorded_fence)) break;
         }
-        img_evict_locked(c[k].im);
-        uint64_t after = g_img_bytes + vka_imem_zbytes(), b = before > after ? before - after : 0;
-        if (c[k].gpu) { g_gpu_ev_n++; g_gpu_ev_b += b; }   // PEANUTS
-        pruned++; bytes_freed += b; total_bytes = after; last_age = cur_frame - c[k].last;   // (skipped candidates break the array's order: not c[pruned - 1])
+        if (!nb) break;
+        redirty_evicting();
+        for (int j = 0; j < nb; j++) {
+            if (budget_ns && vktl_budget_spent(budget_ns, pruned, prune_ns + (now_ns() - t_prune))) {
+                for (int r = j; r < nb; r++) c[b0 + r].im->evicting = 0;
+                cut = 1; break;
+            }
+            prune_ent *pe = &c[b0 + j];
+            uint64_t before = g_img_bytes + vka_imem_zbytes();
+            if (pe->gpu) {   // (only under hard memory pressure: the image comes back empty, so say so)
+                static _Atomic int ng;
+                if (atomic_fetch_add(&ng, 1) < 8) VRED("image cache: GPU-written image serial %llu %ux%u format %#x evicted under memory pressure: it is made again empty when the game uses it",
+                                                       (unsigned long long)pe->im->serial, pe->im->w, pe->im->h, pe->im->d.format);
+            }
+            img_evict_noredirty_locked(pe->im);
+            uint64_t after = g_img_bytes + vka_imem_zbytes(), b = before > after ? before - after : 0;
+            if (pe->gpu) { g_gpu_ev_n++; g_gpu_ev_b += b; }   // PEANUTS
+            pruned++; bytes_freed += b; total_bytes = after; last_age = cur_frame - pe->last;   // (skipped candidates break the array's order: not c[pruned - 1])
+        }
     }
     if (budget_ns) { prune_ns += now_ns() - t_prune; g_prune_more = cut; }
     g_img_evict_n += (uint64_t)pruned; g_img_evict_b += bytes_freed;
@@ -2765,7 +2864,7 @@ vka_img *vka_tex_get(const tex_t *t, VkCommandBuffer cb) {
             // CPU-filled compressed image not used this frame (e.g. a streaming texture pool reusing memory without nvnTextureFinalize, which is
             // a no-op on Switch NVN), evict the overwritten zombie image now so it neither leaks VRAM until LMK nor keeps mprotect/re-upload
             // tracking alive over the new texture's pages. redirty_ids() ensures any future use recreates it transparently.
-            if (compressed(&im->f) && (mode == ST_TRACK || mode == ST_FILL) && im->mem && !im->vpool && im->layers == 1) {
+            if (compressed(&im->f) && (mode == ST_TRACK || mode == ST_FILL) && im->mem && im->L.size && !im->vpool && im->layers == 1 && comp_ov_may_hit(im->mem, im->L.size)) {
                 uintptr_t a = (uintptr_t)im->mem, e = a + im->L.size;
                 uint64_t cf = vka_frame();
                 static uint64_t g_over_evict;
@@ -3186,7 +3285,11 @@ static void img_dead_sweep_locked(uint64_t cur_frame) {
     }
     if (!nd) return;
     uint64_t before = g_img_bytes + vka_imem_zbytes();
-    if (on) for (int i = 0; i < nd; i++) img_evict_locked(dead[i]);   // (collected first: an eviction changes g_live)
+    if (on) {
+        for (int i = 0; i < nd; i++) dead[i]->evicting = 1;
+        redirty_evicting();
+        for (int i = 0; i < nd; i++) img_evict_noredirty_locked(dead[i]);   // (collected first: an eviction changes g_live)
+    }
     uint64_t after = g_img_bytes + vka_imem_zbytes();
     if (on) { g_img_evict_n += (uint64_t)nd; g_img_evict_b += before > after ? before - after : 0; }
     static _Atomic int nlog;   // (a line per sweep that found any, the first 64)
@@ -3630,7 +3733,7 @@ int vka_tex_mirror_mip(const p_copy_t2t *c, vka_img *s, vka_img *d) {   // calle
         mirror_mip_storage(c->src, s, sl, sz0, &c->sr, 0, sp_all) && mirror_mip_storage(c->dst, d, dl, dz0, &c->dr, 1, sp_all) &&
         !nvn_tex_mirror_t2t(c->src, sl, sz0, &c->sr, c->dst, dl, dz0, &c->dr)) {
 // PEANUTS(upstream-candidate) end
-        if (!d->from_mem) { d->from_mem = 1; g_gw_gen++; }
+        if (!d->from_mem) { d->from_mem = 1; comp_ov_add(d); g_gw_gen++; }
         // Tracked images see the mirror's dirty pages; WriteTexels images already have the VkImage copy. A previously empty / fill-once image starts following storage.
         if (!d->track && !d->wt) redo_add_locked(d);
         if (atomic_load_explicit(&vka_rb_track, memory_order_relaxed)) rb_written_locked(d);
