@@ -46,6 +46,23 @@ typedef struct { uintptr_t base, end, mem; _Atomic uint8_t *state; _Atomic uint6
 static _Atomic(range_t *) g_blk[NBLK];
 static inline range_t *rg(int i) { return &atomic_load_explicit(&g_blk[i >> BLK_SHIFT], memory_order_acquire)[i & (BLK - 1)]; }
 static _Atomic int g_nr;
+// Lazy lock-free chunk-to-group index (0 KiB static .bss; 64 KiB heap allocated only once g_nr >= CIDX_THRESH).
+// Each 64 KiB virtual-address chunk holds a 64-bit monotonic mask of 64-slot groups (folded mod 64 past 4,096 slots).
+// Ranges >= 512 MiB set their group bit in g_cidx_all. Updates use release fetch_or before r->live = 1; readers are async-signal-safe.
+enum { CIDX_SHIFT = 16, CIDX_N = 8192, CIDX_MASK = CIDX_N - 1, CIDX_GRP_SHIFT = 6, CIDX_GRP = 1 << CIDX_GRP_SHIFT, CIDX_THRESH = 128 };
+static _Atomic(_Atomic uint64_t *) g_cidx;
+static _Atomic uint64_t g_cidx_all;
+static void cidx_add(_Atomic uint64_t *idx, int slot, uintptr_t base, uintptr_t end) {
+    if (!idx || end <= base) return;
+    uint64_t bit = 1ull << ((unsigned)(slot >> CIDX_GRP_SHIFT) & 63u);
+    uintptr_t c0 = base >> CIDX_SHIFT, c1 = (end - 1) >> CIDX_SHIFT;
+    if (c1 - c0 + 1 >= CIDX_N) {
+        atomic_fetch_or_explicit(&g_cidx_all, bit, memory_order_release);
+        return;
+    }
+    for (uintptr_t c = c0; c <= c1; c++)
+        atomic_fetch_or_explicit(&idx[c & CIDX_MASK], bit, memory_order_release);
+}
 static uintptr_t g_pg, g_shift;
 // Protection changes in blocks of this many bytes, aligned to it, less one (DM_DIRTY_BLOCK_KB; 0 = by the page). Android's GPU memory is mapped by the kernel driver, and such maps never merge
 // again once mprotect has split them: page-by-page tracking left a mapping per page ever protected, and Mario Kart World reached the system's limit of 65,530 mappings a process
@@ -101,6 +118,27 @@ static int busy_wait(range_t *r, uintptr_t p) {
 static int live_at(int i) { return atomic_load_explicit(&rg(i)->live, memory_order_acquire); }
 // The registered range that holds all of [a, a+len) (used for a texture's tracking / protection / dirty check)
 static range_t *find_span(uintptr_t a, size_t len) {
+    _Atomic uint64_t *idx = len ? atomic_load_explicit(&g_cidx, memory_order_acquire) : NULL;
+    if (idx) {
+        uint64_t mask = atomic_load_explicit(&idx[(a >> CIDX_SHIFT) & CIDX_MASK], memory_order_acquire)
+                      | atomic_load_explicit(&g_cidx_all, memory_order_acquire);
+        if (!mask) return NULL;
+        int n = atomic_load_explicit(&g_nr, memory_order_acquire);
+        while (mask) {
+            int g = __builtin_ctzll(mask);
+            mask &= mask - 1;
+            for (int base_slot = g << CIDX_GRP_SHIFT; base_slot < n; base_slot += CIDX_GRP * 64) {
+                range_t *blk = atomic_load_explicit(&g_blk[base_slot >> BLK_SHIFT], memory_order_acquire);
+                int j0 = base_slot & (BLK - 1);
+                int cnt = n - base_slot; if (cnt > CIDX_GRP) cnt = CIDX_GRP;
+                for (int j = j0; j < j0 + cnt; j++) {
+                    range_t *r = &blk[j];
+                    if (atomic_load_explicit(&r->live, memory_order_acquire) && a >= r->base && a + len <= r->end) return r;
+                }
+            }
+        }
+        return NULL;
+    }
     int n = atomic_load(&g_nr);
     for (int b = 0, rem = n; rem > 0; b++, rem -= BLK) {
         range_t *blk = atomic_load_explicit(&g_blk[b], memory_order_acquire);
@@ -207,25 +245,43 @@ void nvn_dirty_fault_sites_tick(void) {
         LOG("[dirty]   %s (lr %s): %.0f faults a second, %.0f pages released a second", pc, lr, cnt[k] / sec, pgs[k] / sec);
     }
 }
+static int fault_range(range_t *r, uintptr_t a, void *uc) {
+    if (!atomic_load_explicit(&r->live, memory_order_acquire) || a < r->base || a >= r->end) return 0;
+    uintptr_t f = (a - r->base) >> g_shift, p = f, q = f;
+    if (atomic_load(&r->state[f]) == PG_PROT) {   // (a page this range never protected releases nothing around it)
+        if (g_bmask) block_bounds(r, &p, &q);
+        fault_run(r, &p, &q);
+        release_pages(r, p, q, &g_faults);   // (the faulting page among them, in one mprotect with its run)
+        fs_note(uc, q - p + 1);   // PEANUTS: DM_DIRTY_FAULT_SITES
+    }
+    return release_page(r, f, &g_faults);   // its state now: NONE (released above or by another thread) claims it; still PROT tries the page alone
+}
 static int on_fault(void *addr, int is_write, void *uc) {
     if (!is_write) return 0;
-    uintptr_t a = (uintptr_t)addr; int ours = 0, n = atomic_load(&g_nr);
+    uintptr_t a = (uintptr_t)addr; int ours = 0;
+    _Atomic uint64_t *idx = atomic_load_explicit(&g_cidx, memory_order_acquire);
+    if (idx) {
+        uint64_t mask = atomic_load_explicit(&idx[(a >> CIDX_SHIFT) & CIDX_MASK], memory_order_acquire)
+                      | atomic_load_explicit(&g_cidx_all, memory_order_acquire);
+        if (!mask) return 0;
+        int n = atomic_load_explicit(&g_nr, memory_order_acquire);
+        while (mask) {
+            int g = __builtin_ctzll(mask);
+            mask &= mask - 1;
+            for (int base_slot = g << CIDX_GRP_SHIFT; base_slot < n; base_slot += CIDX_GRP * 64) {
+                range_t *blk = atomic_load_explicit(&g_blk[base_slot >> BLK_SHIFT], memory_order_acquire);
+                int j0 = base_slot & (BLK - 1);
+                int cnt = n - base_slot; if (cnt > CIDX_GRP) cnt = CIDX_GRP;
+                for (int j = j0; j < j0 + cnt; j++) ours |= fault_range(&blk[j], a, uc);
+            }
+        }
+        return ours;
+    }
+    int n = atomic_load(&g_nr);
     for (int b = 0, rem = n; rem > 0; b++, rem -= BLK) {   // Every range sharing the page must be released: releasing only one leaves the other range's state at "protected", and later writes no longer fault and are missed
         range_t *blk = atomic_load_explicit(&g_blk[b], memory_order_acquire);
         int m = rem < BLK ? rem : BLK;
-        for (int j = 0; j < m; j++) {
-            range_t *r = &blk[j];
-            if (atomic_load_explicit(&r->live, memory_order_acquire) && a >= r->base && a < r->end) {
-                uintptr_t f = (a - r->base) >> g_shift, p = f, q = f;
-                if (atomic_load(&r->state[f]) == PG_PROT) {   // (a page this range never protected releases nothing around it)
-                    if (g_bmask) block_bounds(r, &p, &q);
-                    fault_run(r, &p, &q);
-                    release_pages(r, p, q, &g_faults);   // (the faulting page among them, in one mprotect with its run)
-                    fs_note(uc, q - p + 1);   // PEANUTS: DM_DIRTY_FAULT_SITES
-                }
-                ours |= release_page(r, f, &g_faults);   // its state now: NONE (released above or by another thread) claims it; still PROT tries the page alone
-            }
-        }
+        for (int j = 0; j < m; j++) ours |= fault_range(&blk[j], a, uc);
     }
     return ours;
 }
@@ -256,20 +312,42 @@ static void release_pages(range_t *r, uintptr_t p, uintptr_t q, _Atomic uint64_t
         if (i <= q && st == PG_BUSY) release_page(r, i, count);   // another thread is changing it: wait, then unprotect it if it ended up protected
     }
 }
+static void prep_range(range_t *r, uintptr_t a, uintptr_t e) {
+    if (!atomic_load_explicit(&r->live, memory_order_acquire) || e <= r->base || a >= r->end) return;   // PEANUTS(upstream-candidate): every overlapping range, as before eeeedd52's nprot skip (#618, release_pages)
+    uintptr_t lo = a > r->base ? a : r->base, hi = e < r->end ? e : r->end;
+    uintptr_t p = (lo - r->base) >> g_shift, q = (hi - 1 - r->base) >> g_shift;
+    if (g_bmask) block_bounds(r, &p, &q);
+    release_pages(r, p, q, &g_preps);
+}
 static void prep_write(void *addr, size_t len) {
-    uintptr_t a = (uintptr_t)addr, e = a + len; int n = atomic_load(&g_nr);
+    uintptr_t a = (uintptr_t)addr, e = a + len;
     if (!len) return;
+    _Atomic uint64_t *idx = (e > a) ? atomic_load_explicit(&g_cidx, memory_order_acquire) : NULL;
+    if (idx) {
+        uintptr_t c0 = a >> CIDX_SHIFT, c1 = (e - 1) >> CIDX_SHIFT;
+        if (c1 - c0 < 64) {
+            uint64_t mask = atomic_load_explicit(&g_cidx_all, memory_order_acquire);
+            for (uintptr_t c = c0; c <= c1; c++) mask |= atomic_load_explicit(&idx[c & CIDX_MASK], memory_order_acquire);
+            if (!mask) return;
+            int n = atomic_load_explicit(&g_nr, memory_order_acquire);
+            while (mask) {
+                int g = __builtin_ctzll(mask);
+                mask &= mask - 1;
+                for (int base_slot = g << CIDX_GRP_SHIFT; base_slot < n; base_slot += CIDX_GRP * 64) {
+                    range_t *blk = atomic_load_explicit(&g_blk[base_slot >> BLK_SHIFT], memory_order_acquire);
+                    int j0 = base_slot & (BLK - 1);
+                    int cnt = n - base_slot; if (cnt > CIDX_GRP) cnt = CIDX_GRP;
+                    for (int j = j0; j < j0 + cnt; j++) prep_range(&blk[j], a, e);
+                }
+            }
+            return;
+        }
+    }
+    int n = atomic_load(&g_nr);
     for (int b = 0, rem = n; rem > 0; b++, rem -= BLK) {
         range_t *blk = atomic_load_explicit(&g_blk[b], memory_order_acquire);
         int m = rem < BLK ? rem : BLK;
-        for (int j = 0; j < m; j++) {
-            range_t *r = &blk[j];
-            if (!atomic_load_explicit(&r->live, memory_order_acquire) || e <= r->base || a >= r->end) continue;   // PEANUTS(upstream-candidate): every overlapping range, as before eeeedd52's nprot skip (#618, release_pages)
-            uintptr_t lo = a > r->base ? a : r->base, hi = e < r->end ? e : r->end;
-            uintptr_t p = (lo - r->base) >> g_shift, q = (hi - 1 - r->base) >> g_shift;
-            if (g_bmask) block_bounds(r, &p, &q);
-            release_pages(r, p, q, &g_preps);
-        }
+        for (int j = 0; j < m; j++) prep_range(&blk[j], a, e);
     }
 }
 
@@ -349,7 +427,23 @@ void nvn_dirty_add_range(const void *mem, size_t size) {
     }
     r->base = base; r->end = end; r->mem = (uintptr_t)mem; r->state = state; r->gen = gen; r->ever = ever; atomic_store(&r->red, 0);
     atomic_store_explicit(&r->born, atomic_fetch_add(&g_now, 1) + 1, memory_order_relaxed); atomic_fetch_add(&g_now, 1);   // PEANUTS: published by the release store of live below; stamps taken from now on are past it
-    if (slot == n) atomic_store(&g_nr, n + 1);
+    int new_n = slot == n ? n + 1 : n;
+    if (slot == n) atomic_store_explicit(&g_nr, new_n, memory_order_release);
+    _Atomic uint64_t *idx = atomic_load_explicit(&g_cidx, memory_order_relaxed);
+    if (!idx && new_n >= CIDX_THRESH) {
+        idx = calloc(CIDX_N, sizeof *idx);
+        if (idx) {
+            for (int i = 0; i < new_n; i++) {
+                if (i == slot || atomic_load_explicit(&rg(i)->live, memory_order_relaxed)) {
+                    range_t *ri = rg(i);
+                    cidx_add(idx, i, ri->base, ri->end);
+                }
+            }
+            atomic_store_explicit(&g_cidx, idx, memory_order_release);
+        }
+    } else if (idx) {
+        cidx_add(idx, slot, base, end);
+    }
     atomic_store_explicit(&r->live, 1, memory_order_release);
     pthread_mutex_unlock(&g_slot_mu);
 }
