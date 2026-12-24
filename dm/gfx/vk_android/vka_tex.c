@@ -2208,7 +2208,7 @@ static int soft_harden(vka_img *im, VkCommandBuffer cb, const char *why) {
     unsigned nid = redirty_ids(im);
     vka_img_barrier(rc, im->img, im->aspect, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
     if (im->track) upload_tracked(im, &t, rc); else upload_fill(im, &t, rc);
-    VkCommandBuffer ec = vka_up_cur(rc); if (ec) vka_barrier(ec);
+    VkCommandBuffer ec = vka_up_cur(rc); if (ec) vka_barrier_stages(ec, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
     if (ucb) { vka_up_point(vka_up_cur(ucb)); vka_up_end(); }
     if (g_soft_whole <= 4 || !(g_soft_whole & (g_soft_whole - 1)))
         VLOG("soft texture serial %llu %ux%u layers %u format %#x: %s: made whole (%ux%u → %ux%u, %.1f → %.1f MiB, %u texture IDs written again; %llu so far)", (unsigned long long)im->serial,
@@ -4382,6 +4382,7 @@ static VkImageView view_of(const treg_ent *e, vka_img *im, int vt_want, int stor
 // that shares im follows; the old VkImage goes once the submissions that may use it complete (or with the last hold). Caller holds g_tmu; no render pass open in cb.
 // Returns how many texture IDs were rewritten (img_storage_upgrade, img_relist)
 static int img_swap_in(vka_img *im, vka_img *n, VkCommandBuffer cb) {
+    vka_barrier(cb);   // PEANUTS: ensure prior GPU writes to im->img finish before vkCmdCopyImage reads it (both img_storage_upgrade and img_relist)
     vka_img_barrier(cb, n->img, im->aspect, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
     VkImageCopy c[16]; uint32_t nc = 0;
     for (uint32_t lv = 0; lv < im->levels && nc < 16; lv++) {
@@ -4389,7 +4390,7 @@ static int img_swap_in(vka_img *im, vka_img *n, VkCommandBuffer cb) {
         c[nc++] = (VkImageCopy){sr, {0, 0, 0}, sr, {0, 0, 0}, {im->w >> lv ? im->w >> lv : 1, im->h >> lv ? im->h >> lv : 1, im->depth >> lv ? im->depth >> lv : 1}};
     }
     vk.vkCmdCopyImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, n->img, VK_IMAGE_LAYOUT_GENERAL, nc, c);
-    vka_barrier(cb);
+    vka_barrier_stages(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
     VkImage oi = im->img; vka_imem od = im->m; void *ov = im->views; uint64_t ob = im->bytes;
     im->img = n->img; im->m = n->m; im->views = NULL; im->usage = n->usage; im->cflags = n->cflags; im->nvf = n->nvf; memcpy(im->vf, n->vf, sizeof im->vf); im->bytes = n->bytes; im->fl = n->fl;   // (the new image's list whole: its learned formats too, need among them)
     n->img = oi; n->m = od; n->views = ov; n->bytes = ob; g_img_bytes -= ob;
@@ -4413,6 +4414,7 @@ static int storage_able(const vka_img *im, VkFormat need) {
 // recording holds it (the present reads img unlocked): that binding stays unbound and the next one tries again. Caller holds g_tmu; no render pass open in cb
 // need: a view format the binding asks for (a texture view in another format of the same texel size, bound as a shader image): an image whose format list lacks it is remade
 // the same way, once the pair is learned (img_view_learn), so the view sees the image's bits in that format instead of reading as unbound
+static int in_fb(const vka_img *im);
 static _Thread_local int t_decl_remake;   // PEANUTS: set by vka_tex_id_view_decl_remake (img_storage_upgrade)
 static int img_storage_upgrade(vka_img *im, VkCommandBuffer cb, VkFormat need) {
     int listed = !need || img_lists(im, need);
@@ -4426,7 +4428,7 @@ static int img_storage_upgrade(vka_img *im, VkCommandBuffer cb, VkFormat need) {
     // compute pass's first storage binding of an image a companion was reading was dropped for that pass
     // PEANUTS: t_decl_remake: the declared-format remake (vka_tex_id_view_decl_remake) also takes an image the present holds (the window targets, held by their frame slot
     // until it is reused): the swap keeps the old VkImage and its views while any hold stands (zold), which is what the present's recorded blit needs
-    if (!cb || !storage_able(im, need) || im->holds - (int)im->rb_holds > 1 + t_decl_remake) return 0;
+    if (!cb || (cb == vka_rp_cb() && vka_rp_is_open()) || in_fb(im) || !storage_able(im, need) || im->holds - (int)im->rb_holds > 1 + t_decl_remake) return 0;
     tex_t t = {0}; t.serial = im->serial; t.mem = im->mem; t.d = im->d; t.d.flags |= NVN_TEXTURE_FLAGS_IMAGE; t.L = im->L;
     vka_img *n = img_create(&t, &im->f, im->base);
     if (!n) return 0;
@@ -4472,7 +4474,6 @@ static VkFormat img_view_learn(const treg_ent *e, vka_img *im) { return img_view
 // shader image), outside a pass: one asked inside a pass is pending (vka_relist.h) and the next draw's preparation ends the pass for it (vka_tex_id_pending).
 // DM_VK_VIEW_RELIST=0: unbound as before. Live. Under g_tmu
 static int relist_on(void) { return VKA_ENV("DM_VK_VIEW_RELIST", 1) && VKA_ENV("DM_VK_VIEW_LEARN", 1) && VKA_ENV("DM_VK_UBWC", 1); }
-static int in_fb(const vka_img *im);
 // The image can be remade in place: not a level child or parent, not scaled, sparse, zero-shared, video or a GL texture's; not bound to an image family's allocation (the
 // remade image would get memory of its own and leave the family, whose other sizes keep aliasing the allocation: vka_imgfam.h); not a target of the open pass (in_fb)
 static int relist_able(const vka_img *im) {
@@ -4506,7 +4507,6 @@ static int img_relist(vka_img *im, VkCommandBuffer cb, VkFormat v, int *put_off)
     if (!img_lists(n, v) || n->samples != im->samples || n->levels != im->levels || n->layers != im->layers || n->depth != im->depth || n->w != im->w || n->h != im->h ||
         ((im->usage & ~n->usage) & (VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT))) {
         g_img_bytes -= n->bytes; img_destroy(n); return 0; }
-    vka_barrier(cb);   // (what drew or wrote im before is done before the copy reads it)
     int named = img_swap_in(im, n, cb);
     static _Atomic int k; if (atomic_fetch_add(&k, 1) < 16)
         VLOG("texture serial %llu %ux%ux%u format %#x (VkFormat %d): sampled through a view as VkFormat %d, remade with that format in its list (content copied, %d texture IDs rewritten)",
