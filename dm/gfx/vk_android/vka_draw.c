@@ -3082,8 +3082,9 @@ static int make_images(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], in
 // any write this draw or dispatch is about to issue.
 static int make_sampled_images(vka_shader *const sh[VKA_NSTAGE], int dry) {
     int any = 0, tbuf_gw = g_wk.st_img ? vka_tex_gw_tbuf_pending(0, UINT64_MAX) : 0;
-    for (int st = 0; st < VKA_NSTAGE; st++) {
-        if (!sh[st] || !(g_wk.st_img & (1u << st))) continue;
+    for (uint32_t m = g_wk.st_img; m; m &= m - 1) {
+        int st = __builtin_ctz(m);
+        if (!sh[st]) continue;
         const vka_res *r = g_wk.r[st];
         for (int i = 0; i < g_wk.n[st]; i++) {
             if ((r[i].what != VKA_R_TEX && r[i].what != VKA_R_IMG) || !r[i].tid
@@ -3101,8 +3102,9 @@ static int g_bc_sampled_ids[VKA_NSTAGE * VKA_DESC_MAX];
 static int bc_sync_sampled_ids(vka_shader *const sh[VKA_NSTAGE], int *ids) {
     int n = 0;
     if (!g_wk.st_img) return 0;
-    for (int st = 0; st < VKA_NSTAGE; st++) {
-        if (!sh[st] || !(g_wk.st_img & (1u << st))) continue;
+    for (uint32_t m = g_wk.st_img; m; m &= m - 1) {
+        int st = __builtin_ctz(m);
+        if (!sh[st]) continue;
         const vka_res *r = g_wk.r[st];
         for (int i = 0; i < g_wk.n[st]; i++)
             if ((r[i].what == VKA_R_TEX || r[i].what == VKA_R_IMG) && r[i].tid
@@ -3165,8 +3167,9 @@ static int bar_hazard(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) {
 }
 static int depth_sampled(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) {
     if (!g_wk.st_tex) return 0;
-    for (int st = 0; st < VKA_NSTAGE; st++) {
-        if (!sh[st] || !(g_wk.st_tex & (1u << st)) || (st == 1 && d->rast_discard)) continue;
+    for (uint32_t m = g_wk.st_tex; m; m &= m - 1) {
+        int st = __builtin_ctz(m);
+        if (!sh[st] || (st == 1 && d->rast_discard)) continue;
         const vka_res *r = g_wk.r[st];
         for (int i = 0; i < g_wk.n[st]; i++) if ((r[i].what == VKA_R_TEX || r[i].what == VKA_R_TBUF) && r[i].tid && vka_tex_id_in_pass_rec(r[i].tid, r[i].dim) == 2) return 1;
     }
@@ -3319,8 +3322,8 @@ static uint32_t g_vi_ser;   // raised at each vin_build: VI may have changed
 static void vin_build(const vka_dstate *d, const vka_shader *vs, vka_gkey *k) {
     VI.nb = VI.na = VI.used = 0; VI.zero = VI.instance_stream = 0; g_vi_ser++;   // PEANUTS: bounded draw ranges
     VI.zb = V.max_vin_bindings > 32 ? 31 : V.max_vin_bindings > 16 ? V.max_vin_bindings - 1 : 15;   // the default attribute's binding: past the 16 streams when the device has room
-    for (uint32_t loc = 0; loc < 32; loc++) {
-        if (!(vs->e->vin_mask >> loc & 1)) continue;
+    for (uint32_t vm = vs->e->vin_mask; vm; vm &= vm - 1) {
+        uint32_t loc = (uint32_t)__builtin_ctz(vm);
         int want = (int)(vs->e->vin_types >> (2 * loc) & 3), changed = 0, retype = 0, cvt = 0;
         const va_st *a = loc < 16 && (int)loc < d->nattr ? &d->attr[loc] : NULL;
         VkFormat f = a && a->fmt ? vin_format(a->fmt, want, &changed, &retype, &cvt) : VK_FORMAT_UNDEFINED;
@@ -3340,7 +3343,8 @@ static void vin_build(const vka_dstate *d, const vka_shader *vs, vka_gkey *k) {
         VI.a[VI.na++] = (VkVertexInputAttributeDescription2EXT){VK_STRUCTURE_TYPE_VERTEX_INPUT_ATTRIBUTE_DESCRIPTION_2_EXT, NULL, loc, st, f, a->offset};
         VI.used |= 1u << st;
     }
-    for (uint32_t st = 0; st < 16; st++) if (VI.used >> st & 1) {
+    for (uint32_t m = VI.used; m; m &= m - 1) {
+        uint32_t st = (uint32_t)__builtin_ctz(m);
         // PEANUTS: with zero stride every fetch addresses the same element, independently of the instance or divisor.
         uint32_t div = d->stream[st].stride ? d->stream[st].divisor : 0;
         if (div) VI.instance_stream = 1;
@@ -3382,7 +3386,8 @@ static void vin_bind(const vka_dstate *d) {
     }
     VkBuffer rb[33]; VkDeviceSize ro[33], rs[33]; uint32_t n0 = 0, nn = 0;
     vka_gmem_gen_t vg = vka_gmem_gen();
-    for (uint32_t st = 0; st < 16; st++) if (VI.used >> st & 1) {   // each stream at its address, as far as it is bound and placed
+    for (uint32_t m = VI.used; m; m &= m - 1) {   // each stream at its address, as far as it is bound and placed
+        uint32_t st = (uint32_t)__builtin_ctz(m);
         VkBuffer b = g_zero.buf; VkDeviceSize o = g_zero.off, sz = 65536;
         uint64_t addr = d->vbuf[st].address, size = d->vbuf[st].size;
         if (addr && size) { VkBuffer cb; VkDeviceSize co; uint64_t run;   // PEANUTS: a zero-size binding reads zeros (as Maxwell and nvn_mtl.m)
@@ -3505,7 +3510,7 @@ static int inst_same_draw(const isnap *s, VkBuffer ib, VkDeviceSize io, VkIndexT
     if (!s->valid || !vka_gmem_gen_eq(s->mem_gen, vka_gmem_gen()) || s->ib != ib || s->io != io || s->it != it || s->cnt != (uint32_t)di->count || s->bv != di->base_vertex) return 0;   // PEANUTS: bounded draw ranges + pair gen
     if (s->nb != VI.nb || s->na != VI.na || s->used != VI.used || s->zb != VI.zb || s->zero != VI.zero) return 0;
     if (memcmp(s->b, VI.b, VI.nb * sizeof *VI.b) || memcmp(s->a, VI.a, VI.na * sizeof *VI.a)) return 0;
-    for (int st = 0; st < 16; st++) if (VI.used >> st & 1 && (s->va[st] != d->vbuf[st].address || s->vs[st] != d->vbuf[st].size)) return 0;
+    for (uint32_t m = VI.used; m; m &= m - 1) { uint32_t st = (uint32_t)__builtin_ctz(m); if (s->va[st] != d->vbuf[st].address || s->vs[st] != d->vbuf[st].size) return 0; }
     return 1;
 }
 // g_w against snapshot s: 2 = the same but for one vertex uniform write and one pixel uniform write moved by the same amount (*wv, *wp, *delta); 0 = otherwise.
@@ -4321,8 +4326,11 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
             VkDeviceSize tsz = 4 * INST_CAP; vk.vkCmdBindVertexBuffers2(g_cb, INST_BIND, 1, &i_ta.buf, &i_ta.off, &tsz, NULL);
         } else vin_bind_kept(d);
     }
-    if (!mesh) {
-        for (uint32_t st = 0; st < 16; st++) if ((VI.used >> st & 1) && d->vbuf[st].address && d->vbuf[st].size) ub_trk_add(d->vbuf[st].address, d->vbuf[st].size);
+    if (!mesh && !g_ub_trk.overflow) {
+        for (uint32_t m = VI.used; m; m &= m - 1) {
+            uint32_t st = (uint32_t)__builtin_ctz(m);
+            if (d->vbuf[st].address && d->vbuf[st].size) ub_trk_add(d->vbuf[st].address, d->vbuf[st].size);
+        }
     }
 
     // Viewport and scissor. The translator writes clip space for Metal (y up, origin upper left): Metal's viewport, flipped for a lower-left window origin as on Metal, then given
