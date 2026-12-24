@@ -16,6 +16,12 @@ Every candidate below was audited directly against source code and connected cal
   - **Why rejected:** Must remain a full `vka_barrier(cb)` so prior arbitrary-stage writes to the source buffer/image complete before the compute mirror dispatch reads them (only the trailing post-dispatch barrier at `:3543` was scoped in `ef43ec6a9`).
 - **`vka_tex.c:4429` (`img_storage_upgrade` `!im->m.fam` exclusion):**
   - **Why rejected:** Unnecessary—`img_create()` keys image families on `usage` and format list (`vka_tex.c:852–855`), so an upgraded image cleanly receives a new-key or dedicated allocation after copying pixels without corrupting other images in the old family.
+- **`vka_draw.c:4652` (`img_retype` `(st_img | st_tbuf)` gate):**
+  - **Why rejected:** Graphics corruption bug—`walk_all()` (`vka_draw.c:2422–2428`) sets `st_tbuf` only for `VKA_R_TBUF` and excludes texel buffers from `st_img`, so a compute shader whose only image binding is `VKA_R_IMG + STORAGE_TEXEL_BUFFER` has `(st_img | st_tbuf) & (1u << 5) == 0` and would silently skip integer retyping. (Use `(st_tmask | st_img)` instead.)
+- **`vka_draw.c:3155` (`bar_hazard` `st_tex`-only `__builtin_ctz` walk):**
+  - **Why rejected:** Barrier/hang hazard—`bar_hazard()` checks `(g_wk.pool[st] & VKA_POOL_READS) || g_wk.n[st] < 0` before `g_wk.st_tex`; walking only `st_tex` would miss bindless texture pool reads and walk overflows on active stages.
+- **`vka_draw.c:544` (`rp_obtain` `g_rpmu` lock refactor) & `vka_draw.c:3681, 3691, 4083` (`vka_env_gen` hoist to `vka_draw_sub_begin`):**
+  - **Why rejected:** `rp_obtain()` is default-off (`DM_VK_CLASSIC_RP=1` only) and shares `g_rpmu` with PSO worker threads (`vka_pso.c:698` `vka_rp_compat`); hoisting `vka_env_gen` saves only ~3 relaxed atomic loads (~0.5 ns each) while breaking mid-submission live toggling of `skip_fs`, `bisect_drop`, and `DM_VK_BIND_LOG`.
 
 ## Earlier Verified Rejections (Cross-Referenced from `AUDIT_LOG.md`)
 
