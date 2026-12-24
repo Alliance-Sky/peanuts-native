@@ -1247,36 +1247,40 @@ NVN(nvnProgramFinalize, void, NVNprogram *p) {
 // from the control section, which NVN guarantees only during SetShaders: Ori and the Will of the Wisps (Unity 2018.4) drew with copies whose sections it had reused, and
 // 32 vertex shaders got keys no split has. owner: the object SetShaders ran on (nvn_pk_may_drop)
 typedef struct { uint8_t key[6][8]; uint8_t ok; const prog_t *owner; } prog_keys_t;
-static pthread_mutex_t g_pk_mu = PTHREAD_MUTEX_INITIALIZER; static plat_ptrmap_t *g_pk;   // a dedicated table (keys not shared with other side tables)
+static pthread_rwlock_t g_pk_mu = PTHREAD_RWLOCK_INITIALIZER; static plat_ptrmap_t *g_pk;   // a dedicated table (keys not shared with other side tables)
 static const void *pk_id(const prog_t *p) { return nvn_pk_id(p->serial); }
 static prog_keys_t *pk_get(const prog_t *p, int make) {
-    pthread_mutex_lock(&g_pk_mu);
+    pthread_rwlock_rdlock(&g_pk_mu);
+    prog_keys_t *k = g_pk ? (prog_keys_t *)plat_ptrmap_get(g_pk, pk_id(p)) : NULL;
+    pthread_rwlock_unlock(&g_pk_mu);
+    if (k || !make) return k;
+    pthread_rwlock_wrlock(&g_pk_mu);
     if (!g_pk) g_pk = plat_ptrmap_create();
-    prog_keys_t *k = (prog_keys_t *)plat_ptrmap_get(g_pk, pk_id(p));
-    if (!k && make) { k = calloc(1, sizeof *k); if (!k) { pthread_mutex_unlock(&g_pk_mu); die("prog_keys allocation failed"); } plat_ptrmap_set(g_pk, pk_id(p), k); }
-    pthread_mutex_unlock(&g_pk_mu);
+    k = (prog_keys_t *)plat_ptrmap_get(g_pk, pk_id(p));
+    if (!k) { k = calloc(1, sizeof *k); if (!k) { pthread_rwlock_unlock(&g_pk_mu); die("prog_keys allocation failed"); } plat_ptrmap_set(g_pk, pk_id(p), k); }
+    pthread_rwlock_unlock(&g_pk_mu);
     return k;
 }
 // Whether p may drop the keys its serial finds (as pk_drop decides); also when there are none left
 static int pk_owned_by(const prog_t *p) {
-    pthread_mutex_lock(&g_pk_mu);
+    pthread_rwlock_rdlock(&g_pk_mu);
     prog_keys_t *k = g_pk ? (prog_keys_t *)plat_ptrmap_get(g_pk, pk_id(p)) : NULL; int r = !k || nvn_pk_may_drop(k->owner, p);
-    pthread_mutex_unlock(&g_pk_mu);
+    pthread_rwlock_unlock(&g_pk_mu);
     return r;
 }
 // The keys SetShaders made for p's serial, copied for a BindProgram record (nvn_progsnap.h); 0 = none
 static uint8_t pk_copy(const prog_t *p, uint8_t key[6][8]) {
-    pthread_mutex_lock(&g_pk_mu);
+    pthread_rwlock_rdlock(&g_pk_mu);
     prog_keys_t *k = g_pk ? (prog_keys_t *)plat_ptrmap_get(g_pk, pk_id(p)) : NULL; uint8_t ok = k ? k->ok : 0;
     if (k) memcpy(key, k->key, sizeof k->key);
-    pthread_mutex_unlock(&g_pk_mu);
+    pthread_rwlock_unlock(&g_pk_mu);
     return ok;
 }
 static void pk_drop(const prog_t *p) {
-    pthread_mutex_lock(&g_pk_mu);
+    pthread_rwlock_wrlock(&g_pk_mu);
     prog_keys_t *k = g_pk ? (prog_keys_t *)plat_ptrmap_get(g_pk, pk_id(p)) : NULL;
     if (k && nvn_pk_may_drop(k->owner, p)) { plat_ptrmap_remove(g_pk, pk_id(p)); free(k); }
-    pthread_mutex_unlock(&g_pk_mu);
+    pthread_rwlock_unlock(&g_pk_mu);
 }
 // PEANUTS(upstream-candidate) end
 // mapped = 1: computed only when the code area is in a registered memory pool (at SetShaders: Mario sets some programs with an unmapped address first and fills it in before the first draw)
