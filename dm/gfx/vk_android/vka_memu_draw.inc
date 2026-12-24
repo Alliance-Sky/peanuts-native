@@ -49,6 +49,7 @@ static memu_ent *memu_find(void) { return g_memu_cur; }   // the entry of the dr
 static void memu_write(uint32_t binding, VkBuffer b, VkDeviceSize off, VkDeviceSize range) {
     if (g_w.n == 512) return;
     uint32_t k = g_w.n++;
+    if (!b) g_w.has_null = 1;
     g_w.bi[k] = (VkDescriptorBufferInfo){b, off, range};
     g_w.w[k] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = binding, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &g_w.bi[k]};
 }
@@ -64,7 +65,7 @@ static void memu_dispatch(const vka_dstate *d, int st, vka_shader *cs, const vka
         if (vka_tex_id_pending_rec(r[i].tid, r[i].dim) || (r[i].what == VKA_R_IMG && vka_tex_id_storage_pending(r[i].tid)))
             vka_tex_id_view(r[i].tid, g_cb, r[i].dim, wbf_view_of_binding(r[i].what == VKA_R_IMG, r[i].flags, DMSH_VK_BF_RW), NULL);   // (images first used: made now, outside the pass)
     }
-    g_w.n = 0; g_bs_gmem_ok = 0; g_bs_frame = vka_frame(); g_bs_fence = vka_fence_last();
+    g_w.n = 0; g_w.has_null = 0; g_bs_gmem_ok = 0; g_bs_frame = vka_frame(); g_bs_fence = vka_fence_last();
     if (!stage_writes(d, st, cs, r, n, pool, NULL, has_img)) return;
     memu_write(VKA_MEMU_ARENA_BINDING, MB.arena, 0, VK_WHOLE_SIZE);
     memu_write(VKA_MEMU_REC_BINDING, MB.rec.buf, MB.rec.off, (VkDeviceSize)MEMU_MAX * VKA_MEMU_REC_WORDS * 4);

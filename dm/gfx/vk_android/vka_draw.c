@@ -1876,7 +1876,7 @@ static inline uint64_t cntvct(void) { uint64_t v; __asm__ volatile("mrs %0, cntv
 // PEANUTS: the most descriptors one draw or dispatch writes (512 before): a shader with arrays of texture handles read by record has 256 an array (the vendored
 // BindlessToArray's RecordArrayLength; Tomodachi Life: Living the Dream's ground draws have eight)
 enum { VKA_DESC_MAX = 4096 };
-typedef struct { VkWriteDescriptorSet w[VKA_DESC_MAX]; VkDescriptorBufferInfo bi[VKA_DESC_MAX]; VkDescriptorImageInfo ii[VKA_DESC_MAX]; VkBufferView bv[VKA_DESC_MAX]; uint64_t ad[VKA_DESC_MAX]; uint8_t dim[VKA_DESC_MAX]; uint32_t n; } writes_t;   // PEANUTS: VKA_DESC_MAX   // ad: a guest buffer's address (0 = other); dim: the shape the shader declares (set_no_nulls)
+typedef struct { VkWriteDescriptorSet w[VKA_DESC_MAX]; VkDescriptorBufferInfo bi[VKA_DESC_MAX]; VkDescriptorImageInfo ii[VKA_DESC_MAX]; VkBufferView bv[VKA_DESC_MAX]; uint64_t ad[VKA_DESC_MAX]; uint8_t dim[VKA_DESC_MAX]; uint32_t n; int has_null; } writes_t;   // PEANUTS: VKA_DESC_MAX, has_null fast-out   // ad: a guest buffer's address (0 = other); dim: the shape the shader declares (set_no_nulls)
 static writes_t g_w;
 // A texture or image read by a shader that declares it in another numeric class (float / uint / sint) than the view the game binds: logged once per shader, stage and binding
 // (the first 64), with the texture. Such a binding is read through a view of the shader's class of the same texel size (vka_tex.c class_twin) unless its module is retyped
@@ -2295,6 +2295,7 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
             default: ok = 0; break;
             }
             if (!ok) { if (V.null_desc) *bi = (VkDescriptorBufferInfo){VK_NULL_HANDLE, 0, VK_WHOLE_SIZE}; else *bi = (VkDescriptorBufferInfo){storage ? g_sink.buf : g_zero.buf, storage ? g_sink.off : g_zero.off, 65536}; }
+            if (!bi->buffer) g_w.has_null = 1;
             w->pBufferInfo = bi;
             break; }
         case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER: case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE: case VK_DESCRIPTOR_TYPE_SAMPLER: case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE: {
@@ -2304,6 +2305,7 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
             if (r[i].desc == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER && (r[i].what == VKA_R_TEX || r[i].what == VKA_R_IMG) && r[i].tid > 0 && !g_rtl_pass && !tex_peek_any()
                 && vka_tex_img_samp_rec(r[i].tid, r[i].sid, g_cb, r[i].dim, g_bs_frame, g_bs_fence, &v, &s)) {
                 if (g_class_nlog < 64) class_note(sh, st, &r[i], r[i].tid, 0);
+                if (!v) g_w.has_null = 1;
                 *ii = (VkDescriptorImageInfo){s, v, lay};
                 w->pImageInfo = ii; if (g_prof) { g_ps[4] += cntvct() - ti_; g_ps[5]++; }
                 break;
@@ -2350,6 +2352,7 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
                 s = sid ? vka_samp_id_rec(sid, fmt) : VK_NULL_HANDLE;   // PEANUTS: a separate sampler has no associated view (fmt remains UNDEFINED)
                 if (!s) s = vka_samp_default();
             }
+            if (r[i].desc != VK_DESCRIPTOR_TYPE_SAMPLER && !v) g_w.has_null = 1;
             *ii = (VkDescriptorImageInfo){s, v, lay};
             w->pImageInfo = ii; if (g_prof) { g_ps[4] += cntvct() - ti_; g_ps[5]++; }
             break; }
@@ -2631,7 +2634,7 @@ static int g_sets_dry, g_dry_pool;   // DM_VK_INSTANCE: bind_sets only builds th
 // nulls. A workaround for that driver, made for every driver since it is valid everywhere and reads the same zeros: pushed sets keep their null descriptors.
 // Texel buffers (bound only as null here) and 1D or multisampled images (no placeholder) stay null.
 static void set_no_nulls(void) {
-    if (!V.null_desc) return;   // (without null descriptors stage_writes already wrote placeholders)
+    if (!V.null_desc || !g_w.has_null) return;   // (without null descriptors stage_writes already wrote placeholders; fast-out when none staged)
     VkImageView placeholder(uint8_t dim, int storage);
     for (uint32_t k = 0; k < g_w.n; k++) {
         VkWriteDescriptorSet *w = &g_w.w[k];
@@ -2643,6 +2646,7 @@ static void set_no_nulls(void) {
             g_w.bi[k] = (VkDescriptorBufferInfo){st ? g_sink.buf : g_zero.buf, st ? g_sink.off : g_zero.off, 65536}; w->pBufferInfo = &g_w.bi[k];
         }
     }
+    g_w.has_null = 0;
 }
 // The writes of g_w bound: pushed (only what changed since the last push) or as a set, and the texture pool set
 static int sets_push(const vka_layout *lay, VkPipelineBindPoint bp, int any_pool) {
@@ -2725,7 +2729,7 @@ static int sets_push(const vka_layout *lay, VkPipelineBindPoint bp, int any_pool
 static void memu_bind_arena(void);
 static int bind_sets(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, VkPipelineBindPoint bp, c0_at *c0) {
     uint64_t vka_frame(void);   // PEANUTS
-    g_w.n = 0; g_bs_gmem_ok = 0; g_bs_frame = vka_frame(); g_bs_fence = vka_fence_last();   // PEANUTS
+    g_w.n = 0; g_w.has_null = 0; g_bs_gmem_ok = 0; g_bs_frame = vka_frame(); g_bs_fence = vka_fence_last();   // PEANUTS
     int any_pool = 0;
     uint64_t t1_ = g_prof ? cntvct() : 0;
     for (int st = 0; st < VKA_NSTAGE; st++) {
@@ -2743,6 +2747,7 @@ static int bind_sets(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], cons
         if (!vka_scratch(n, V.sb_align, &cs)) return 0;
         memset(cs.ptr, 0, (size_t)n);
         uint32_t k = g_w.n++;
+        if (!cs.buf) g_w.has_null = 1;
         g_w.bi[k] = (VkDescriptorBufferInfo){cs.buf, cs.off, n};
         g_w.w[k] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = VKA_GS_CLAIM_BINDING, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &g_w.bi[k]};
     }
