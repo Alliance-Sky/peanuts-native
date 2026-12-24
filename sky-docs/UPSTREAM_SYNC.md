@@ -54,6 +54,7 @@
 | `03d53cf4d` (`img_storage_upgrade` sync/RP guards & scoped transfer barriers) | Centralize pre-copy `vka_barrier(cb)` in `img_swap_in()`, guard `img_storage_upgrade()` against open RP / `in_fb(im)`, and scope trailing transfer barriers in `soft_harden()` and `img_swap_in()` | `dm/gfx/vk_android/vka_tex.c` | Fork-only |
 | `9dd59f86c` (`spill_dispatch` & `vka_dispatch` compute barriers) | Scope inter-slice `spill_dispatch()` barrier to `COMPUTE -> COMPUTE` and post-dispatch `vka_dispatch()` barrier to `COMPUTE -> ALL_COMMANDS` (keeping skip-dispatch safety barriers full) | `dm/gfx/vk_android/vka_draw.c` | Fork-only |
 | `69b468eec` (compute dispatch binding-scan & `tbuf_gw` fast-outs) | Gate `cs_img_alias_prep()` on `has_rw_img && st_img`, hoist `tbuf_gw` in `make_sampled_images()`, gate `vka_dispatch()` BC sync on `st_img` and tbuf-as-image scan on `st_tex && vka_tex_gw_tbuf_pending(0, UINT64_MAX)` | `dm/gfx/vk_android/vka_draw.c` | Fork-only |
+| `c505122bf` (`img_retype` `st_tmask` / `st_img` fast-out) | Fast-out `img_retype()` on `!((st_tmask \| st_img) & (1u << 5))`, guard Loop 1 on `st_tmask` (covering `STORAGE_TEXEL_BUFFER`) and Loop 2 on `imf && st_img` | `dm/gfx/vk_android/vka_draw.c` | Fork-only |
 | `sky-docs/` init | Branch tracking, audit log, and release notes | `sky-docs/*` | Fork-only |
 
 ## Sync Procedure (with `igawa6/peanuts-native`)
