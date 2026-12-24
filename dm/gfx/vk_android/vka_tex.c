@@ -3540,7 +3540,7 @@ int vka_tex_b2t_mirror(VkCommandBuffer cb, const vka_img *im, const tex_t *t, un
     // dispatch pushes again (vka_draw.c push_same), as after nf_pass and the NaN scan. Without it a dispatch with the same descriptors as the one before the copy
     // ran with this pass's two storage buffers bound
     vka_dyn_invalidate();
-    vka_barrier(cb);   // later copies and reads of the storage see it
+    vka_barrier_stages(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);   // later copies and reads of the storage see it
     vka_tex_gw_opaque((uint64_t)(uintptr_t)t->mem + base, bytes);   // other images over the range are uploaded again once the write is done (the copy's own image is gpu_owned: it keeps its content)
     static _Atomic unsigned logs; unsigned n = atomic_fetch_add(&logs, 1);
     if (n < 8 || !(n & 1023)) VLOG("buffer -> texture copy #%u into serial %llu %ux%u format %#x level %u layer %u: mirrored into its block-linear storage %p+%#llx (%#llx bytes)", n + 1, (unsigned long long)im->serial, im->w, im->h,
