@@ -2371,12 +2371,13 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
     return 1;
 }
 // Each stage's bindings, walked once a draw or dispatch (walk_all): the images first used are made from them (make_images), then set 0 is written from them (bind_sets)
-static struct { int n[VKA_NSTAGE], pool[VKA_NSTAGE], has_rw_img, has_write; uint32_t st_img, st_tmask, st_tex, st_tabpool; char why[VKA_NSTAGE][200]; vka_res r[VKA_NSTAGE][VKA_DESC_MAX]; } g_wk;   // PEANUTS: VKA_DESC_MAX; PEANUTS(upstream-candidate): has_rw_img, per-stage binding masks
-static struct { const vka_shader *sh; uint64_t s_ubo, s_ssbo, s_tex; int tex_base, tex_first, samp_base, samp_first, n, pool; uint8_t rw_img, wr, img, tmask, tex; } g_wk_c[VKA_NSTAGE];
+static struct { int n[VKA_NSTAGE], pool[VKA_NSTAGE], has_rw_img, has_write; uint32_t st_img, st_tmask, st_tex, st_tabpool, st_gmem_map, st_tbuf, st_buf, st_err; char why[VKA_NSTAGE][200]; vka_res r[VKA_NSTAGE][VKA_DESC_MAX]; } g_wk;   // PEANUTS: VKA_DESC_MAX; PEANUTS(upstream-candidate): has_rw_img, per-stage binding masks
+static struct { const vka_shader *sh; uint64_t s_ubo, s_ssbo, s_tex; int tex_base, tex_first, samp_base, samp_first, n, pool; uint8_t rw_img, wr, img, tmask, tex, gmem_map, tbuf, buf; } g_wk_c[VKA_NSTAGE];
 static void walk_all(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE]) {
     uint64_t t0_ = g_prof ? cntvct() : 0;
     if (vka_rs_on()) memset(g_rsx, 0, sizeof g_rsx);   // PEANUTS: (rs_fetch_fix sets it for the walk's draw or dispatch)
     g_wk.has_rw_img = 0; g_wk.has_write = 0; g_wk.st_img = 0; g_wk.st_tmask = 0; g_wk.st_tex = 0; g_wk.st_tabpool = 0;   // PEANUTS(upstream-candidate)
+    g_wk.st_gmem_map = 0; g_wk.st_tbuf = 0; g_wk.st_buf = 0; g_wk.st_err = 0;
     for (int st = 0; st < VKA_NSTAGE; st++) {
         vka_shader *s = sh[st]; g_wk.n[st] = 0; g_wk.pool[st] = 0; if (!s) continue;
         uint32_t bit = 1u << st;
@@ -2389,18 +2390,25 @@ static void walk_all(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE]) {
             if (c->tmask) g_wk.st_tmask |= bit;
             if (c->tex) g_wk.st_tex |= bit;
             if (c->pool & VKA_POOL_TABPOOL) g_wk.st_tabpool |= bit;
+            if (c->gmem_map) g_wk.st_gmem_map |= bit;
+            if (c->tbuf) g_wk.st_tbuf |= bit;
+            if (c->buf) g_wk.st_buf |= bit;
             continue;
         }
         c->sh = NULL;
         int used_rd = 0;
         g_wk.n[st] = vka_walk(&d->b, st, s->e, s->b, s->lib->h->ssbo_align, V.sb_align, rd_cb, &used_rd, g_wk.r[st], VKA_DESC_MAX /* PEANUTS */, &g_wk.pool[st], g_wk.why[st], sizeof g_wk.why[st]);
-        // PEANUTS(upstream-candidate) begin: fast-path masks for rp_begin, tex_masks, make_images, stage_writes
-        uint8_t rw_img = 0, wr = (uint8_t)(g_wk.n[st] < 0), img = 0, tmask = 0, tex = 0;
+        // PEANUTS(upstream-candidate) begin: fast-path masks for rp_begin, tex_masks, make_images, stage_writes, ub_hazard, tf_hazard
+        if (g_wk.n[st] < 0) g_wk.st_err |= bit;
+        uint8_t rw_img = 0, wr = (uint8_t)(g_wk.n[st] < 0), img = 0, tmask = 0, tex = 0, gmem_map = 0, tbuf = 0, buf = 0;
         const vka_res *r = g_wk.r[st];
         for (int i = 0; i < g_wk.n[st]; i++) {
-            if (!wr && ((r[i].flags & (DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC)) || r[i].what == VKA_R_GMEM_LOG)) wr = 1;
+            uint8_t w = r[i].what;
+            if (w == VKA_R_BUF) buf = 1;
+            else if (w == VKA_R_GMEM_MAP) gmem_map = 1;
+            else if (w == VKA_R_TBUF) tbuf = 1;
+            if (!wr && ((r[i].flags & (DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC)) || w == VKA_R_GMEM_LOG)) wr = 1;
             if (r[i].tid) {
-                uint8_t w = r[i].what;
                 if (w == VKA_R_TEX || w == VKA_R_IMG) {
                     if (w == VKA_R_TEX) tex = 1;
                     if (r[i].desc != VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER && r[i].desc != VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER) img = 1;
@@ -2411,15 +2419,18 @@ static void walk_all(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE]) {
                     if (!(r[i].dim & (DMSH_VK_DIM_SINT | DMSH_VK_DIM_UINT))) tmask = 1;
                 }
             }
-            if (rw_img && wr && img && tmask && tex) break;
+            if (rw_img && wr && img && tmask && tex && gmem_map && tbuf && buf) break;
         }
         if (!(st == 1 && d->rast_discard)) { if (rw_img) g_wk.has_rw_img = 1; if (wr) g_wk.has_write = 1; }
         if (img) g_wk.st_img |= bit;
         if (tmask) g_wk.st_tmask |= bit;
         if (tex) g_wk.st_tex |= bit;
         if (g_wk.pool[st] & VKA_POOL_TABPOOL) g_wk.st_tabpool |= bit;
+        if (gmem_map) g_wk.st_gmem_map |= bit;
+        if (tbuf) g_wk.st_tbuf |= bit;
+        if (buf) g_wk.st_buf |= bit;
         if (!used_rd && g_wk.n[st] >= 0)
-            *c = (typeof(*c)){s, d->s_ubo[st], d->s_ssbo[st], d->s_tex[st], d->b.tex_base, d->b.tex_first, d->b.samp_base, d->b.samp_first, g_wk.n[st], g_wk.pool[st], rw_img, wr, img, tmask, tex};
+            *c = (typeof(*c)){s, d->s_ubo[st], d->s_ssbo[st], d->s_tex[st], d->b.tex_base, d->b.tex_first, d->b.samp_base, d->b.samp_first, g_wk.n[st], g_wk.pool[st], rw_img, wr, img, tmask, tex, gmem_map, tbuf, buf};
         // PEANUTS(upstream-candidate) end
     }
     if (g_prof) g_ps[0] += cntvct() - t0_;
@@ -2982,17 +2993,30 @@ static void dloop_keep_note(const vka_shader *fs) {
 }
 // PEANUTS end
 // When inline updates are deferred in UB: a draw with raw global memory access, or whose storage, vertex, index or indirect buffer overlaps UB, or whose overlapping UBO has an uncompleted opaque GPU write, ends the pass first
+// Conservative bitmask of vertex streams read by the vertex shader (strict superset of vin_build()'s VI.used, valid before vin_build_kept runs)
+static inline uint32_t vin_used_mask(const vka_dstate *d, const vka_shader *vs) {
+    if (!vs || !vs->e || d->nattr <= 0) return 0;
+    uint32_t vm = (uint32_t)(vs->e->vin_mask & 0xffffu), used = 0;
+    int nattr = d->nattr < 16 ? d->nattr : 16;
+    while (vm) {
+        uint32_t loc = (uint32_t)__builtin_ctz(vm);
+        vm &= vm - 1;
+        if ((int)loc < nattr && d->attr[loc].fmt) used |= 1u << (d->attr[loc].stream & 15);
+    }
+    return used;
+}
 static int ub_hazard(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], int mesh, const p_draw *dw, const p_draw_idx *di, uint32_t mdi_n, uint32_t mdi_st) {   // PEANUTS: bounded draw ranges
-    for (int st = 0; st < VKA_NSTAGE; st++) {
-        if (!sh[st] || (st == 1 && d->rast_discard)) continue;
-        if (g_wk.n[st] < 0) return 1;
+    uint32_t active = d->rast_discard ? ~2u : ~0u;
+    if (g_wk.st_err & active) return 1;
+    // Raw global memory (loads or stores through guest addresses, no descriptor: the address table is bound) could read or write the range of a deferred update, which is only
+    // in guest RAM at the pass end: its addresses are not known here, so such a draw ends the pass first
+    if (g_wk.st_gmem_map & active) {
+        static int n_gm; if (n_gm++ < 8) VLOG("pass ended: a draw with raw global memory access while inline uniform updates are deferred (%d so far)", n_gm);
+        return 1;
+    }
+    for (uint32_t m = g_wk.st_buf & active; m; m &= m - 1) {
+        int st = __builtin_ctz(m);
         const vka_res *r = g_wk.r[st];
-        // Raw global memory (loads or stores through guest addresses, no descriptor: the address table is bound) could read or write the range of a deferred update, which is only
-        // in guest RAM at the pass end: its addresses are not known here, so such a draw ends the pass first
-        for (int i = 0; i < g_wk.n[st]; i++) if (r[i].what == VKA_R_GMEM_MAP) {
-            static int n_gm; if (n_gm++ < 8) VLOG("pass ended: a draw with raw global memory access while inline uniform updates are deferred (%d so far)", n_gm);
-            return 1;
-        }
         for (int i = 0; i < g_wk.n[st]; i++) {
             if (r[i].what != VKA_R_BUF) continue;
             if (r[i].desc == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) {
@@ -3008,7 +3032,10 @@ static int ub_hazard(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], int 
         }
     }
     if (!mesh) {
-        for (int st = 0; st < 16; st++) if (d->vbuf[st].address && ub_overlaps(d->vbuf[st].address, d->vbuf[st].size)) return 1;   // PEANUTS: bounded draw ranges
+        for (uint32_t vm = vin_used_mask(d, sh[0]); vm; vm &= vm - 1) {
+            int st = __builtin_ctz(vm);
+            if (d->vbuf[st].address && d->vbuf[st].size && ub_overlaps(d->vbuf[st].address, d->vbuf[st].size)) return 1;   // PEANUTS: bounded draw ranges
+        }
         if (di && di->ibuf) {
             size_t isz = di->itype == 0 ? 1 : di->itype == 1 ? 2 : 4;
             uint64_t bytes = isz * (uint64_t)(uint32_t)di->count;
@@ -3037,12 +3064,12 @@ static int ub_hazard(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], int 
 }
 // When transform feedback captures are batched inside the pass: a subsequent TF draw that reads any pending TF output or control buffer ends the pass first
 static int tf_hazard(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], const p_draw_idx *di) {
-    for (int st = 0; st < VKA_NSTAGE; st++) {
-        if (!sh[st] || (st == 1 && d->rast_discard)) continue;
-        if (g_wk.n[st] < 0) return 1;
+    uint32_t active = d->rast_discard ? ~2u : ~0u;
+    if ((g_wk.st_err | g_wk.st_gmem_map | g_wk.st_tbuf) & active) return 1;
+    for (uint32_t m = g_wk.st_buf & active; m; m &= m - 1) {
+        int st = __builtin_ctz(m);
         const vka_res *r = g_wk.r[st];
         for (int i = 0; i < g_wk.n[st]; i++) {
-            if (r[i].what == VKA_R_GMEM_MAP || r[i].what == VKA_R_TBUF) return 1;
             if (r[i].what != VKA_R_BUF) continue;
             if (r[i].desc == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) {
                 if (vka_tf_overlaps(r[i].addr, r[i].size ? r[i].size : V.sb_range)) return 1;
@@ -3052,7 +3079,10 @@ static int tf_hazard(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], cons
             }
         }
     }
-    for (int st = 0; st < 16; st++) if (d->vbuf[st].address && vka_tf_overlaps(d->vbuf[st].address, d->vbuf[st].size)) return 1;
+    for (uint32_t vm = vin_used_mask(d, sh[0]); vm; vm &= vm - 1) {
+        int st = __builtin_ctz(vm);
+        if (d->vbuf[st].address && d->vbuf[st].size && vka_tf_overlaps(d->vbuf[st].address, d->vbuf[st].size)) return 1;
+    }
     if (di && di->ibuf) {
         size_t isz = di->itype == 0 ? 1 : di->itype == 1 ? 2 : 4;
         uint64_t bytes = isz * (uint64_t)(uint32_t)di->count;
