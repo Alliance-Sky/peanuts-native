@@ -4,6 +4,7 @@
 - **Smarter caching on non-push GPUs:** Automatically pauses descriptor caching when a game isn't benefiting from it and skips unnecessary safety checks when a draw doesn't need them, avoiding wasted CPU work.
 
 ### What's Fixed
+- **Rare crash or stale textures when shaders upgrade an image for storage writes:** Prevents illegal mid-render-pass image copies and synchronizes prior GPU writes before copying upgraded textures.
 - **Missing sun, lighting, and shadow colors in compute-heavy games:** Keeps compute shader writes to unaligned storage texel buffers (such as the sky lighting in *Mario + Rabbids: Kingdom Battle* and *Sparks of Hope*) via an aligned scratch copy instead of dropping them.
 - **White-flash and blackout flicker at 0.5x / 0.75x resolution scale:** Keeps tiny internal lighting and post-processing targets (such as Unreal Engine's exposure and eye-adaptation strips in games like *Stray*) at native resolution so they no longer collapse and cause severe brightness flicker.
 - **Memory spikes and low-memory texture glitches:** Removes large temporary memory allocations when checking updated textures, preventing out-of-memory crashes and stale textures on devices with tighter RAM.
