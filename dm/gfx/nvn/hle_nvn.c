@@ -860,6 +860,64 @@ static int ft_on(void) { return tfu_key() || nvn_tex_follow(); }
 static _Atomic uint64_t g_ft_marks;   // flushes that marked a registered texture (either path): nvn_ft_stats
 typedef struct { const uint8_t *mem; uint64_t size; tex_t t; uint64_t stamp; const void *span; } flush_tex;   // stamp: dirty-page generation at registration (tex_dirty_upload); span: its tracked range (nvn_dirty_span), so a check needs no search over every pool
 static flush_tex *g_ft; static size_t g_nft, g_cft; static pthread_mutex_t g_ft_mu = PTHREAD_MUTEX_INITIALIZER;
+// PEANUTS: open-addressed serial -> g_ft index map under g_ft_mu (O(1) ft_del / nvn_ft_written / nvn_ft_tracked; tombstone compaction prevents drift)
+typedef struct { uint64_t serial; size_t idx; } ft_slot;   // serial == 0 empty, UINT64_MAX tombstone
+static ft_slot *g_fts; static size_t g_fts_cap, g_fts_live, g_fts_filled;
+static inline size_t ft_hash(uint64_t s, size_t mask) { s ^= s >> 33; s *= 0xff51afd7ed558ccdULL; s ^= s >> 33; return (size_t)s & mask; }
+static void fts_rehash(size_t ncap) {
+    ft_slot *nt = calloc(ncap, sizeof *nt);
+    if (!nt) die("flush_tex hash allocation failed");
+    size_t mask = ncap - 1;
+    for (size_t i = 0; i < g_nft; i++) {
+        uint64_t s = g_ft[i].t.serial;
+        size_t p = ft_hash(s, mask);
+        while (nt[p].serial) p = (p + 1) & mask;
+        nt[p] = (ft_slot){s, i};
+    }
+    free(g_fts); g_fts = nt; g_fts_cap = ncap; g_fts_live = g_nft; g_fts_filled = g_nft;
+}
+static void fts_put(uint64_t serial, size_t idx) {
+    if (!g_fts_cap) fts_rehash(2048);
+    else if ((g_fts_filled + 1) * 10 >= g_fts_cap * 7) fts_rehash(g_fts_live * 4 < g_fts_cap ? g_fts_cap : g_fts_cap * 2);
+    size_t mask = g_fts_cap - 1, p = ft_hash(serial, mask), ins = g_fts_cap;
+    for (;;) {
+        uint64_t k = g_fts[p].serial;
+        if (!k) { if (ins == g_fts_cap) { ins = p; g_fts_filled++; } g_fts[ins] = (ft_slot){serial, idx}; g_fts_live++; return; }
+        if (k == UINT64_MAX) { if (ins == g_fts_cap) ins = p; }
+        else if (k == serial) { g_fts[p].idx = idx; return; }
+        p = (p + 1) & mask;
+    }
+}
+static int fts_find(uint64_t serial, size_t *out_idx) {
+    if (!g_fts_cap || !serial || serial == UINT64_MAX) return 0;
+    size_t mask = g_fts_cap - 1, p = ft_hash(serial, mask);
+    for (;;) {
+        uint64_t k = g_fts[p].serial;
+        if (!k) return 0;
+        if (k == serial) { *out_idx = g_fts[p].idx; return 1; }
+        p = (p + 1) & mask;
+    }
+}
+static void fts_del(uint64_t serial) {
+    if (!g_fts_cap || !serial || serial == UINT64_MAX) return;
+    size_t mask = g_fts_cap - 1, p = ft_hash(serial, mask);
+    for (;;) {
+        uint64_t k = g_fts[p].serial;
+        if (!k) return;
+        if (k == serial) { g_fts[p].serial = UINT64_MAX; g_fts_live--; return; }
+        p = (p + 1) & mask;
+    }
+}
+static void fts_set_idx(uint64_t serial, size_t idx) {
+    if (!g_fts_cap || !serial || serial == UINT64_MAX) return;
+    size_t mask = g_fts_cap - 1, p = ft_hash(serial, mask);
+    for (;;) {
+        uint64_t k = g_fts[p].serial;
+        if (!k) return;
+        if (k == serial) { g_fts[p].idx = idx; return; }
+        p = (p + 1) & mask;
+    }
+}
 // g_ft's positions by address (vka_spanix.h: 64 KiB cells, textures over 16 MiB in the wide list), kept in step with it under g_ft_mu, so a flush tests the textures near
 // it instead of every registered one: DOOM Eternal registers about 13,000 and flushes from its job threads, which spent most of their time in ft_flush, one at a time
 static vksx g_ftix = {.shift = 16, .max_cells = 256};
@@ -867,9 +925,12 @@ static uint64_t *g_ftbits;   // a flush's candidates (sized with g_ft)
 static uint64_t ft_lo(size_t i) { return (uint64_t)(uintptr_t)g_ft[i].mem; }
 static void ft_remove(size_t i) {   // g_ft[i] leaves: the last entry takes its place
     size_t last = g_nft - 1;
+    uint64_t s_rem = g_ft[i].t.serial, s_last = g_ft[last].t.serial;
     vksx_remove(&g_ftix, (uint32_t)i, ft_lo(i), ft_lo(i) + g_ft[i].size);
     if (i != last) { vksx_remove(&g_ftix, (uint32_t)last, ft_lo(last), ft_lo(last) + g_ft[last].size); vksx_insert(&g_ftix, (uint32_t)i, ft_lo(last), ft_lo(last) + g_ft[last].size); }
     g_ft[i] = g_ft[last]; g_nft = last;
+    fts_del(s_rem);
+    if (i != last) fts_set_idx(s_last, i);
 }
 static void ft_add(const tex_t *t) {
     // Buffer textures are views onto the pool buffer the GPU reads directly (tex_mtl in nvn_mtl.m); an upload would push Age of Calamity's 1,048,576-texel R32F one through tex_desc, past Metal's 2D limit
@@ -883,14 +944,17 @@ static void ft_add(const tex_t *t) {
 #ifndef __ANDROID__   // PEANUTS: Android write-protects a tex_dirty_upload texture at its first use instead (vka_tex.c storage_mode, dirty_first)
     if (DM_GAME_TEX_DIRTY_UPLOAD) nvn_dirty_protect(t->mem, t->L.size);   // see nvn_ft_written
 #endif
-    g_ft[g_nft++] = (flush_tex){t->mem, t->L.size, *t, st, nvn_dirty_span(t->mem, t->L.size)};
-    vksx_insert(&g_ftix, (uint32_t)(g_nft - 1), ft_lo(g_nft - 1), ft_lo(g_nft - 1) + t->L.size);
+    size_t idx = g_nft;
+    g_ft[idx] = (flush_tex){t->mem, t->L.size, *t, st, nvn_dirty_span(t->mem, t->L.size)};
+    fts_put(t->serial, idx);
+    g_nft = idx + 1;
+    vksx_insert(&g_ftix, (uint32_t)idx, ft_lo(idx), ft_lo(idx) + t->L.size);
     pthread_mutex_unlock(&g_ft_mu);
 }
 static void ft_del(uint64_t serial) {
     if (!serial) return;   // (any mode: an entry registered before a live change of DM_VK_TEX_FOLLOW goes too)
     pthread_mutex_lock(&g_ft_mu);
-    for (size_t i = 0; i < g_nft; i++) if (g_ft[i].t.serial == serial) { ft_remove(i); break; }
+    size_t i; if (fts_find(serial, &i)) ft_remove(i);
     pthread_mutex_unlock(&g_ft_mu);
 }
 // Profile tex_dirty_upload: Tears of the Kingdom fills some textures from the CPU after creating them and publishes them with no NVN flush at all (os::FlushDataCache runs
@@ -899,17 +963,17 @@ static void ft_del(uint64_t serial) {
 int nvn_ft_written(const tex_t *t) {
     if (!DM_GAME_TEX_DIRTY_UPLOAD || !t->serial) return 0;
     int r = 0; pthread_mutex_lock(&g_ft_mu);
-    for (size_t i = 0; i < g_nft; i++) if (g_ft[i].t.serial == t->serial) {
+    size_t i; if (fts_find(t->serial, &i)) {
         if (nvn_dirty_since_span(g_ft[i].span, g_ft[i].mem, g_ft[i].size, g_ft[i].stamp)) { r = 1; ft_remove(i); }
-        break; }
+    }
     pthread_mutex_unlock(&g_ft_mu);
     if (r) mtl_tex_cpu_written(t);
     return r;
 }
 int nvn_ft_tracked(uint64_t serial) {   // registered and not resolved yet: its storage holds whatever the CPU has written (nvn_tex_mirror_b2t / nvn_tex_mirror_t2t)
     if (!ft_on() || !serial) return 0;
-    int r = 0; pthread_mutex_lock(&g_ft_mu);
-    for (size_t i = 0; i < g_nft; i++) if (g_ft[i].t.serial == serial) { r = 1; break; }
+    pthread_mutex_lock(&g_ft_mu);
+    size_t i; int r = fts_find(serial, &i);
     pthread_mutex_unlock(&g_ft_mu);
     return r;
 }
@@ -1015,7 +1079,7 @@ NVN(nvnTextureInitialize, NVNboolean, NVNtexture *t, const NVNtextureBuilder *b)
     const tex_builder_t *s = (const tex_builder_t *)b; tex_t *o = TX(t);
     // Re-initializing a texture object that is still live (without a Finalize first): release the host texture of the old serial first. SMBW re-initializes its transient render targets on the same object every frame and never Finalizes them;
     //   previously every init created a new private MTLTexture and the old one stayed in the serial table forever, so GPU memory grew about 13 MB per frame (killed by the memory watchdog at 24 GB)
-    if (o->magic == MAGIC('T', 'E', 'X', 0) && o->serial) { static uint64_t n; if (!n++) LOG("[nvn] TextureInitialize on a texture object that is still live (no Finalize): releasing the old host texture (first case ser=%llu)", (unsigned long long)o->serial); nvn_gl_tex_release(o->serial); mtl_tex_release(o); }   // PEANUTS: nvn_gl_tex_release (GL interop)
+    if (o->magic == MAGIC('T', 'E', 'X', 0) && o->serial) { static uint64_t n; if (!n++) LOG("[nvn] TextureInitialize on a texture object that is still live (no Finalize): releasing the old host texture (first case ser=%llu)", (unsigned long long)o->serial); ft_del(o->serial); nvn_gl_tex_release(o->serial); mtl_tex_release(o); }   // PEANUTS: ft_del + nvn_gl_tex_release (GL interop)
     memset(o, 0, sizeof *o);
     o->magic = MAGIC('T', 'E', 'X', 0); o->d = s->d; o->pool = s->pool; o->off = s->off;
     o->has_layout = s->has_layout; memcpy(o->layout, s->layout, 8); o->set_swz = s->set_swz; o->stencil = s->stencil; o->swz = s->swz;
