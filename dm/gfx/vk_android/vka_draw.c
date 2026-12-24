@@ -2452,7 +2452,7 @@ static int walk_has_rw_img(void) { return g_wk.has_rw_img; }   // PEANUTS(upstre
 // PEANUTS begin: cross-format compute storage image alias copy
 static void cs_img_alias_prep(const vka_shader *cs) {
     g_csa_n = 0;
-    if (!g_cs_img_alias) return;
+    if (!g_cs_img_alias || !g_wk.has_rw_img || !(g_wk.st_img & (1u << 5))) return;
     int nro = 0, nrw = 0, idx[32], tids[32];
     uint8_t dims[32], rws[32];
     vka_csa_bind bs[32];
@@ -3081,14 +3081,14 @@ static int make_images(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], in
 // Make sampled images before storage images so a pending BC alias copy is ordered ahead of
 // any write this draw or dispatch is about to issue.
 static int make_sampled_images(vka_shader *const sh[VKA_NSTAGE], int dry) {
-    int any = 0;
+    int any = 0, tbuf_gw = g_wk.st_img ? vka_tex_gw_tbuf_pending(0, UINT64_MAX) : 0;
     for (int st = 0; st < VKA_NSTAGE; st++) {
         if (!sh[st] || !(g_wk.st_img & (1u << st))) continue;
         const vka_res *r = g_wk.r[st];
         for (int i = 0; i < g_wk.n[st]; i++) {
             if ((r[i].what != VKA_R_TEX && r[i].what != VKA_R_IMG) || !r[i].tid
                 || (r[i].desc != VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER && r[i].desc != VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE)
-                || (vka_tex_id_is_buffer(r[i].tid) && tbuf_img_gpu(r[i].tid, r[i].dim))) continue;
+                || (tbuf_gw && vka_tex_id_is_buffer(r[i].tid) && tbuf_img_gpu(r[i].tid, r[i].dim))) continue;
             if (!vka_tex_id_pending_rec(r[i].tid, r[i].dim)) continue;
             any = 1;
             if (dry) return 1;
@@ -5043,7 +5043,7 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
     }
     c0_at c0 = {0};
     walk_all(d, sh);
-    if (vka_tex_bc_sync_any_pending() || make_sampled_images(sh, 1)) {   // PEANUTS: sampled images and their BC alias writes before the dispatch's writes (PR #824)
+    if ((g_wk.st_img & (1u << 5)) && (vka_tex_bc_sync_any_pending() || make_sampled_images(sh, 1))) {   // PEANUTS: sampled images and their BC alias writes before the dispatch's writes (PR #824)
         make_sampled_images(sh, 0);
         bc_sync_reads(sh, 0, "dispatch sampled texture");   // (no pass is open: vka_rp_end above)
     }
@@ -5145,9 +5145,10 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
     }
     tbuf_store_drop();   // PEANUTS: no copy of an earlier dispatch is kept (tbuf_store_view, tbuf_store_back)
     vktb_memo_reset(&g_tig);   // PEANUTS: this dispatch's answers (tbuf_img_gpu)
-    for (int i = 0; i < g_wk.n[5]; i++) if (g_wk.r[5][i].what == VKA_R_TEX && g_wk.r[5][i].tid && g_wk.r[5][i].desc != VK_DESCRIPTOR_TYPE_STORAGE_IMAGE && vka_tex_id_is_buffer(g_wk.r[5][i].tid)
-                                            && tbuf_img_gpu(g_wk.r[5][i].tid, g_wk.r[5][i].dim))   // PEANUTS: only where the choice is upstream's copy (tbuf_img_gpu)
-        tbuf_img_make(g_wk.r[5][i].tid, g_wk.r[5][i].dim, 0);   // buffer textures read as images: their copies (vka_tbuf.c; no pass is open)   // PEANUTS: tbuf_img_make (upstream: vka_tbuf_refresh when vka_tbuf_pending)
+    if ((g_wk.st_tex & (1u << 5)) && vka_tex_gw_tbuf_pending(0, UINT64_MAX))
+        for (int i = 0; i < g_wk.n[5]; i++) if (g_wk.r[5][i].what == VKA_R_TEX && g_wk.r[5][i].tid && g_wk.r[5][i].desc != VK_DESCRIPTOR_TYPE_STORAGE_IMAGE && vka_tex_id_is_buffer(g_wk.r[5][i].tid)
+                                                && tbuf_img_gpu(g_wk.r[5][i].tid, g_wk.r[5][i].dim))   // PEANUTS: only where the choice is upstream's copy (tbuf_img_gpu)
+            tbuf_img_make(g_wk.r[5][i].tid, g_wk.r[5][i].dim, 0);   // buffer textures read as images: their copies (vka_tbuf.c; no pass is open)   // PEANUTS: tbuf_img_make (upstream: vka_tbuf_refresh when vka_tbuf_pending)
     cs_img_alias_prep(sh[5]);   // PEANUTS: cross-format compute storage image alias copy
     { g_tbuf_disp = 1; int ok = bind_sets(d, sh, &lay, VK_PIPELINE_BIND_POINT_COMPUTE, &c0); g_tbuf_disp = 0; g_csa_n = 0; tbuf_gcopy_end(); if (V.fb_loop) vka_tex_fb_loop_take();   // PEANUTS: + the barrier after the texel buffer copies the GPU makes for this dispatch (tbuf_view), whether it is recorded or not
       if (!ok) { tbuf_store_drop(); g_skipped++; return; } }   // PEANUTS: tbuf_store_drop: no copy back of a dispatch that is not recorded
