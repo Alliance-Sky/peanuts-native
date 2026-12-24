@@ -1982,8 +1982,19 @@ static int tbuf_static(uint64_t addr, uint64_t n) {   // 1 = view it in place
 // recorded when the worker has reserved the fences of several submissions ahead (Hogwarts Legacy: three a frame, all reserved before the first is recorded): a copy made
 // in the frame's first submission was bound again in its second and third, after its scratch memory had retired with the first one's fence and been handed out again.
 // Whatever a later draw's uniform data put there was read as the light grid or the GPU scene's instance data: plants, grass and ground black for single frames
+// PEANUTS begin: per-submission table-level premake memo for DM_VK_TABLE_PREMAKE (vka_draw.c make_images).
+// Guarded by submission, shader/stage, UBO stamp, texture pool base/first, GPU-write seq, deferred UB seq, guest-memory gen, and texture epochs.
+typedef struct {
+    uint64_t sub, s_ubo, gw_seq, ub_seq, treg_gen;
+    vka_gmem_gen_t gmem_gen;
+    const vka_shader *sh;
+    int st, tex_base, tex_first;
+    uint32_t tgen;
+} tpm_ent;
+static tpm_ent g_tpm[64];
+// PEANUTS end
 static uint64_t g_tbc_sub = 1;   // the submissions recorded so far (vka_tbuf_copy_live)
-static void tbc_reset(void) { if (!++g_tbc_sub) { memset(g_tbc, 0, sizeof g_tbc); g_tbc_sub = 1; } g_tbc_n = 0; }   // PEANUTS: O(1) generation bump
+static void tbc_reset(void) { if (!++g_tbc_sub) { memset(g_tbc, 0, sizeof g_tbc); memset(g_tpm, 0, sizeof g_tpm); g_tbc_sub = 1; } g_tbc_n = 0; }   // PEANUTS: O(1) generation bump
 static void tbv_destroy(void *v) { vk.vkDestroyBufferView(V.dev, (VkBufferView)(uintptr_t)v, NULL); }
 // PEANUTS begin: a read-only texel buffer over a range a storage texel buffer's stores have written in work that is not done (DM_VK_TBUF_GW, live, default 1; vka_tbuf.h):
 // not the CPU's copy, whose bytes are older than those stores. g_tbuf_disp: a dispatch's bindings are being resolved (vka_dispatch: no pass is open, a copy can be recorded);
@@ -2360,12 +2371,12 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
     return 1;
 }
 // Each stage's bindings, walked once a draw or dispatch (walk_all): the images first used are made from them (make_images), then set 0 is written from them (bind_sets)
-static struct { int n[VKA_NSTAGE], pool[VKA_NSTAGE], has_rw_img, has_write; uint32_t st_img, st_tmask, st_tex, st_pool; char why[VKA_NSTAGE][200]; vka_res r[VKA_NSTAGE][VKA_DESC_MAX]; } g_wk;   // PEANUTS: VKA_DESC_MAX; PEANUTS(upstream-candidate): has_rw_img, per-stage binding masks
+static struct { int n[VKA_NSTAGE], pool[VKA_NSTAGE], has_rw_img, has_write; uint32_t st_img, st_tmask, st_tex, st_tabpool; char why[VKA_NSTAGE][200]; vka_res r[VKA_NSTAGE][VKA_DESC_MAX]; } g_wk;   // PEANUTS: VKA_DESC_MAX; PEANUTS(upstream-candidate): has_rw_img, per-stage binding masks
 static struct { const vka_shader *sh; uint64_t s_ubo, s_ssbo, s_tex; int tex_base, tex_first, samp_base, samp_first, n, pool; uint8_t rw_img, wr, img, tmask, tex; } g_wk_c[VKA_NSTAGE];
 static void walk_all(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE]) {
     uint64_t t0_ = g_prof ? cntvct() : 0;
     if (vka_rs_on()) memset(g_rsx, 0, sizeof g_rsx);   // PEANUTS: (rs_fetch_fix sets it for the walk's draw or dispatch)
-    g_wk.has_rw_img = 0; g_wk.has_write = 0; g_wk.st_img = 0; g_wk.st_tmask = 0; g_wk.st_tex = 0; g_wk.st_pool = 0;   // PEANUTS(upstream-candidate)
+    g_wk.has_rw_img = 0; g_wk.has_write = 0; g_wk.st_img = 0; g_wk.st_tmask = 0; g_wk.st_tex = 0; g_wk.st_tabpool = 0;   // PEANUTS(upstream-candidate)
     for (int st = 0; st < VKA_NSTAGE; st++) {
         vka_shader *s = sh[st]; g_wk.n[st] = 0; g_wk.pool[st] = 0; if (!s) continue;
         uint32_t bit = 1u << st;
@@ -2377,7 +2388,7 @@ static void walk_all(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE]) {
             if (c->img) g_wk.st_img |= bit;
             if (c->tmask) g_wk.st_tmask |= bit;
             if (c->tex) g_wk.st_tex |= bit;
-            if (c->pool & VKA_POOL_READS) g_wk.st_pool |= bit;
+            if (c->pool & VKA_POOL_TABPOOL) g_wk.st_tabpool |= bit;
             continue;
         }
         c->sh = NULL;
@@ -2406,7 +2417,7 @@ static void walk_all(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE]) {
         if (img) g_wk.st_img |= bit;
         if (tmask) g_wk.st_tmask |= bit;
         if (tex) g_wk.st_tex |= bit;
-        if (g_wk.pool[st] & VKA_POOL_READS) g_wk.st_pool |= bit;
+        if (g_wk.pool[st] & VKA_POOL_TABPOOL) g_wk.st_tabpool |= bit;
         if (!used_rd && g_wk.n[st] >= 0)
             *c = (typeof(*c)){s, d->s_ubo[st], d->s_ssbo[st], d->s_tex[st], d->b.tex_base, d->b.tex_first, d->b.samp_base, d->b.samp_first, g_wk.n[st], g_wk.pool[st], rw_img, wr, img, tmask, tex};
         // PEANUTS(upstream-candidate) end
@@ -2821,12 +2832,30 @@ static int make_images(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], in
     // made them: the pool reads' feedback alone makes a texture, or names one made already (by a copy into it: a streamed texture) in its slot, a frame after its
     // first read (black for that frame). One made already gets its slot and is stamped used through the memo, as its binding did (the log's "texture pool reads:
     // ... slots made for a read" then stays near 0). DM_VK_TABLE_PREMAKE=0 (live): the feedback alone, as before
-    if (g_table_premake && g_wk.st_pool) {
-        for (uint32_t m = g_wk.st_pool; m; m &= m - 1) {
+    if (g_table_premake && g_wk.st_tabpool) {
+        uint32_t tgen = 0; uint64_t treg_gen = 0;
+        int tpm_ok = vka_tex_premake_epochs(&tgen, &treg_gen);
+        uint64_t gw_seq = tpm_ok ? vka_tex_gw_seq() : 0, ub_seq = tpm_ok ? UB.q.seq : 0;
+        vka_gmem_gen_t gmem_gen = tpm_ok ? vka_gmem_gen() : (vka_gmem_gen_t){0, 0};
+        for (uint32_t m = g_wk.st_tabpool; m; m &= m - 1) {
             int st = __builtin_ctz(m);
+            tpm_ent *te = NULL;
+            if (tpm_ok) {
+                size_t hi = (size_t)((((uintptr_t)sh[st] >> 4) ^ (uint64_t)st * 31u ^ d->s_ubo[st]) & 63u);
+                te = &g_tpm[hi];
+                if (te->sub == g_tbc_sub && te->sh == sh[st] && te->st == st && te->s_ubo == d->s_ubo[st]
+                    && te->tex_base == d->b.tex_base && te->tex_first == d->b.tex_first
+                    && te->gw_seq == gw_seq && te->ub_seq == ub_seq && vka_gmem_gen_eq(te->gmem_gen, gmem_gen)
+                    && te->tgen == tgen && te->treg_gen == treg_gen)
+                    continue;
+            }
             int ids[512]; uint8_t dim = 1; int n = vka_tabpool_ids(&d->b, st, sh[st]->e, sh[st]->b, rd_cb, NULL, ids, 512, &dim);
+            int stage_any = 0;
             for (int i = 0; i < n; i++) {
-                if (vka_tex_id_premake_rec(ids[i], g_cb, dim, dry, g_tbc_sub)) { any = 1; if (dry) { if (not_in_fb) *not_in_fb = 0; return 1; } }   // PEANUTS: per-submission premake memo
+                if (vka_tex_id_premake_rec(ids[i], g_cb, dim, dry, g_tbc_sub)) { any = 1; stage_any = 1; if (dry) { if (not_in_fb) *not_in_fb = 0; return 1; } }   // PEANUTS: per-submission premake memo
+            }
+            if (dry && !stage_any && te) {
+                *te = (tpm_ent){g_tbc_sub, d->s_ubo[st], gw_seq, ub_seq, treg_gen, gmem_gen, sh[st], st, d->b.tex_base, d->b.tex_first, tgen};
             }
         }
     }

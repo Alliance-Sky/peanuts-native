@@ -297,11 +297,12 @@ void vka_tex_alias_stats(char *b, size_t n) {
 // Image replacement and retirement still invalidate every bucket, since an image can have several serials.
 static vksm_epochs g_tmap_gen;
 static _Atomic uint32_t g_tgen, *g_tver, *g_sver;   // the recording thread's view memo: see unref_locked
+static _Atomic uint64_t g_treg_gen;                 // PEANUTS: monotonic epoch for texture registrations and serial removals (table-level premake memo)
 static _Atomic uint8_t *g_tisbuf;                   // per texture ID: registered as a buffer texture (vka_tex_id_is_buffer)
 static smap_ent *map_get(uint64_t s) { return vksm_get(&g_smap, s); }
 static void map_put(uint64_t s, vka_img *im) { vksm_put(&g_smap, s, im); }   // (no memory for a new key: the texture has no entry, so its next lookup makes its image again; the old image goes when its refs do)
 static void map_del(uint64_t s) {   // PEANUTS(upstream-candidate)
-    vksm_del_scoped(&g_smap, g_tmap_gen, s);
+    if (vksm_del_scoped(&g_smap, g_tmap_gen, s)) atomic_fetch_add_explicit(&g_treg_gen, 1, memory_order_release);
 }
 static void map_del_im(vka_img *im) { if (im && vksm_del_im(&g_smap, im)) atomic_fetch_add_explicit(&g_tgen, 1, memory_order_release); }
 static int cpuw_take(uint64_t s, int add) {   // add: insert; else: remove and say whether it was there
@@ -345,7 +346,7 @@ static int relist_waits(const vka_img *im, VkFormat v) {   // im waits to be rem
     const vkrl_ent *e = g_rl.npend ? vkrl_find(&g_rl, im, im->serial, (uint32_t)v) : NULL; return e && e->state == VKRL_PENDING;
 }
 static void relist_forget_locked(vka_img *im) {   // im is freed: its entries go with it (unref_locked)
-    vkrl_forget(&g_rl, im); atomic_store_explicit(&g_rl_npend, g_rl.npend, memory_order_relaxed);
+    vkrl_forget(&g_rl, im); atomic_store_explicit(&g_rl_npend, g_rl.npend, memory_order_release);
 }
 static void unref_locked(vka_img *im) {
     if (--im->refs) return;
@@ -4055,6 +4056,7 @@ static void treg(int id, const tex_t *t, const view_t *v, int img) {
         static _Atomic int n; if (!atomic_exchange(&n, 1)) VLOG("texture ID %d registered with no texture (a %s registration of NULL): the ID is cleared, its slot the null view", id, img ? "RegisterImage" : "RegisterTexture");
         memset(e, 0, sizeof *e);
     } else { e->t = *t; e->has_v = v != NULL; if (v) e->v = *v; e->img = (uint8_t)img; e->pgen = nvn_pool_live(t->pool, NULL, NULL); }
+    atomic_fetch_add_explicit(&g_treg_gen, 1, memory_order_release);
     if (id >= TREG_GPU) { pthread_mutex_unlock(&g_tmu); return; }   // PEANUTS(upstream-candidate): directly bound; not addressable in Vulkan set 1
     if (g_gpu_end <= id) g_gpu_end = id + 1;
     dirty(&g_tdirty, &g_ntd, &g_tdcap, &g_tdflag, 1 << 20, id);
@@ -4404,7 +4406,7 @@ static void relist_step(vka_img *im, VkCommandBuffer cb, VkFormat v) {
             else vkrl_tried(&g_rl, im, im->serial, (uint32_t)v, 0, now);   // (refused for good: the binding reads as before, and the image is not tried again with v)
         }
     }
-    if (changed) atomic_store_explicit(&g_rl_npend, g_rl.npend, memory_order_relaxed);
+    if (changed) atomic_store_explicit(&g_rl_npend, g_rl.npend, memory_order_release);
 }
 // The image of a view the recording memo would keep waits to be remade (vka_tex_id_view_rec: not memoized then, so vka_tex_id_pending_rec still sees the remake)
 static int relist_im_pending(const vka_img *im) {
@@ -4653,6 +4655,12 @@ int vka_tex_id_premake_rec(int id, VkCommandBuffer cb, uint8_t dim, int dry, uin
         if (vm_hit(m, id, dim)) *p = (pmemo){sub, id, dim, m->ver, m->gen, m->stamp};
     }
     return 0;
+}
+int vka_tex_premake_epochs(uint32_t *tgen, uint64_t *treg_gen) {
+    if (!g_tex_memo || !g_tver || atomic_load_explicit(&g_rl_npend, memory_order_acquire) != 0) return 0;
+    *tgen = atomic_load_explicit(&g_tgen, memory_order_acquire);
+    *treg_gen = atomic_load_explicit(&g_treg_gen, memory_order_acquire);
+    return 1;
 }
 // PEANUTS end
 // The format of the same texel size and channel layout in numeric class cls (0 float / unorm, 1 uint, 2 sint) for a view that reads a texture as another class, else UNDEFINED   // PEANUTS: sampler chosen by the view format (vka_samp_id_rec is below, in place of vka_samp_id)

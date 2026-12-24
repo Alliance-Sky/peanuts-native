@@ -60,8 +60,10 @@ static inline vksm_stamp vksm_stamp_of(const vksm_epochs epochs, uint64_t serial
 static inline int vksm_stamp_valid(const vksm_epochs epochs, vksm_stamp stamp) {
     return stamp.value == atomic_load_explicit(&epochs[stamp.bucket], memory_order_acquire);
 }
-static inline void vksm_del_scoped(vksm *m, vksm_epochs epochs, uint64_t serial) {
-    if (vksm_del(m, serial)) atomic_fetch_add_explicit(&epochs[vksm_epoch_bucket(serial)], 1, memory_order_release);
+static inline int vksm_del_scoped(vksm *m, vksm_epochs epochs, uint64_t serial) {
+    int r = vksm_del(m, serial);
+    if (r) atomic_fetch_add_explicit(&epochs[vksm_epoch_bucket(serial)], 1, memory_order_release);
+    return r;
 }
 // PEANUTS end
 // Every entry of im out; how many.

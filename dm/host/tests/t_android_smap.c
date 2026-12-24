@@ -79,9 +79,9 @@ int main(void) {
         vksm_stamp removed = vksm_stamp_of(epochs, 1);
         vksm_stamp other = vksm_stamp_of(epochs, 2);
         vksm_stamp collision = vksm_stamp_of(epochs, colliding_serial);
-        vksm_del_scoped(&m, epochs, colliding_serial + VKSM_EPOCH_COUNT);
+        CHECK(!vksm_del_scoped(&m, epochs, colliding_serial + VKSM_EPOCH_COUNT), "a missing serial reports no removal");
         CHECK(vksm_stamp_valid(epochs, removed), "a missing serial leaves its bucket alone");
-        vksm_del_scoped(&m, epochs, 1);
+        CHECK(vksm_del_scoped(&m, epochs, 1), "removing a live serial reports removal");
         CHECK(!vksm_get(&m, 1) && !vksm_stamp_valid(epochs, removed), "removed mapping and stamp expire");
         CHECK(vksm_get(&m, colliding_serial) && !vksm_stamp_valid(epochs, collision), "colliding stamp expires conservatively");
         CHECK(vksm_get(&m, 2) && vksm_stamp_valid(epochs, other), "unrelated alias remains valid");

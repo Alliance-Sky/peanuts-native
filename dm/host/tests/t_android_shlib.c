@@ -294,7 +294,7 @@ static void test_walk(void) {
         CHECK(vka_tabpool_ids(&s, 1, &et, tb, rd, NULL, ids, 8, &dim) == 0, "an array bound as it is has no pool table");
         vka_tabpool_record(&tb[0]); vka_tabpool_record(&tb[1]);
         na = vka_walk(&s, 1, &et, tb, 0, 64, rd, NULL, r, 32, &tp, why, sizeof why);
-        CHECK(na == 2 && r[0].desc == 0 && r[0].sid == 211 && !r[0].tid && r[1].sid == 44 && (tp & VKA_POOL_READS), "table through the pool: %d results, samplers %d %d, pool %d", na, r[0].sid, r[1].sid, tp);   // PEANUTS(upstream-candidate): the bound sampler handle is pool-local, the walk adds samp_base
+        CHECK(na == 2 && r[0].desc == 0 && r[0].sid == 211 && !r[0].tid && r[1].sid == 44 && (tp & VKA_POOL_READS) && (tp & VKA_POOL_TABPOOL), "table through the pool: %d results, samplers %d %d, pool %d", na, r[0].sid, r[1].sid, tp);   // PEANUTS(upstream-candidate): the bound sampler handle is pool-local, the walk adds samp_base
         int ni = vka_tabpool_ids(&s, 1, &et, tb, rd, NULL, ids, 8, &dim);
         CHECK(ni == 3 && ids[0] == 121 && ids[1] == 122 && ids[2] == 123 && dim == 2, "the table's textures, once: %d (%d %d %d) dim %d", ni, ids[0], ids[1], ids[2], dim);
         CHECK(vka_tabpool_ids(&s, 1, &et, tb, rd, NULL, ids, 2, &dim) == 2, "no more than asked");
@@ -307,9 +307,14 @@ static void test_walk(void) {
                           .skind = DMSH_VK_KIND_SAMP_UBO, .sreg = 0, .soff = 0x40, .dim = 2};
         vka_tabpool_record(&cb); et.bind_count = 1; tp = 0;
         na = vka_walk(&s, 1, &et, &cb, 0, 64, rd, NULL, r, 32, &tp, why, sizeof why);
-        CHECK(na == 1 && !r[0].sid && !r[0].tid && cb.kind == DMSH_VK_KIND_SAMP_ID && (tp & VKA_POOL_READS), "a combined table keeps an unused default binding and marks pool reads");
+        CHECK(na == 1 && !r[0].sid && !r[0].tid && cb.kind == DMSH_VK_KIND_SAMP_ID && (tp & VKA_POOL_READS) && (tp & VKA_POOL_TABPOOL), "a combined table keeps an unused default binding and marks pool reads");
         ni = vka_tabpool_ids(&s, 1, &et, &cb, rd, NULL, ids, 8, &dim);
         CHECK(ni == 3 && ids[0] == 121 && ids[1] == 122 && ids[2] == 123, "combined table textures are still made before the draw");
+        // Plain bindless pool bindings must set VKA_POOL_READS without VKA_POOL_TABPOOL
+        dmsh_vk_bind pb = {.kind = DMSH_VK_KIND_TEX_POOL, .set = DMSH_VK_SET_POOL, .binding = DMSH_VK_POOL_TEX_BINDING};
+        et.bind_count = 1; tp = 0;
+        na = vka_walk(&s, 1, &et, &pb, 0, 64, rd, NULL, r, 32, &tp, why, sizeof why);
+        CHECK(na == 0 && (tp & VKA_POOL_READS) && !(tp & VKA_POOL_TABPOOL), "plain pool binding sets VKA_POOL_READS without VKA_POOL_TABPOOL (pool=%d)", tp);
     }
     // An image whose handle the game keeps in its uniform buffer (DMSH_VK_KIND_IMG_UBO; Unreal Engine 5.6 on the Switch 2, Orbitals' compute shaders: c[3] word 2): a storage
     // image of the handle's texture ID with the pool base, as tex_ubo's and upstream's IMGU; a zero handle binds nothing
