@@ -296,7 +296,9 @@ static pthread_mutex_t g_tmu = PTHREAD_MUTEX_INITIALIZER;
 static vksm g_tfcpuw; static vka_gwr g_tfgw; static uint64_t g_tf_epoch, g_tf_n[VKA_TF_N];
 static _Thread_local int g_tf_first, g_tf_empty, g_tf_rule, g_tf_rkey;   // storage_mode's answer for the texture it decided: tracked by the follow rule's first-use path / its storage all zero then /
                                                                          // tracked by the rule alone (vka_tf_takes: vka_img.tf) / the profile key the rule stood in for is set (vka_img.tf_key)
-int nvn_tex_follow(void) { return vka_tf_mode(VKA_ENV("DM_VK_TEX_FOLLOW", 1)); }   // on for every game (0: the old path, the profile keys alone; hle_nvn.c reads it too: its weak default says 0 on the other hosts)
+static _Atomic int g_tex_follow = -1;
+static int tex_follow_refresh(void) { int m = vka_tf_mode(VKA_ENV("DM_VK_TEX_FOLLOW", 1)); atomic_store_explicit(&g_tex_follow, m, memory_order_relaxed); return m; }
+int nvn_tex_follow(void) { int m = atomic_load_explicit(&g_tex_follow, memory_order_relaxed); return m >= 0 ? m : tex_follow_refresh(); }   // on for every game (0: the old path, the profile keys alone; hle_nvn.c reads it too: its weak default says 0 on the other hosts)
 // Mode 0's own paths (a key's or WriteTexels' CPU-write mark, a CPU write over a live image, WriteTexels ending its tracking) take a texture back from the rule: from then on it
 // is mode 0's, so the rule decides neither its uploads nor its write-back (vka_tf_wb_tracked). Caller holds g_tmu
 static void tf_mark_mode0(uint64_t serial) { vksm_del(&g_tfcpuw, serial); }   // a mark in g_cpuw of mode 0's own: no longer the rule's alone
@@ -4659,6 +4661,7 @@ void vka_tex_sub_begin(void) {
     g_tex_memo = VKA_ENV("DM_VK_TEX_MEMO", 1) != 0;
     atomic_store_explicit(&g_xp_ts, VKA_ENV("DM_VK_XP_TS", 0), memory_order_relaxed);
     atomic_store_explicit(&g_bar_scoped, VKA_ENV("DM_VK_BAR_SCOPED", 1) != 0, memory_order_relaxed);
+    tex_follow_refresh();
 }
 static inline vmemo *vm_slot(int id, uint8_t dim) { return &g_vm[(((unsigned)id * 2654435761u) ^ ((unsigned)dim * 40503u)) & 8191]; }   // PEANUTS
 static inline int vm_hit(const vmemo *m, int id, uint8_t dim) {

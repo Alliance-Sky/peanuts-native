@@ -1008,8 +1008,9 @@ void nvn_ft_poll(void) {
 #endif   // PEANUTS
 }
 static void ft_flush(const uint8_t *a, uint64_t n) {
-    if (!a || !n || !ft_on()) return;
-    int key = tfu_key();
+    if (!a || !n) return;
+    int tf = nvn_tex_follow(), key = DM_GAME_TEX_FLUSH_UPLOAD && tf < 2;
+    if (!key && !tf) return;
     pthread_mutex_lock(&g_ft_mu);
     // the candidates from the highest position down, so the entry ft_remove moves into a position is one already looked at
     vksx_query(&g_ftix, (uint64_t)(uintptr_t)a, (uint64_t)(uintptr_t)a + n, (uint32_t)g_nft, g_ftbits);
