@@ -1132,10 +1132,21 @@ static void gwix_index_from(int from) {
     for (int j = from; j < g_ngw; j++) for (int k = 0; k < GWIX_N; k++) if (gwix_in(&g_gw[j], k)) vksx_insert(&g_gwix[k], (uint32_t)j, g_gw[j].lo, g_gw[j].hi);
 }
 static const uint64_t *gwix_query(int k, int depth, uint64_t a, uint64_t b) { vksx_query(&g_gwix[k], a, b, (uint32_t)g_ngw, g_gwbits[depth]); return g_gwbits[depth]; }
-static void gw_grow(void) {
-    if (g_ngw < g_gwcap) return;
-    g_gwcap = g_gwcap ? 2 * g_gwcap : 256; g_gw = realloc(g_gw, (size_t)g_gwcap * sizeof *g_gw);
-    for (int d = 0; d < 2; d++) g_gwbits[d] = realloc(g_gwbits[d], (size_t)(g_gwcap + 63) / 64 * sizeof *g_gwbits[d]);
+static int gw_grow(void) {
+    if (g_ngw < g_gwcap) return 1;
+    if (g_gwcap > INT32_MAX / 2) return 0;
+    int ncap = g_gwcap ? 2 * g_gwcap : 256;
+    gw_t *ngw = realloc(g_gw, (size_t)ncap * sizeof *ngw);
+    if (!ngw) return 0;
+    g_gw = ngw;
+    size_t nwords = (size_t)(ncap + 63) / 64;
+    for (int d = 0; d < 2; d++) {
+        uint64_t *nb = realloc(g_gwbits[d], nwords * sizeof *nb);
+        if (!nb) return 0;
+        g_gwbits[d] = nb;
+    }
+    g_gwcap = ncap;
+    return 1;
 }
 // PEANUTS end
 static uint64_t g_gw_done;   // PEANUTS: (under g_tmu) vka_done() as the last vka_tex_prepare read it for the done writes it dropped (vka_tex_gw_tbuf_pending)
@@ -1148,7 +1159,6 @@ static void gw_add(int kind, uint64_t dst, uint64_t n, uint64_t src, uint32_t va
     if (!n) return;
     vka_tbuf_wrote(dst, n);   // (images of buffer textures over it are copied again at their next use)
     pthread_mutex_lock(&g_tmu);
-    gw_grow();   // PEANUTS: (g_gwbits)
     if (kind == GW_OPAQUE)   // the same range again in this submission (a storage buffer bound by draw after draw): one entry, at the newest place
         for (int i = g_ngw - 1; i >= 0 && i >= g_ngw - 16 && !g_gw[i].fence; i--) if (g_gw[i].kind == GW_OPAQUE && g_gw[i].lo == dst && g_gw[i].hi == dst + n) {
             gwix_unindex_from(i);   // PEANUTS
@@ -1166,6 +1176,7 @@ static void gw_add(int kind, uint64_t dst, uint64_t n, uint64_t src, uint32_t va
             }
             if (g_gw[i].lo < dst + n && dst < g_gw[i].hi) break;
         }
+    if (!gw_grow()) { pthread_mutex_unlock(&g_tmu); VRED_ONCE("GPU write table out of memory: some GPU writes into guest memory are not followed into textures"); return; }   // PEANUTS: (g_gwbits)
     uint8_t *cp = NULL; if (kind == GW_UPDATE && (cp = malloc(n))) memcpy(cp, data, n); else if (kind == GW_UPDATE) kind = GW_OPAQUE;
     g_gw[g_ngw++] = (gw_t){dst, dst + n, src, g_gwseq++, 0, (uint32_t)kind, value, cp};
     gwf_add(&g_gwf, dst, dst + n); gwix_index_from(g_ngw - 1);   // PEANUTS
@@ -1241,14 +1252,16 @@ static void gml_entry(void *arg, int k) {   // the bitmap: table entry k (1 + th
     for (int j = g_ngw - 1; j >= 0 && j >= g_ngw - 32; j--) if (g_gw[j].kind == GW_OPAQUE && g_gw[j].lo <= a && g_gw[j].hi >= b) return;
     // PEANUTS: deferred uniform updates keep several shadows (vka_ub_defer.h)
     atomic_fetch_add_explicit(&g_gw_other, 1, memory_order_relaxed);
-    gw_grow(); g_gw[g_ngw++] = (gw_t){a, b, 0, g_gwseq++, c->fence, GW_OPAQUE, 0, NULL}; g_gml_pages += (b - a) >> 12;
+    if (!gw_grow()) { VRED_ONCE("GPU write table out of memory: some GPU writes into guest memory are not followed into textures"); return; }
+    g_gw[g_ngw++] = (gw_t){a, b, 0, g_gwseq++, c->fence, GW_OPAQUE, 0, NULL}; g_gml_pages += (b - a) >> 12;
     gwf_add(&g_gwf, a, b); gwix_index_from(g_ngw - 1); atomic_store_explicit(&g_gwseq_atom, g_gwseq, memory_order_release); atomic_store_explicit(&g_ngw_atom, g_ngw, memory_order_release);   // PEANUTS
 }
 static void gml_page(void *arg, uint64_t a) {   // the page-hash set of an older ABI: the 4 KiB page at a was written
     gml_ctx *c = arg;
     // PEANUTS: deferred uniform updates keep several shadows (vka_ub_defer.h)
     atomic_fetch_add_explicit(&g_gw_other, 1, memory_order_relaxed);
-    gw_grow(); g_gw[g_ngw++] = (gw_t){a, a + 4096, 0, g_gwseq++, c->fence, GW_OPAQUE, 0, NULL}; g_gml_pages++;
+    if (!gw_grow()) { VRED_ONCE("GPU write table out of memory: some GPU writes into guest memory are not followed into textures"); return; }
+    g_gw[g_ngw++] = (gw_t){a, a + 4096, 0, g_gwseq++, c->fence, GW_OPAQUE, 0, NULL}; g_gml_pages++;
     gwf_add(&g_gwf, a, a + 4096); gwix_index_from(g_ngw - 1); atomic_store_explicit(&g_gwseq_atom, g_gwseq, memory_order_release); atomic_store_explicit(&g_ngw_atom, g_ngw, memory_order_release);   // PEANUTS
 }
 static void gml_poll(void) {   // caller holds g_tmu
@@ -4165,10 +4178,15 @@ VkDescriptorSetLayout vka_pfb_layout(void) { return atomic_load(&g_pfb) > 0 ? g_
 VkDescriptorSet vka_pfb_set(void) { return atomic_load(&g_pfb) > 0 ? g_pfb_set : VK_NULL_HANDLE; }
 
 static void dirty(int **list, int *n, int *cap, uint8_t **flag, int nslots, int id) {
-    if (!*flag) *flag = calloc((size_t)nslots, 1);
+    if (!*flag) { *flag = calloc((size_t)nslots, 1); if (!*flag) return; }
     if ((*flag)[id]) return;
+    if (*n == *cap) {
+        int nc = *cap ? *cap * 2 : 256;
+        int *nl = realloc(*list, (size_t)nc * sizeof *nl);
+        if (!nl) return;
+        *list = nl; *cap = nc;
+    }
     (*flag)[id] = 1;
-    if (*n == *cap) { *cap = *cap ? *cap * 2 : 256; *list = realloc(*list, (size_t)*cap * sizeof **list); }
     (*list)[(*n)++] = id;
 }
 static void treg(int id, const tex_t *t, const view_t *v, int img) {
@@ -4207,7 +4225,12 @@ void mtl_reg_image(int id, const tex_t *t, const view_t *v) { treg(id, t, v, 1);
 void mtl_reg_samp(int id, const samp_par *p) {
     if (id < 0 || id >= 4096 * 8) return;   // PEANUTS(upstream-candidate): 32,768 sampler IDs, every pool's span (bindless_init_once)
     pthread_mutex_lock(&g_tmu);
-    if (id >= g_nsreg) { int n = g_nsreg ? g_nsreg : 256; while (n <= id) n *= 2; g_sreg = realloc(g_sreg, (size_t)n * sizeof *g_sreg); memset(g_sreg + g_nsreg, 0, (size_t)(n - g_nsreg) * sizeof *g_sreg); g_nsreg = n; }
+    if (id >= g_nsreg) {
+        int n = g_nsreg ? g_nsreg : 256; while (n <= id) n *= 2;
+        samp_par *ns = realloc(g_sreg, (size_t)n * sizeof *ns);
+        if (!ns) { pthread_mutex_unlock(&g_tmu); VRED_ONCE("cannot allocate sampler registration %d", id); return; }
+        g_sreg = ns; memset(g_sreg + g_nsreg, 0, (size_t)(n - g_nsreg) * sizeof *g_sreg); g_nsreg = n;
+    }
     if (id < g_nsres) memset(g_sres[id], 0, sizeof g_sres[id]);   // PEANUTS: invalidate both variants
     g_sreg[id] = *p; dirty(&g_sdirty, &g_nsd, &g_sdcap, &g_sdflag, 4096 * 8, id);
     // PEANUTS: DM_VK_SAMP_LOG=1 (diagnostic, live): every sampler registration (ID with its pool's base, NVN wrap modes, filters, lod range), to tell a slot the game registers again from one it never changes
@@ -5735,37 +5758,51 @@ int vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image re
         int keep = VKA_ENV("DM_VK_GW_SORT_KEEP", 1) != 0;
         #define GW_TAKES(im) ((im)->from_mem && !(im)->gpu_owned && (im)->mem && !(im)->vpool && !img_pool_dead(im))
         for (int i = 0; i < g_ngw && !any; i++) any = g_gw[i].fence && g_gw[i].fence <= done;
+        int by_ok = 1;
         if (any) {
-            if (bycap < g_nlive) { bycap = g_nlive + 256; by = realloc(by, (size_t)bycap * sizeof *by); by_gen = ~0ull; }
-            if (keep) {
-                uint64_t pfin = nvn_pool_fin();
-                if (by_gen != g_live_gen) {
-                    nall = 0; by_maxsz = 0;
-                    for (int j = 0; j < g_nlive; j++) { vka_img *im = g_live[j]; if (!im->mem) continue; by[nall++] = im; if (GW_TAKES(im) && im->L.size > by_maxsz) by_maxsz = im->L.size; }
-                    qsort(by, (size_t)nall, sizeof *by, img_by_mem);
-                    by_gen = g_live_gen; by_gw_gen = g_gw_gen; by_pfin = pfin;
-                } else if (by_gw_gen != g_gw_gen || by_pfin != pfin) {
-                    by_maxsz = 0;
-                    for (int j = 0; j < nall; j++) if (GW_TAKES(by[j]) && by[j]->L.size > by_maxsz) by_maxsz = by[j]->L.size;
-                    by_gw_gen = g_gw_gen; by_pfin = pfin;
+            if (bycap < g_nlive) {
+                int ncap = g_nlive + 256;
+                vka_img **nb = realloc(by, (size_t)ncap * sizeof *nb);
+                if (nb) { by = nb; bycap = ncap; by_gen = ~0ull; }
+                else { by_ok = 0; by_gen = ~0ull; }
+            }
+            if (by_ok) {
+                if (keep) {
+                    uint64_t pfin = nvn_pool_fin();
+                    if (by_gen != g_live_gen) {
+                        nall = 0; by_maxsz = 0;
+                        for (int j = 0; j < g_nlive; j++) { vka_img *im = g_live[j]; if (!im->mem) continue; by[nall++] = im; if (GW_TAKES(im) && im->L.size > by_maxsz) by_maxsz = im->L.size; }
+                        qsort(by, (size_t)nall, sizeof *by, img_by_mem);
+                        by_gen = g_live_gen; by_gw_gen = g_gw_gen; by_pfin = pfin;
+                    } else if (by_gw_gen != g_gw_gen || by_pfin != pfin) {
+                        by_maxsz = 0;
+                        for (int j = 0; j < nall; j++) if (GW_TAKES(by[j]) && by[j]->L.size > by_maxsz) by_maxsz = by[j]->L.size;
+                        by_gw_gen = g_gw_gen; by_pfin = pfin;
+                    }
+                    nby = nall; maxsz = by_maxsz;
+                } else {
+                    by_gen = ~0ull;
+                    for (int j = 0; j < g_nlive; j++) { vka_img *im = g_live[j]; if (GW_TAKES(im)) { by[nby++] = im; if (im->L.size > maxsz) maxsz = im->L.size; } }
+                    qsort(by, (size_t)nby, sizeof *by, img_by_mem);
                 }
-                nby = nall; maxsz = by_maxsz;
-            } else {
-                by_gen = ~0ull;
-                for (int j = 0; j < g_nlive; j++) { vka_img *im = g_live[j]; if (GW_TAKES(im)) { by[nby++] = im; if (im->L.size > maxsz) maxsz = im->L.size; } }
-                qsort(by, (size_t)nby, sizeof *by, img_by_mem);
             }
         }
         int had_tb = atomic_load_explicit(&g_gw_tb, memory_order_relaxed) != 0;
         for (int i = 0; i < g_ngw; i++) {
             gw_t *w = &g_gw[i];
             if (!w->fence || w->fence > done) { g_gw[k++] = *w; continue; }
-            int lo = 0, hi = nby;   // the first image starting at or after the write's end
-            while (lo < hi) { int m = (lo + hi) / 2; if ((uint64_t)(uintptr_t)by[m]->mem < w->hi) lo = m + 1; else hi = m; }
-            for (int j = lo - 1; j >= 0 && (uint64_t)(uintptr_t)by[j]->mem + maxsz > w->lo; j--) {
-                vka_img *im = by[j]; uint64_t a = (uint64_t)(uintptr_t)im->mem;
-                if (w->lo >= a + im->L.size || im->gw_seen >= w->seq || im->gpu_owned) continue;
-                if (keep && !GW_TAKES(im)) continue;
+            int j_hi = g_nlive;
+            if (by_ok) {
+                int lo = 0, hi = nby;   // the first image starting at or after the write's end
+                while (lo < hi) { int m = (lo + hi) / 2; if ((uint64_t)(uintptr_t)by[m]->mem < w->hi) lo = m + 1; else hi = m; }
+                j_hi = lo;
+            }
+            vka_img **arr = by_ok ? by : g_live;
+            for (int j = j_hi - 1; j >= 0; j--) {
+                vka_img *im = arr[j]; uint64_t a = (uint64_t)(uintptr_t)im->mem;
+                if (by_ok && a + maxsz <= w->lo) break;
+                if (!a || a >= w->hi || w->lo >= a + im->L.size || im->gw_seen >= w->seq || im->gpu_owned) continue;
+                if ((keep || !by_ok) && !GW_TAKES(im)) continue;
                 tex_t t = {0}; t.serial = im->serial; t.d = im->d; t.L = im->L; t.mem = (uint8_t *)im->mem;
                 if (im->track) upload_tracked(im, &t, cb); else upload_fill(im, &t, cb);
                 need_bar = 1;
