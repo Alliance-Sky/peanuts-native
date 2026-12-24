@@ -689,7 +689,8 @@ enum { POST_RING = 4096 };
 typedef struct { uint64_t fence; void *ops; int n; void (*run)(void *, int); } post_rec;
 static post_rec g_post[POST_RING];
 typedef struct after_rec { struct after_rec *next; uint64_t fence; void (*fn)(void *); void *arg; } after_rec;
-static after_rec *g_after;
+enum { AFTER_FREE_CAP = 256 };
+static after_rec *g_after, *g_after_free; static int g_after_nfree;
 static uint64_t g_fence, g_submitted, g_done;
 static pthread_mutex_t g_fmu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_fcv = PTHREAD_COND_INITIALIZER, g_scv = PTHREAD_COND_INITIALIZER;
@@ -752,7 +753,11 @@ int vka_wait_done(uint64_t fence, uint64_t timeout_ns) {
 void vka_after(uint64_t fence, void (*fn)(void *), void *arg) {
     pthread_mutex_lock(&g_fmu);
     if (g_done >= fence) { pthread_mutex_unlock(&g_fmu); fn(arg); return; }
-    after_rec *a = malloc(sizeof *a); *a = (after_rec){g_after, fence, fn, arg}; g_after = a;
+    after_rec *a = g_after_free;
+    if (a) { g_after_free = a->next; g_after_nfree--; }
+    else a = malloc(sizeof *a);
+    if (!a) { pthread_mutex_unlock(&g_fmu); return; }
+    *a = (after_rec){g_after, fence, fn, arg}; g_after = a;
     pthread_mutex_unlock(&g_fmu);
 }
 // ---------- Gates ----------
@@ -1019,7 +1024,14 @@ static void *completion_main(void *arg) {
         after_rec *run = NULL, **pp = &g_after;
         while (*pp) { after_rec *a = *pp; if (a->fence <= g_done) { *pp = a->next; a->next = run; run = a; } else pp = &a->next; }
         pthread_cond_broadcast(&g_fcv); pthread_mutex_unlock(&g_fmu);
-        while (run) { after_rec *a = run; run = a->next; a->fn(a->arg); free(a); }
+        after_rec *reclaim = NULL; int nrec = 0;
+        while (run) { after_rec *a = run; run = a->next; a->fn(a->arg); if (nrec < AFTER_FREE_CAP) { a->next = reclaim; reclaim = a; nrec++; } else free(a); }
+        if (reclaim) {
+            pthread_mutex_lock(&g_fmu);
+            while (reclaim && g_after_nfree < AFTER_FREE_CAP) { after_rec *a = reclaim; reclaim = a->next; a->next = g_after_free; g_after_free = a; g_after_nfree++; }
+            pthread_mutex_unlock(&g_fmu);
+            while (reclaim) { after_rec *a = reclaim; reclaim = a->next; free(a); }
+        }
     }
     return NULL;
 }
