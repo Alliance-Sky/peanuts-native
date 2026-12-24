@@ -2513,15 +2513,37 @@ static struct { uint64_t *w; size_t n, cap; } g_pd[2];
 static struct { VkPipelineLayout layout; VkDescriptorSet set; } g_set0_bound[2];   // PEANUTS: last non-push set 0 bound per bind point
 static struct { VkPipelineLayout layout; VkDescriptorSet s1, s2; } g_pool_bound[2];
 // PEANUTS: per-submission immutable descriptor set cache for !lay->push layouts (DM_VK_SET_CACHE, default 1).
+// Lazily heap-allocated on the first !lay->push draw (0 bytes on push-descriptor GPUs; -284 KiB static .bss).
 // Reset in O(1) at vka_draw_sub_begin alongside vkResetDescriptorPool(g_dp[g_slot]).
-enum { SC_SLOTS = 512, SC_MASK = SC_SLOTS - 1, SC_PROBE = 8, SC_MAX_DESC = 256, SC_ARENA = 32768 };
-static struct { uint64_t hash, set0; uint32_t off, nwords, gen; VkDescriptorSet set; } g_sc[SC_SLOTS];
-static uint64_t g_sc_arena[SC_ARENA];
-static uint64_t g_sc_key[SC_MAX_DESC * 4];
-static uint32_t g_sc_used, g_sc_gen;
+enum { SC_SLOTS = 2048, SC_MASK = SC_SLOTS - 1, SC_PROBE = 8, SC_MAX_DESC = 256, SC_ARENA_INIT = 32768, SC_ARENA_MAX = 131072 };
+typedef struct { uint64_t hash, set0; uint32_t off, nwords, gen; VkDescriptorSet set; } sc_ent;
+static sc_ent *g_sc;
+static uint64_t *g_sc_arena, *g_sc_key;
+static uint32_t g_sc_arena_cap, g_sc_used, g_sc_gen = 1;
+static int g_sc_oom;
 static uint64_t g_sc_hit, g_sc_miss;
+static int sc_ensure(void) {
+    if (g_sc) return 1;
+    if (g_sc_oom) return 0;
+    sc_ent *sc = calloc(SC_SLOTS, sizeof *sc);
+    uint64_t *ar = calloc(SC_ARENA_INIT, sizeof *ar);
+    uint64_t *ky = calloc(SC_MAX_DESC * 4, sizeof *ky);
+    if (!sc || !ar || !ky) { free(sc); free(ar); free(ky); g_sc_oom = 1; return 0; }
+    g_sc = sc; g_sc_arena = ar; g_sc_key = ky; g_sc_arena_cap = SC_ARENA_INIT;
+    return 1;
+}
+static int sc_arena_grow(uint32_t need) {
+    if (need <= g_sc_arena_cap) return 1;
+    if (need > SC_ARENA_MAX || g_sc_arena_cap >= SC_ARENA_MAX) return 0;
+    uint32_t ncap = g_sc_arena_cap;
+    while (ncap < need && ncap < SC_ARENA_MAX) ncap = ncap <= SC_ARENA_MAX / 2 ? ncap * 2 : SC_ARENA_MAX;
+    uint64_t *na = realloc(g_sc_arena, (size_t)ncap * sizeof *na);
+    if (!na) return 0;
+    g_sc_arena = na; g_sc_arena_cap = ncap;
+    return 1;
+}
 static void set_cache_reset(void) {
-    if (++g_sc_gen == 0) { for (int i = 0; i < SC_SLOTS; i++) g_sc[i].gen = 0; g_sc_gen = 1; }
+    if (++g_sc_gen == 0) { if (g_sc) for (int i = 0; i < SC_SLOTS; i++) g_sc[i].gen = 0; g_sc_gen = 1; }
     g_sc_used = 0;
 }
 static VkPipeline g_cs_pipe;
@@ -2633,7 +2655,7 @@ static int sets_push(const vka_layout *lay, VkPipelineBindPoint bp, int any_pool
         g_pd[pc_].n = 0;   // set 0 bound as a set: the last push is no longer what the draws see
         set_no_nulls();   // PEANUTS: substitute placeholders before keying so cache key matches written descriptors (Adreno 740 #249)
         VkDescriptorSet set = VK_NULL_HANDLE;
-        int cacheable = g_set_cache_on && g_w.n > 0 && g_w.n <= SC_MAX_DESC;
+        int cacheable = g_set_cache_on && g_w.n > 0 && g_w.n <= SC_MAX_DESC && sc_ensure();
         uint64_t *key = g_sc_key; uint32_t nw = 0; uint64_t h = 0x9E3779B97F4A7C15ull ^ (uint64_t)lay->set0 ^ ((uint64_t)g_w.n << 32);
         if (cacheable) {
             for (uint32_t i = 0; i < g_w.n; i++) {
@@ -2666,7 +2688,7 @@ static int sets_push(const vka_layout *lay, VkPipelineBindPoint bp, int any_pool
             if (g_w.n) vk.vkUpdateDescriptorSets(V.dev, g_w.n, g_w.w, 0, NULL);
             if (cacheable) {
                 g_sc_miss++;
-                if (g_sc_used + nw <= SC_ARENA) {
+                if (sc_arena_grow(g_sc_used + nw)) {
                     for (uint32_t probe = 0; probe < SC_PROBE; probe++) {
                         uint32_t idx = ((uint32_t)(h ^ (h >> 32)) + probe) & SC_MASK;
                         if (g_sc[idx].gen != g_sc_gen) {
