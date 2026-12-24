@@ -1,5 +1,5 @@
 ### What's New
-- **Smoother frame times during heavy texture streaming:** Speeds up how the emulator clears out old textures and checks for updated compressed textures, reducing frame-time spikes when moving through large worlds.
+- **Smoother frame times during heavy texture streaming:** Speeds up how the emulator clears out old textures, initializes new textures with lighter GPU sync barriers, and checks for updated compressed textures, reducing frame-time spikes when moving through large worlds.
 - **Lower CPU overhead while rendering:** Cuts down per-frame CPU work across texture tracking, settings lookups, draw-loop mesh-emulation checks, shader binding, buffer updates, and GPU cleanup so games run smoother and cooler in draw-heavy scenes.
 - **Smarter caching on non-push GPUs:** Automatically pauses descriptor caching when a game isn't benefiting from it and skips unnecessary safety checks when a draw doesn't need them, avoiding wasted CPU work.
 
