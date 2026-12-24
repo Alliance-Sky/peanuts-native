@@ -13,6 +13,7 @@
 - **GPU floor telemetry during thermal release:** Keeps GPU frame-span `p90` stats and frame-cap tracking accurate while thermal release is active instead of reporting `0.0 ms`.
 - **Texture prune OOM crash guard:** Prevents a potential null-pointer crash if the prune candidate buffer fails to grow under extreme memory pressure.
 - **Zero-allocation texture re-upload checks:** Replaces large temporary heap allocations during texture re-upload and unmapped-page checks with direct in-place checks, preventing memory spikes and out-of-memory stale-texture or crash bugs.
+- **Fractional resolution-scale flicker on tiny targets:** Keeps render targets smaller than 16 pixels on either side (such as UE4's `16x2` EyeAdaptation histogram strip, 1D LUTs, and tiny post-process tails) at native 1x resolution under `DM_RES_SCALE`, fixing white-blowout and blackout flicker in games like Stray at `0.75x`/`0.5x`.
 
 ### How to Update
 - Install directly over your existing **Peanuts Dev** app. Do **not** uninstall first, or Android will erase your saves and built games.
