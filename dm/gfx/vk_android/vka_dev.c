@@ -1579,7 +1579,7 @@ void vka_gpu_floor(void) {
                 last_norm_f = f;
                 if (!idle_gap && normal_frames < 3) normal_frames++;
             }
-            if (now >= boost_until_ns && (adpf || s < top) && (idle_gap || f != last_scan_f)) {
+            if (now >= boost_until_ns && ((adpf && idle_gap) || (mode == 1 && s < top && (idle_gap || f != last_scan_f)))) {
                 last_scan_f = f;
                 double per = vka_floor_period_ns() / 1e6, recent_gpu = 0.0;
                 int found_gpu = 0, spike_hit = 0;
@@ -1598,7 +1598,7 @@ void vka_gpu_floor(void) {
                 } else if (mode == 1 && spike_hit && normal_frames >= 3 && !(&dm_movie_playing && dm_movie_playing())) {
                     boost_until_ns = now + hold_ns; normal_frames = 0;
                 }
-            }
+            } else if (mode == 1 && s >= top && f > last_spike_f) last_spike_f = f;
             if (mode == 1 && now < boost_until_ns) s = top;
         }
     } else boost_until_ns = 0;

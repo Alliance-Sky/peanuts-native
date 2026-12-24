@@ -223,9 +223,11 @@ int main(void) {
     assert(g_last_again == 0);
     V.perf_hint = 0;
 
-    // --- 10. ADPF-only (non-KGSL, non-perf_hint): idle_gap calls vka_perf_gpu_wake(), not floor_set_ ---
+    // --- 10. ADPF-only (non-KGSL, non-perf_hint): 0 scans on normal frames; idle_gap calls vka_perf_gpu_wake(), not floor_set_ ---
     g_kg_n = 0; g_kg_host = 0; V.perf_hint = 0; g_env_adpf = 1; g_env_via_adpf = 1;
+    g_mtl_gpu_calls = 0;
     for (int i = 0; i < 35; i++) step_frame(7.0, 5.5, 16, 4);
+    assert(g_mtl_gpu_calls == 0);
     int sets_before = g_set_calls;
     g_wake_calls = 0;
     step_frame(7.0, 5.5, 120, 120);
