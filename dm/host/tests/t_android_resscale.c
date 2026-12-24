@@ -33,8 +33,9 @@ static void t_dim(void) {
         uint32_t q = QS[k];
         CHECK(!vkrs_dim_ok(16, 2, q, 16384), "16x2 eye-adaptation strip stays at 1x (q %u)", q);
         CHECK(!vkrs_dim_ok(64, 1, q, 16384) && !vkrs_dim_ok(1, 64, q, 16384), "1D strips stay at 1x (q %u)", q);
-        CHECK(!vkrs_dim_ok(64, 4, q, 16384) && !vkrs_dim_ok(10, 12, q, 16384) && !vkrs_dim_ok(20, 12, q, 16384), "tiny targets (<%u on either side) stay at 1x (q %u)", VKRS_MIN_DIM, q);
-        CHECK(!vkrs_dim_ok(15, 15, q, 16384) && !vkrs_dim_ok(0, 720, q, 16384) && !vkrs_dim_ok(1280, 0, q, 16384), "below min or zero stays at 1x (q %u)", q);
+        CHECK(!vkrs_dim_ok(64, 4, q, 16384) && !vkrs_dim_ok(7, 16, q, 16384) && !vkrs_dim_ok(16, 7, q, 16384), "tiny targets (<%u on either side) stay at 1x (q %u)", VKRS_MIN_DIM, q);
+        CHECK(!vkrs_dim_ok(7, 7, q, 16384) && !vkrs_dim_ok(0, 720, q, 16384) && !vkrs_dim_ok(1280, 0, q, 16384), "below min or zero stays at 1x (q %u)", q);
+        CHECK(vkrs_dim_ok(8, 8, q, 16384) && vkrs_dim_ok(10, 12, q, 16384) && vkrs_dim_ok(20, 12, q, 16384) && vkrs_dim_ok(20, 11, q, 16384) && vkrs_dim_ok(25, 14, q, 16384) && vkrs_dim_ok(15, 8, q, 16384), "8..15px bloom mips scale (q %u)", q);
         CHECK(vkrs_dim_ok(16, 16, q, 16384) && vkrs_dim_ok(20, 23, q, 16384) && vkrs_dim_ok(40, 23, q, 16384), "targets >= %u on both sides scale (q %u)", VKRS_MIN_DIM, q);
         CHECK(vkrs_dim_ok(1280, 720, q, 16384) && vkrs_dim_ok(1920, 1080, q, 16384), "scene render targets scale (q %u)", q);
     }

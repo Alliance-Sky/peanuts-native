@@ -20,7 +20,7 @@ static inline uint32_t vkrs_parse(const char *s) {
 }
 // An image side of a texture side v: rounded down, at least 1
 static inline uint32_t vkrs_dim(uint32_t v, uint32_t q) { uint64_t r = (uint64_t)v * q >> 2; return r ? (uint32_t)r : 1; }
-enum { VKRS_MIN_DIM = 16 };   // tiny targets (histograms, eye-adaptation strips like 16x2, 1D LUTs) stay at 1x
+enum { VKRS_MIN_DIM = 8 };    // tiny strips (histograms like 64x4, eye-adaptation like 16x2, 1D LUTs) stay at 1x while 8..15px bloom mips still scale
 // Both sides must be at least VKRS_MIN_DIM and fit within the device's 2D image limit after scaling
 static inline int vkrs_dim_ok(uint32_t w, uint32_t h, uint32_t q, uint32_t lim) {
     return w >= VKRS_MIN_DIM && h >= VKRS_MIN_DIM && vkrs_dim(w, q) <= lim && vkrs_dim(h, q) <= lim;
