@@ -5753,13 +5753,12 @@ int vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image re
         // all of them again (DM_VK_GW_SORT_KEEP, live, default 1; 0: filtered and sorted at each, as before). Which of them take part (from_mem, gpu_owned, vpool, a dead
         // pool can change) is checked at each use, and the scan's reach (maxsz) is the largest of those that take part, as before; images at one address keep an order qsort
         // does not promise either way
-        static vka_img **by; static int bycap, nall; static uint64_t by_gen = ~0ull, by_gw_gen = ~0ull, by_pfin = ~0ull, by_maxsz; int nby = 0; uint64_t maxsz = 0, done = vka_done(); int k = 0, any = 0;
+        static vka_img **by; static int bycap, nall; static uint64_t by_gen = ~0ull, by_gw_gen = ~0ull, by_pfin = ~0ull, by_maxsz; int nby = 0; uint64_t maxsz = 0, done = vka_done(); int first = -1;
         g_gw_done = done;   // PEANUTS: what counts as done until the next prepare (vka_tex_gw_tbuf_pending)
-        int keep = VKA_ENV("DM_VK_GW_SORT_KEEP", 1) != 0;
-        #define GW_TAKES(im) ((im)->from_mem && !(im)->gpu_owned && (im)->mem && !(im)->vpool && !img_pool_dead(im))
-        for (int i = 0; i < g_ngw && !any; i++) any = g_gw[i].fence && g_gw[i].fence <= done;
-        int by_ok = 1;
-        if (any) {
+        for (int i = 0; i < g_ngw; i++) if (g_gw[i].fence && g_gw[i].fence <= done) { first = i; break; }
+        if (first >= 0) {
+            int keep = VKA_ENV("DM_VK_GW_SORT_KEEP", 1) != 0, by_ok = 1;
+            #define GW_TAKES(im) ((im)->from_mem && !(im)->gpu_owned && (im)->mem && !(im)->vpool && !img_pool_dead(im))
             if (bycap < g_nlive) {
                 int ncap = g_nlive + 256;
                 vka_img **nb = realloc(by, (size_t)ncap * sizeof *nb);
@@ -5786,46 +5785,46 @@ int vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image re
                     qsort(by, (size_t)nby, sizeof *by, img_by_mem);
                 }
             }
-        }
-        int had_tb = atomic_load_explicit(&g_gw_tb, memory_order_relaxed) != 0;
-        for (int i = 0; i < g_ngw; i++) {
-            gw_t *w = &g_gw[i];
-            if (!w->fence || w->fence > done) { g_gw[k++] = *w; continue; }
-            int j_hi = g_nlive;
-            if (by_ok) {
-                int lo = 0, hi = nby;   // the first image starting at or after the write's end
-                while (lo < hi) { int m = (lo + hi) / 2; if ((uint64_t)(uintptr_t)by[m]->mem < w->hi) lo = m + 1; else hi = m; }
-                j_hi = lo;
+            int had_tb = atomic_load_explicit(&g_gw_tb, memory_order_relaxed) != 0, k = first;
+            for (int i = first; i < g_ngw; i++) {
+                gw_t *w = &g_gw[i];
+                if (!w->fence || w->fence > done) { g_gw[k++] = *w; continue; }
+                int j_hi = g_nlive;
+                if (by_ok) {
+                    int lo = 0, hi = nby;   // the first image starting at or after the write's end
+                    while (lo < hi) { int m = (lo + hi) / 2; if ((uint64_t)(uintptr_t)by[m]->mem < w->hi) lo = m + 1; else hi = m; }
+                    j_hi = lo;
+                }
+                vka_img **arr = by_ok ? by : g_live;
+                for (int j = j_hi - 1; j >= 0; j--) {
+                    vka_img *im = arr[j]; uint64_t a = (uint64_t)(uintptr_t)im->mem;
+                    if (by_ok && a + maxsz <= w->lo) break;
+                    if (!a || a >= w->hi || w->lo >= a + im->L.size || im->gw_seen >= w->seq || im->gpu_owned) continue;
+                    if ((keep || !by_ok) && !GW_TAKES(im)) continue;
+                    tex_t t = {0}; t.serial = im->serial; t.d = im->d; t.L = im->L; t.mem = (uint8_t *)im->mem;
+                    if (im->track) upload_tracked(im, &t, cb); else upload_fill(im, &t, cb);
+                    need_bar = 1;
+                    g_gw_late++; if (g_gw_late <= 8 || !(g_gw_late & (g_gw_late - 1))) VLOG("textures re-uploaded after a GPU write into their storage: %llu (uploads that applied pending GPU writes: %llu; pages raw global memory stores wrote: %llu)", (unsigned long long)g_gw_late, (unsigned long long)g_gw_over, (unsigned long long)g_gml_pages);
+                    if (g_gw_late <= 8) VLOG("texture serial %llu %ux%u format %#x: a GPU write into its storage (%s %#llx+%#llx) is done, re-uploaded", (unsigned long long)im->serial, im->w, im->h, im->d.format,
+                                              w->kind == GW_COPY ? "copy" : w->kind == GW_FILL ? "fill" : w->kind == GW_UPDATE ? "inline update" : "store", (unsigned long long)w->lo, (unsigned long long)(w->hi - w->lo));
+                }
+                if (w->kind == GW_OPAQUE && w->value) atomic_fetch_sub_explicit(&g_gw_tb, 1, memory_order_relaxed);   // PEANUTS: (g_gw_tb)
+                free(w->data);
             }
-            vka_img **arr = by_ok ? by : g_live;
-            for (int j = j_hi - 1; j >= 0; j--) {
-                vka_img *im = arr[j]; uint64_t a = (uint64_t)(uintptr_t)im->mem;
-                if (by_ok && a + maxsz <= w->lo) break;
-                if (!a || a >= w->hi || w->lo >= a + im->L.size || im->gw_seen >= w->seq || im->gpu_owned) continue;
-                if ((keep || !by_ok) && !GW_TAKES(im)) continue;
-                tex_t t = {0}; t.serial = im->serial; t.d = im->d; t.L = im->L; t.mem = (uint8_t *)im->mem;
-                if (im->track) upload_tracked(im, &t, cb); else upload_fill(im, &t, cb);
-                need_bar = 1;
-                g_gw_late++; if (g_gw_late <= 8 || !(g_gw_late & (g_gw_late - 1))) VLOG("textures re-uploaded after a GPU write into their storage: %llu (uploads that applied pending GPU writes: %llu; pages raw global memory stores wrote: %llu)", (unsigned long long)g_gw_late, (unsigned long long)g_gw_over, (unsigned long long)g_gml_pages);
-                if (g_gw_late <= 8) VLOG("texture serial %llu %ux%u format %#x: a GPU write into its storage (%s %#llx+%#llx) is done, re-uploaded", (unsigned long long)im->serial, im->w, im->h, im->d.format,
-                                          w->kind == GW_COPY ? "copy" : w->kind == GW_FILL ? "fill" : w->kind == GW_UPDATE ? "inline update" : "store", (unsigned long long)w->lo, (unsigned long long)(w->hi - w->lo));
-            }
-            if (w->kind == GW_OPAQUE && w->value) atomic_fetch_sub_explicit(&g_gw_tb, 1, memory_order_relaxed);   // PEANUTS: (g_gw_tb)
-            free(w->data);
-        }
-        #undef GW_TAKES
-        if (k != g_ngw) {   // PEANUTS: (gwix)
-            g_ngw = k;
-            for (int x = 0; x < GWIX_N; x++) vksx_clear(&g_gwix[x]);
-            gwix_index_from(0);
-            // PEANUTS: rebuild chunk bloom filters from remaining pending writes
-            gwf_clear(&g_gwf); if (had_tb) gwf_clear(&g_gwtbf);
-            for (int i = 0; i < g_ngw; i++) {
-                gwf_add(&g_gwf, g_gw[i].lo, g_gw[i].hi);
-                if (g_gw[i].kind == GW_OPAQUE && g_gw[i].value) gwf_add(&g_gwtbf, g_gw[i].lo, g_gw[i].hi);
+            #undef GW_TAKES
+            if (k != g_ngw) {   // PEANUTS: (gwix)
+                g_ngw = k;
+                for (int x = 0; x < GWIX_N; x++) vksx_clear(&g_gwix[x]);
+                gwix_index_from(0);
+                // PEANUTS: rebuild chunk bloom filters from remaining pending writes
+                gwf_clear(&g_gwf); if (had_tb) gwf_clear(&g_gwtbf);
+                for (int i = 0; i < g_ngw; i++) {
+                    gwf_add(&g_gwf, g_gw[i].lo, g_gw[i].hi);
+                    if (g_gw[i].kind == GW_OPAQUE && g_gw[i].value) gwf_add(&g_gwtbf, g_gw[i].lo, g_gw[i].hi);
+                }
+                atomic_store_explicit(&g_ngw_atom, g_ngw, memory_order_release);   // PEANUTS
             }
         }
-        atomic_store_explicit(&g_ngw_atom, g_ngw, memory_order_release);   // PEANUTS
     }
     // Tracked images whose pages the CPU wrote since their last upload (a write to a protected page moves the dirty clock, so nothing is scanned while it stands still)
     // Sparse pools' textures also when a mapping request came since (the page table's generation moved)
