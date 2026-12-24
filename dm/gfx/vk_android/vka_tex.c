@@ -1406,6 +1406,26 @@ static uint8_t *gw_content(const uint8_t *mem, uint64_t n, uint64_t *seen) {
     *seen = cap;
     return c;
 }
+// PEANUTS: zero-alloc pending non-opaque GPU-write check matching gw_content() != NULL (and optional *seen cap); caller holds g_tmu.
+static int gw_has_data_locked(const uint8_t *mem, uint64_t n, uint64_t *seen) {
+    uint64_t cap = g_gwseq - 1;
+    if (!n || !g_ngw) { if (seen) *seen = cap; return 0; }
+    uint64_t a = (uint64_t)(uintptr_t)mem, b = a + n;
+    if (b < a) { if (seen) *seen = 0; return 1; }
+    if (!gwf_may_hit(&g_gwf, a, n)) { if (seen) *seen = cap; return 0; }
+    uint64_t done = vka_done();
+    const uint64_t *cand = gwix_query(GWIX_ALL, 0, a, b);
+    for (int i = vksx_next(cand, g_ngw, 0); i >= 0; i = vksx_next(cand, g_ngw, i + 1)) {
+        const gw_t *w = &g_gw[i];
+        if (w->fence && w->fence <= done) continue;
+        if (w->hi <= a || w->lo >= b) continue;
+        if (w->kind == GW_OPAQUE) { if (w->seq - 1 < cap) cap = w->seq - 1; continue; }
+        if (seen) *seen = 0;
+        return 1;
+    }
+    if (seen) *seen = cap;
+    return 0;
+}
 // PEANUTS begin: apply pending gw_t writes over guest bytes already read into out (or validate readability when out is NULL), with a lock-free fast path when g_ngw == 0 or chunk filter misses.
 // Through the index (gwix), newest first: a byte takes the newest pending write over it, so a write skips the bytes newer ones have covered, a write they cover entirely
 // does not count whatever its kind, and the walk stops once [addr, addr + n) is covered. The range is unknown (0) when an opaque write, or a copy whose source a pending
@@ -1578,9 +1598,9 @@ static int upload_bands_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb,
     const nvn_texdesc *d = &t->d; const vka_fmt *f = &im->f;
     if (!VKA_ENV("DM_VK_BANDS", 1) || im->vpool || im->m.z || im->is_video || vka_nan_on() || f->kind >= 3 || d->target == NVN_TEXTURE_TARGET_3D || d->target == NVN_TEXTURE_TARGET_BUFFER /* PEANUTS: tbuf */ || im->depth > 1 ||
         (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) || im->L.size < (1u << 20)) return 0;
-    uint64_t seen; uint8_t *c = gw_content(t->mem, t->L.size, &seen);
-    if (c) { free(c); return 0; }
-    if ((c = unmapped_content(t))) { free(c); return 0; }
+    uint64_t seen;
+    if (gw_has_data_locked(t->mem, t->L.size, &seen)) return 0;
+    if (dm_guest_unmapped((uintptr_t)t->mem, t->L.size)) return 0;
     im->gw_seen = seen;
     im->stamp = nvn_dirty_now(); nvn_dirty_protect(t->mem, t->L.size);   // stamp, protect, then read (upload_tracked)
     img_edges_take(im);
@@ -5516,7 +5536,7 @@ static uint64_t g_same_skips, g_same_parts, g_same_bytes;
 static int same_ok(vka_img *im) {
     if (!VKA_ENV("DM_VK_REUP_SAME", 1) || im->vpool || im->vbind || im->vtrack || im->is_video || im->gpu_owned || !im->mem || vka_nan_on()) return 0;
     if (dm_guest_unmapped((uintptr_t)im->mem, im->L.size)) return 0;
-    uint64_t seen; uint8_t *gc = gw_content(im->mem, im->L.size, &seen); if (gc) { free(gc); return 0; }
+    if (gw_has_data_locked(im->mem, im->L.size, NULL)) return 0;
     return 1;
 }
 static uint32_t sb_pages(const vka_img *im, uintptr_t *pa0) { uintptr_t a = (uintptr_t)im->mem, e = a + im->L.size; *pa0 = a & ~(uintptr_t)(SB_PG - 1); return (uint32_t)((e - *pa0 + SB_PG - 1) / SB_PG); }
