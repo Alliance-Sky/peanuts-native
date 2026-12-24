@@ -29,6 +29,17 @@ static void t_dim(void) {
         if (QS[k] == 4) CHECK(d == v, "1x changes nothing: %u -> %u", v, d);
     }
     CHECK(vkrs_bytes(1000, 6) == 2250 && vkrs_bytes(1000, 8) == 4000 && vkrs_bytes(1000, 2) == 250 && vkrs_bytes(1000, 4) == 1000, "bytes by the factor squared");
+    for (size_t k = 0; k < 6; k++) {
+        uint32_t q = QS[k];
+        CHECK(!vkrs_dim_ok(16, 2, q, 16384), "16x2 eye-adaptation strip stays at 1x (q %u)", q);
+        CHECK(!vkrs_dim_ok(64, 1, q, 16384) && !vkrs_dim_ok(1, 64, q, 16384), "1D strips stay at 1x (q %u)", q);
+        CHECK(!vkrs_dim_ok(64, 4, q, 16384) && !vkrs_dim_ok(10, 12, q, 16384) && !vkrs_dim_ok(20, 12, q, 16384), "tiny targets (<%u on either side) stay at 1x (q %u)", VKRS_MIN_DIM, q);
+        CHECK(!vkrs_dim_ok(15, 15, q, 16384) && !vkrs_dim_ok(0, 720, q, 16384) && !vkrs_dim_ok(1280, 0, q, 16384), "below min or zero stays at 1x (q %u)", q);
+        CHECK(vkrs_dim_ok(16, 16, q, 16384) && vkrs_dim_ok(20, 23, q, 16384) && vkrs_dim_ok(40, 23, q, 16384), "targets >= %u on both sides scale (q %u)", VKRS_MIN_DIM, q);
+        CHECK(vkrs_dim_ok(1280, 720, q, 16384) && vkrs_dim_ok(1920, 1080, q, 16384), "scene render targets scale (q %u)", q);
+    }
+    CHECK(!vkrs_dim_ok(16384, 720, 8, 16384) && !vkrs_dim_ok(720, 16384, 8, 16384), "scaled side exceeding device limit rejected");
+    CHECK(vkrs_dim_ok(8192, 720, 8, 16384) && vkrs_dim_ok(16384, 720, 3, 16384), "scaled side within device limit accepted");
 }
 static void t_px(void) {
     CHECK(vkrs_px(0, 6) == 0 && vkrs_px(1, 6) == 1 && vkrs_px(2, 6) == 3 && vkrs_px(3, 6) == 4, "floor at 1.5x");

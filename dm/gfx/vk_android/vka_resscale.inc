@@ -67,7 +67,7 @@ static int rs_can_locked(vka_img *im) {
     else if (d->target != NVN_TEXTURE_TARGET_2D || im->layers != 1 || im->levels != 1 || im->samples != 1 || im->depth != 1 || compressed(&im->f)) why = RS_NO_SHAPE;   // PEANUTS: #734
     else if (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET | NVN_TEXTURE_FLAGS_IMAGE | NVN_TEXTURE_FLAGS_SPARSE | NVN_TEXTURE_FLAGS_VIDEO_DECODE)) why = RS_NO_FLAGS;
     else if (!pot && d->width == d->height && !(d->width & (d->width - 1))) why = RS_NO_POT;                                                                           // a power-of-two square
-    else if (vkrs_dim((uint32_t)d->width, vka_rs_q) > lim || vkrs_dim((uint32_t)d->height, vka_rs_q) > lim) why = RS_NO_DIM;
+    else if (!vkrs_dim_ok((uint32_t)d->width, (uint32_t)d->height, vka_rs_q, lim)) why = RS_NO_DIM;
     else if (im->f.kind <= 2 && !rs_blit_ok(im->f.vk)) why = RS_NO_BLIT;                                                                                                // a colour format without blits: no scaled copy into or out of it (an integer one blits nearest, #703)   // PEANUTS: #734
     else if (vkrs_deny_find(&g_rs_deny, (uint32_t)d->width, (uint32_t)d->height, (uint32_t)im->f.vk, (uint32_t)d->flags) >= 0) why = RS_NO_DENY;
     if (why < 0 && (im->usage & VK_IMAGE_USAGE_STORAGE_BIT)) why = RS_NO_STORAGE;   // (remade with storage use since: a shader writes it in the texture's pixels; every swap keeps the use, so it is not asked again either)

@@ -20,6 +20,11 @@ static inline uint32_t vkrs_parse(const char *s) {
 }
 // An image side of a texture side v: rounded down, at least 1
 static inline uint32_t vkrs_dim(uint32_t v, uint32_t q) { uint64_t r = (uint64_t)v * q >> 2; return r ? (uint32_t)r : 1; }
+enum { VKRS_MIN_DIM = 16 };   // tiny targets (histograms, eye-adaptation strips like 16x2, 1D LUTs) stay at 1x
+// Both sides must be at least VKRS_MIN_DIM and fit within the device's 2D image limit after scaling
+static inline int vkrs_dim_ok(uint32_t w, uint32_t h, uint32_t q, uint32_t lim) {
+    return w >= VKRS_MIN_DIM && h >= VKRS_MIN_DIM && vkrs_dim(w, q) <= lim && vkrs_dim(h, q) <= lim;
+}
 // An edge at texture pixel v as the image's pixel: rounded down (toward minus infinity, for the negative origins a scissor may have)
 static inline int64_t vkrs_px(int64_t v, uint32_t q) { int64_t p = v * (int64_t)q; return p >= 0 ? p >> 2 : -((-p + 3) >> 2); }
 // The span [*x0, *x1) of texture pixels as image pixels: both edges rounded down; a span that was not empty keeps at least one pixel (0.5x of a 1-pixel scissor)
