@@ -64,6 +64,41 @@ SUBSYSTEM_RULES = [
         "**Shader stability:** Fixed shader loading and cache edge cases.",
     ),
     (
+        "vka_spvpatch",
+        "**Shader patching:** Added runtime SPIR-V shader patching improvements.",
+        "**Shader patching:** Fixed SPIR-V runtime patching edge cases.",
+    ),
+    (
+        "vka_tbuf",
+        "**Texel buffers:** Improved texel-buffer tracking and storage-buffer copy performance.",
+        "**Texel buffers:** Fixed texel-buffer synchronization and storage-copy edge cases.",
+    ),
+    (
+        "vka_bind",
+        "**Descriptor binding:** Reduced per-draw shader binding and bindless-pool lookup overhead.",
+        "**Descriptor binding:** Fixed shader binding and bindless-pool edge cases.",
+    ),
+    (
+        "nvn_dirty.c",
+        "**Dirty-page tracking:** Reduced CPU overhead in guest memory dirty-page tracking.",
+        "**Dirty-page tracking:** Fixed race conditions and edge cases in guest memory dirty-page tracking.",
+    ),
+    (
+        "hle_nvn.c",
+        "**NVN frontend:** Reduced CPU overhead in shader program and texture tracking.",
+        "**NVN frontend:** Fixed shader program lookup and texture-tracking stability issues.",
+    ),
+    (
+        "nxlaunch.c",
+        "**CPU thread scheduling:** Improved big.LITTLE core classification and thread affinity.",
+        "**CPU thread scheduling:** Fixed big.LITTLE core classification and thread-pinning edge cases.",
+    ),
+    (
+        "dm_pack.c",
+        "**On-device packer:** Improved CPU core selection during on-device builds.",
+        "**On-device packer:** Fixed CPU core classification issues during on-device builds.",
+    ),
+    (
         "peanuts_gpufloor.c",
         "**GPU clock pacing:** Tuned Adreno/Turnip GPU clock pacing for steadier frame times with less heat.",
         "**GPU clock stability:** Fixed GPU clock-floor pacing issues on Snapdragon/Turnip devices.",
@@ -207,7 +242,12 @@ def main() -> int:
         # 2. Automatic plain-English subsystem mapping
         matched = False
         for key, new_b, fix_b in SUBSYSTEM_RULES:
-            if any(key in f for f in code_files):
+            hit = (
+                any(f.startswith(key) for f in code_files)
+                if key.endswith("/")
+                else any(key in f for f in code_files)
+            )
+            if hit:
                 add_unique(whats_fixed if is_fix else whats_new, fix_b if is_fix else new_b)
                 matched = True
         if not matched:
