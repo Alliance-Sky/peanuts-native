@@ -13,6 +13,7 @@ static PFN_vkGetInstanceProcAddr gipa;
 static PFN_vkGetDeviceProcAddr real_gdpa;
 static PFN_vkCreateInstance create_instance;
 static PFN_vkEnumerateInstanceExtensionProperties enumerate_extensions;
+static PFN_vkEnumerateInstanceVersion enumerate_instance_version;
 static PFN_vkCreateGraphicsPipelines compile_pipelines __attribute__((used));  // read by the entry below
 
 // KH2 draws on a 72 KiB nn::os fiber. A cold Android pipeline compile may use
@@ -105,6 +106,7 @@ static void open_loader(void) {
     GUEST_WSI(LOAD)
 #undef LOAD
     if (!gipa || !create_instance || !enumerate_extensions) die("[RED] guest Vulkan: selected loader lacks Vulkan instance dispatch");
+    enumerate_instance_version = (PFN_vkEnumerateInstanceVersion)gipa(NULL, "vkEnumerateInstanceVersion");
     load_noalloc();
     load_proxy();
     VLOG("guest Vulkan: Android loader (%s), mapping VI surfaces to the game window", vka_driver_tag() ? vka_driver_tag() : "system");
@@ -125,9 +127,22 @@ static VkResult create(const VkInstanceCreateInfo *in, const VkAllocationCallbac
     for (uint32_t i = 0; i < in->enabledExtensionCount; ++i) names[i] = android_extension_name(in->ppEnabledExtensionNames[i]);
     VkInstanceCreateInfo ci = *in;
     ci.ppEnabledExtensionNames = names;
-    FP_IN; VkResult r = create_instance(&ci, NULL, instance); FP_OUT;
+    VkApplicationInfo app;
+    uint32_t loader_api = VK_API_VERSION_1_0;
+    FP_IN;
+    if (!enumerate_instance_version || enumerate_instance_version(&loader_api) != VK_SUCCESS) loader_api = VK_API_VERSION_1_0;
+    ci.pApplicationInfo = guest_instance_app_info(in->pApplicationInfo, loader_api, &app);
+    VkResult r = create_instance(&ci, NULL, instance);
+    if (r != VK_SUCCESS && ci.pApplicationInfo == &app) {   // a driver that refuses the raised version: as the game asked
+        ci.pApplicationInfo = in->pApplicationInfo;
+        r = create_instance(&ci, NULL, instance);
+    }
+    FP_OUT;
     if (names != local) free(names);
-    VLOG("guest vkCreateInstance: %d", r);
+    uint32_t gapi = in->pApplicationInfo ? in->pApplicationInfo->apiVersion : 0;
+    uint32_t eapi = ci.pApplicationInfo ? ci.pApplicationInfo->apiVersion : 0;
+    VLOG("guest vkCreateInstance: %d (guest api %u.%u, instance api %u.%u)", r,
+         VK_API_VERSION_MAJOR(gapi), VK_API_VERSION_MINOR(gapi), VK_API_VERSION_MAJOR(eapi), VK_API_VERSION_MINOR(eapi));
     return r;
 }
 
@@ -574,6 +589,7 @@ static VkResult guest_vkQueuePresentKHR(VkQueue q, const VkPresentInfoKHR *info)
             VkPresentInfoKHR pi = {.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .waitSemaphoreCount = 1, .pWaitSemaphores = &s->copied[j],
                                    .swapchainCount = 1, .pSwapchains = &s->real, .pImageIndices = &j};
             FP_IN; r = real_vkQueuePresentKHR(q, &pi); FP_OUT;
+            if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) atomic_store_explicit(&dm_present_ns, now_ns(), memory_order_relaxed);   // DM_HITCH_DUMP's clock (hle_thread.c)
         }
         vka_guest_end_wsi();
         static int presents; if (presents < 3 || (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR)) { if (presents < 50) VLOG("guest vkQueuePresentKHR #%d: %d (guest image %u, Android image %u, %u waits, swapchain %p)", presents, r, i, j, info->waitSemaphoreCount, (void *)s); } presents++;

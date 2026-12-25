@@ -617,6 +617,7 @@ static VkImageViewType view_type(int target, uint32_t layers) {
 }
 
 uint64_t nvn_pool_live(const void *pool, unsigned *flags, int *sparse); void nvn_pool_use(int on);   // hle_nvn.c: the replay reads a texture's pool only through it (the game may have finalized it)
+int nvn_pool_registration_live(const tex_t *t, uint64_t gen);
 uint64_t nvn_pool_fin(void);
 static int pool_sparse(const void *pool) { int sp = 0; return pool && nvn_pool_live(pool, NULL, &sp) && sp; }
 static unsigned pool_flags(const void *pool) { unsigned f = 0; nvn_pool_live(pool, &f, NULL); return f; }
@@ -1881,6 +1882,7 @@ static void sparse_bind(vka_img *im, VkCommandBuffer cb, int all) {
 static void dirty(int **list, int *n, int *cap, uint8_t **flag, int nslots, int id);
 static int *g_tdirty, g_ntd, g_tdcap; static uint8_t *g_tdflag;
 typedef struct { tex_t t; view_t v; uint8_t has_v, img; uint64_t pgen; } treg_ent;   // pgen: the texture's pool's Initialize serial at registration (nvn_pool_live)
+static inline int treg_pool_dead(const treg_ent *e) { return e->t.pool && e->pgen && !nvn_pool_registration_live(&e->t, e->pgen); }
 #include "vka_treg.h"   // PEANUTS(upstream-candidate)
 static int g_gpu_end;   // highest representable Vulkan pool slot registered, plus one
 // The image made again from texture level base (caller holds g_tmu): the old image, its memory and views go when the GPU is done with them, and the texture IDs that name it
@@ -2704,7 +2706,7 @@ static void vka_tex_prune_locked(const img_sys_snap *snap) {
     if (pool_keep)
         for (int id = 0; id < g_ntreg; id++) {   // PEANUTS(upstream-candidate)
             const treg_ent *te = treg_at(id);
-            if (!te->t.serial || (te->t.pool && te->pgen && nvn_pool_live(te->t.pool, NULL, NULL) != te->pgen)) continue;   // (a finalized pool's slot has the null view: treg_dead)
+            if (!te->t.serial || treg_pool_dead(te)) continue;   // (a finalized pool's slot has the null view: treg_dead)
             smap_ent *se = map_get(te->t.serial);
             if (se && se->im && se->im->pool_frame != cur_frame) { se->im->pool_frame = cur_frame; npool++; }
         }
@@ -4165,7 +4167,7 @@ static void dirty(int **list, int *n, int *cap, uint8_t **flag, int nslots, int 
 static void pfb_hit(int id, uint64_t frame, uint64_t fence) {
     if (id <= 0 || (uint32_t)id >= g_ntex_slots) return;   // PEANUTS(upstream-candidate)
     const treg_ent *e = treg_lookup(id);
-    if (!e->t.serial || e->img || (e->t.pool && e->pgen && nvn_pool_live(e->t.pool, NULL, NULL) != e->pgen)) return;   // (a storage image's ID is another table; a finalized pool's: null)
+    if (!e->t.serial || e->img || treg_pool_dead(e)) return;   // (a storage image's ID is another table; a finalized pool's: null)
     g_pfb_hits++;
     smap_ent *se = map_get(e->t.serial); vka_img *im = se ? se->im : NULL;
     if (im) { if (im->last_frame < frame) im->last_frame = frame; if (im->last_fence < fence) im->last_fence = fence; }
@@ -4638,7 +4640,7 @@ static int relist_pending_locked(int id) {
 // registered again is dirty again. pgen 0: its pool was not live at the registration (registered before the pool's Initialize, or after its Finalize): not dead by this
 // test, but storage_mode makes it zero texels while the pool is not live. The caller holds nvn_pool_use from this check until the image is made and uploaded
 static int treg_dead(int id, const treg_ent *e) {
-    int dead = e->t.pool && e->pgen && nvn_pool_live(e->t.pool, NULL, NULL) != e->pgen;
+    int dead = treg_pool_dead(e);
     if (dead) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VLOG("texture ID %d (serial %llu, storage %p): its pool %p was finalized after the registration: null view", id, (unsigned long long)e->t.serial, (void *)e->t.mem, (const void *)e->t.pool); }
     return dead;
 }

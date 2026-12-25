@@ -64,6 +64,17 @@ int main(void) {
     assert(!strcmp(props[1].extensionName, "VK_NN_vi_surface") && props[1].specVersion == 1);
     assert(!strcmp(android_extension_name(props[1].extensionName), "VK_KHR_android_surface"));
     assert(android_extension_name(props[0].extensionName) == props[0].extensionName);
+    {
+        VkApplicationInfo out;
+        VkApplicationInfo v10 = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "g", .apiVersion = VK_API_VERSION_1_0};
+        VkApplicationInfo v12 = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "g", .apiVersion = VK_API_VERSION_1_2};
+        assert(guest_instance_app_info(&v10, VK_API_VERSION_1_0, &out) == &v10);
+        const VkApplicationInfo *raised = guest_instance_app_info(&v10, VK_API_VERSION_1_3, &out);
+        assert(raised == &out && raised->apiVersion == VK_API_VERSION_1_1 && !strcmp(raised->pApplicationName, "g"));
+        assert(guest_instance_app_info(&v12, VK_API_VERSION_1_3, &out) == &v12);
+        const VkApplicationInfo *from_null = guest_instance_app_info(NULL, VK_API_VERSION_1_1, &out);
+        assert(from_null == &out && from_null->sType == VK_STRUCTURE_TYPE_APPLICATION_INFO && from_null->apiVersion == VK_API_VERSION_1_1);
+    }
     return 0;
 }
 '''

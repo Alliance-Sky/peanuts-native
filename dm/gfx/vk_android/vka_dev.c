@@ -893,12 +893,13 @@ void vka_gate_stats(uint64_t *n_word, uint64_t *n_cpu, uint64_t *n_time, uint64_
 // out of order on Turnip since the gates came; a screenshot does not show it). vka_gate_pending: gates added and not yet opened. vka_gate_drain: waits until none is
 // pending, at most timeout_ns (a gate opens a millisecond or two after the frame before it ends: the game's CPU signals its event then); returns those still pending
 int vka_gate_pending(void) { return g_gate_up > 0 ? atomic_load(&g_gate_pend) : 0; }
-int vka_gate_drain(uint64_t timeout_ns) {
-    if (g_gate_up <= 0) return 0;
-    uint64_t t0 = now_ns();
+int vka_gate_drain_until(uint64_t deadline_ns) {
+    if (g_gate_up <= 0 || !atomic_load_explicit(&g_gate_pend, memory_order_acquire)) return 0;
     pthread_mutex_lock(&g_gmu);
-    while (g_gate_out < g_gate_in && now_ns() - t0 < timeout_ns) {   // (the gate thread looks every millisecond, nvnEventSignal at once)
-        struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl); dl.tv_nsec += 500000; if (dl.tv_nsec >= 1000000000) { dl.tv_sec++; dl.tv_nsec -= 1000000000; }
+    uint64_t now;
+    while (g_gate_out < g_gate_in && !vka_hung() && (now = now_ns()) < deadline_ns) {   // (the gate thread looks every millisecond, nvnEventSignal at once)
+        uint64_t rem = deadline_ns - now, step = rem < 500000 ? rem : 500000;
+        struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl); dl.tv_nsec += (long)step; if (dl.tv_nsec >= 1000000000L) { dl.tv_sec++; dl.tv_nsec -= 1000000000L; }
         pthread_cond_timedwait(&g_gidle, &g_gmu, &dl);
     }
     int left = (int)(g_gate_in - g_gate_out);

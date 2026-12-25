@@ -63,7 +63,7 @@ static int rs_can_locked(vka_img *im) {
     const nvn_texdesc *d = &im->d; int why = -1;
     static int pot = -1; if (pot < 0) { const char *e = getenv("DM_RES_SCALE_POT"); pot = e && atoi(e) != 0; }
     uint32_t lim = V.props.limits.maxImageDimension2D;
-    if (im->mode != ST_ZERO || im->from_mem || im->track || im->vtrack || im->wt || im->is_video || im->rs || im->vpool || im->soft || im->base) why = RS_NO_CONTENT;   // not GPU content alone
+    if (im->mode != ST_ZERO || im->from_mem || im->track || im->vtrack || im->wt || im->is_video || im->rs || im->vpool || im->soft || im->base || im->gl_ahb) why = RS_NO_CONTENT;   // not GPU content alone (gl_ahb: GL draws its AHardwareBuffer)
     else if (d->target != NVN_TEXTURE_TARGET_2D || im->layers != 1 || im->levels != 1 || im->samples != 1 || im->depth != 1 || compressed(&im->f)) why = RS_NO_SHAPE;   // PEANUTS: #734
     else if (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET | NVN_TEXTURE_FLAGS_IMAGE | NVN_TEXTURE_FLAGS_SPARSE | NVN_TEXTURE_FLAGS_VIDEO_DECODE)) why = RS_NO_FLAGS;
     else if (!pot && d->width == d->height && !(d->width & (d->width - 1))) why = RS_NO_POT;                                                                           // a power-of-two square
