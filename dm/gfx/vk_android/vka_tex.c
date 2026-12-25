@@ -2345,6 +2345,7 @@ typedef struct { vka_img *im; uint8_t full, nrect; bc_rect r[8]; } bc_ent;
 static bc_ent g_bc_sync[64];
 static _Atomic int g_nbc_sync;   // PEANUTS: atomic: draws test it without g_tmu (vka_tex_bc_sync_any_pending)
 static int treg_dead(int id, const treg_ent *e);   // PEANUTS
+static int treg_dead_mut(int id, treg_ent *e);   // PEANUTS
 static void bc_cancel_locked(vka_img *im) {   // PEANUTS: caller holds g_tmu: the forced free in vka_tex_drop_pool drops the queue's reference
     for (int i = 0; i < g_nbc_sync; i++) if (g_bc_sync[i].im == im) g_bc_sync[i].im = NULL;   // PEANUTS
 }
