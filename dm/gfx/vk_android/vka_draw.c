@@ -2921,6 +2921,7 @@ static int sets_push(const vka_layout *lay, VkPipelineBindPoint bp, int any_pool
             if (!g_dyn_filter || g_pool_bound[pc_].layout != lay->layout || g_pool_bound[pc_].s1 != ps[0] || g_pool_bound[pc_].s2 != ps[1]) {
                 vk.vkCmdBindDescriptorSets(g_cb, bp, lay->layout, 1, ps[1] ? 2 : 1, ps, 0, NULL);
                 if (g_set0_bound[pc_].layout != lay->layout) g_set0_bound[pc_].layout = VK_NULL_HANDLE;   // Vulkan §14.2.7: binding set 1 with another layout disturbs set 0
+                if (g_pd[pc_].n && g_pd[pc_].w[0] != (uint64_t)lay->layout) g_pd[pc_].n = 0;   // Vulkan §14.2.7: binding set 1 with another layout also disturbs pushed set 0
                 g_pool_bound[pc_].layout = lay->layout; g_pool_bound[pc_].s1 = ps[0]; g_pool_bound[pc_].s2 = ps[1];
             }
         } else VRED_ONCE("a shader reads the texture pool and there is no pool set");

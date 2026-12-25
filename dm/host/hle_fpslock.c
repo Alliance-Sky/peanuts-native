@@ -132,7 +132,7 @@ static int fpslocker_tick(void) {
     int fps=limit_raw();uint64_t now=now_ns();double elapsed=g_fpw_last?(double)(now-g_fpw_last)/1e9:0;g_fpw_last=now;
     double step_elapsed=elapsed, pair_elapsed=elapsed;
     if (g_fpw_step_ticks && !fpw_step_filter_push(&g_fpw_tick_filter,elapsed,&step_elapsed))
-        step_elapsed=0;
+        step_elapsed=(isfinite(elapsed) && elapsed>.25)?elapsed:0;
     if (g_fpw_pair) {
         if (fpw_step_filter_push(&g_fpw_filter,elapsed,&pair_elapsed))
             fpw_step_whole(&g_fpw_filter,fps,&pair_elapsed);

@@ -669,19 +669,23 @@ static int cpu_is_known_little(unsigned impl, unsigned part) {
     return 0;
 }
 static void cpu_classify_little(int n, const long *freq, long top, unsigned char *is_little) {
-    int have_midr = 0, have_cap = 0;
+    int have_midr = 0, found_little = 0, have_cap = 0;
+    unsigned char seen_midr[64] = {0};
     FILE *f = fopen("/proc/cpuinfo", "r");
     if (f) {
-        char line[128]; int cur = -1; unsigned impl = 0, part = 0;
+        char line[256]; int cur = -1, skip = 0; unsigned impl = 0, part = 0;
         while (fgets(line, sizeof line, f)) {
+            int eol = strchr(line, '\n') != NULL;
+            if (skip) { skip = !eol; continue; }
+            skip = !eol;
             char *col = strchr(line, ':'); if (!col) continue;
             if (!strncmp(line, "processor", 9) && (line[9] == ' ' || line[9] == '\t' || line[9] == ':')) {
-                if (cur >= 0 && cur < n && (impl || part)) { have_midr = 1; if (cpu_is_known_little(impl, part)) is_little[cur] = 1; }
+                if (cur >= 0 && cur < n && (impl || part)) { have_midr = 1; seen_midr[cur] = 1; if (cpu_is_known_little(impl, part)) { is_little[cur] = 1; found_little = 1; } }
                 cur = (int)strtol(col + 1, NULL, 10); impl = 0; part = 0;
             } else if (!strncmp(line, "CPU implementer", 15)) impl = (unsigned)strtoul(col + 1, NULL, 0);
             else if (!strncmp(line, "CPU part", 8) && (line[8] == ' ' || line[8] == '\t' || line[8] == ':')) part = (unsigned)strtoul(col + 1, NULL, 0);
         }
-        if (cur >= 0 && cur < n && (impl || part)) { have_midr = 1; if (cpu_is_known_little(impl, part)) is_little[cur] = 1; }
+        if (cur >= 0 && cur < n && (impl || part)) { have_midr = 1; seen_midr[cur] = 1; if (cpu_is_known_little(impl, part)) { is_little[cur] = 1; found_little = 1; } }
         fclose(f);
     }
     unsigned long cap[64] = {0}, max_cap = 0, min_cap = ~0ul; int n_cap = 0;
@@ -693,7 +697,7 @@ static void cpu_classify_little(int n, const long *freq, long top, unsigned char
     }
     if (n_cap >= 2 && max_cap > min_cap) {
         have_cap = 1;
-        for (int c = 0; c < n; c++) if (cap[c] && cap[c] * 2 < max_cap) is_little[c] = 1;
+        for (int c = 0; c < n; c++) if ((!found_little || !seen_midr[c]) && cap[c] && cap[c] * 2 < max_cap) is_little[c] = 1;
     }
     if (!have_midr && !have_cap) {
         long min_f = top; int n_top = 0, has_third = 0;
