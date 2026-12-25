@@ -1324,6 +1324,36 @@ int main(void) {
         d = vka_spv_dual_source(BAD_HDR, 5, &dn, derr, sizeof derr);
         CHECK(!d && derr[0], "dual_source refuses zero-bound header (%s)", derr);
         free(d);
+        // Unterminated OpEntryPoint name must fail cleanly (no non-zero-only fallthrough)
+        {
+            uint32_t bad_ep[sizeof DS_VEC4_13 / 4];
+            memcpy(bad_ep, DS_VEC4_13, sizeof DS_VEC4_13);
+            bad_ep[14] = 0x41414141u; bad_ep[15] = 0x41414141u; bad_ep[16] = 0x41414141u;
+            d = vka_spv_dual_source(bad_ep, sizeof bad_ep / 4, &dn, derr, sizeof derr);
+            CHECK(!d && strstr(derr, "unterminated OpEntryPoint name"), "dual_source refuses unterminated OpEntryPoint name (%s)", derr);
+            free(d);
+        }
+        // Non-vec4 output 1 with explicit OpDecorate %3 Index 0 must strip Index 0 and emit a single Index 1
+        {
+            uint32_t sc_idx0[sizeof DS_SCALAR_13 / 4 + 4];
+            memcpy(sc_idx0, DS_SCALAR_13, 28 * sizeof(uint32_t));
+            sc_idx0[28] = 0x00040047u; sc_idx0[29] = 3u; sc_idx0[30] = 32u; sc_idx0[31] = 0u;
+            memcpy(sc_idx0 + 32, DS_SCALAR_13 + 28, (sizeof DS_SCALAR_13 / 4 - 28) * sizeof(uint32_t));
+            d = vka_spv_dual_source(sc_idx0, sizeof sc_idx0 / 4, &dn, derr, sizeof derr);
+            CHECK(d && dn == sizeof sc_idx0 / 4, "dual_source non-vec4 with explicit Index 0 rewritten (%s)", derr);
+            if (d) {
+                int idx_cnt = 0; uint32_t idx_val = ~0u;
+                for (size_t i = 5; i < dn; ) {
+                    uint32_t op = d[i] & 0xffffu, len = d[i] >> 16;
+                    if (op == 71u && len == 4u && d[i + 1] == 3u && d[i + 2] == 32u) { idx_cnt++; idx_val = d[i + 3]; }
+                    i += len;
+                }
+                CHECK(idx_cnt == 1 && idx_val == 1u, "dual_source non-vec4 replaces Index 0 with single Index 1 (count=%d val=%u)", idx_cnt, idx_val);
+                if (val) { CHECK(validate_env(d, dn, "dual_source scalar idx0", "vulkan1.1"), "dual_source scalar idx0 valid for Vulkan 1.1");
+                           CHECK(validate_env(d, dn, "dual_source scalar idx0", "vulkan1.3"), "dual_source scalar idx0 valid for Vulkan 1.3"); }
+                free(d);
+            }
+        }
     }
     printf("t_android_spvpatch: %s%s\n", g_fail ? "FAILED" : "ok", val ? "" : " (no spirv-val: structure only)");
     return g_fail != 0;

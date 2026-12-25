@@ -2650,6 +2650,7 @@ uint32_t *vka_spv_dual_source(const uint32_t *w, size_t nw, size_t *out_nw, char
         int moved = 0;
         for (size_t i = 5; i < nw; ) {
             uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+            if (i < first_fn && op == OpDecorate && len >= 3 && w[i + 1] == var1 && w[i + 2] == DS_DecIndex) { i += len; continue; }
             if (!moved && op == OpDecorate && len == 4 && w[i + 1] == var1 && w[i + 2] == DecLocation) {
                 uint32_t d0[4] = {4u << 16 | OpDecorate, var1, DecLocation, 0};
                 uint32_t d1[4] = {4u << 16 | OpDecorate, var1, DS_DecIndex, 1};
@@ -2714,12 +2715,12 @@ uint32_t *vka_spv_dual_source(const uint32_t *w, size_t nw, size_t *out_nw, char
             if (!put_n(&o, vp, 4) || !put_n(&o, vo, 4)) FAIL("out of memory");
         }
         if (op == OpEntryPoint && len >= 4 && w[i + 1] == DS_ExecFragment && w[i + 2] == ep_fn) {
-            uint32_t j = 3;
+            uint32_t j = 3; int nul = 0;
             while (j < len) {
                 uint32_t ch = w[i + j]; j++;
-                if (!(ch & 0xffu) || !(ch & 0xff00u) || !(ch & 0xff0000u) || !(ch & 0xff000000u)) break;
+                if (!(ch & 0xffu) || !(ch & 0xff00u) || !(ch & 0xff0000u) || !(ch & 0xff000000u)) { nul = 1; break; }
             }
-            if (j > len) FAIL("unterminated OpEntryPoint name");
+            if (!nul) FAIL("unterminated OpEntryPoint name");
             size_t start = o.n;
             if (!put_n(&o, w + i, j)) FAIL("out of memory");
             for (uint32_t k = j; k < len; k++) {
