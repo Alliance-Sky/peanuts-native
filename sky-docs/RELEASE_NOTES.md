@@ -1,10 +1,13 @@
+### What's New
+- **Faster GPU wake-up after menus and loading screens:** When returning to gameplay after a pause, menu, or brief idle moment—or during sudden heavy scenes—the GPU now ramps back up faster to cut down on brief stutters, while still respecting device temperature limits so your phone stays cool.
+- **Android 17 compatibility:** Added a Vulkan compatibility fix so games that use Vulkan directly launch and run reliably on Android 17 devices.
+- **Lower memory usage:** Trimmed unused per-pool graphics memory overhead and improved how virtual texture memory is tracked.
+
 ### What's Fixed
-- **Multi-threaded memory & texture tracking races:** Adds lock-free per-slot seqlock protection for dirty-page slot reuse and orders texture-registry epoch updates after version/type writes so bindless texture lookups never observe stale entries.
-- **Descriptor, multi-layer draw, and dual-source shader edge cases:** Invalidates cached push descriptors when set-1 pipeline layouts change, ensures dynamic state is invalidated on multi-layer draw early returns, and fixes dual-source SPIR-V patching edge cases (`OpEntryPoint` string bounds and pre-existing `Index` decorations).
-- **Resolution-scaling fetch safety:** Enforces unique slot-to-binding mapping, recognizes `OpConstantNull` zero indices, and guards high binding IDs during `OpImageFetch` scanning so mixed-scale draws fail safe instead of mis-scaling.
-- **CPU core classification & heavy-stall frame pacing:** Scopes `cpu_capacity` fallback and fixes long-line `/proc/cpuinfo` parsing so non-LITTLE mid cores are not misclassified on big.LITTLE SoCs, and clamps `step_ticks_u32` during sustained heavy stalls instead of snapping back to nominal frame ticks.
-- **Android 17 guest Vulkan compatibility & presentation stability:** Floors guest Vulkan instance `apiVersion` to 1.1 on 1.1+ Android loaders (with safe fallback retry), adds bounded deadline waiting with hang-safe exit for present-gate drains, and records healthy present timestamps across all presentation paths for hitch diagnostics.
-- **Texture-pool lifetime, GL AHB scaling & sparse-pool memory fixes:** Validates live texture-pool registrations (including buffer-texture spans) across pruning and feedback lookups, excludes GL `AHardwareBuffer` images from resolution scaling, skips empty unsignalled carry slots cleanly, and removes unused 16 KiB per-pool sparse metadata while speeding up host-readable virtual-pool lookups to `O(log N)`.
+- **Smoother frame pacing during heavy dips:** Games recover more cleanly from brief slowdowns instead of jumping frames, and Android CPU core detection now better separates performance and efficiency cores across a wider range of phones.
+- **More reliable display timing:** Improved how frames wait to be shown on screen so the app stays responsive, avoids unnecessary background wakeups, and exits cleanly if the GPU ever hangs.
+- **Resolution scaling accuracy:** Fixed edge cases where mixed-resolution shaders or certain OpenGL images could scale incorrectly and cause visual glitches.
+- **Graphics and stability fixes:** Resolved rare multi-threaded memory and texture races, shader edge cases, and stale texture-pool references that could cause flickering, missing visuals, or crashes in demanding 3D games.
 
 ### How to Update
 - Install directly over your existing **Peanuts Dev** app. Do **not** uninstall first, or Android will erase your saves and built games.
