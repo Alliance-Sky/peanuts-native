@@ -328,6 +328,14 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 public final class PnkImporterJvmTest {
+    /** A table of a kit as PnkStore.tables hands it out (games/<title ID>/<name> in a zip), null when it is not there */
+    private static String tableOf(File pnkRoot, File cache, String id, String name) throws IOException {
+        try (java.util.zip.ZipInputStream z = new java.util.zip.ZipInputStream(PnkStore.tables(pnkRoot, cache, id))) {
+            for (java.util.zip.ZipEntry e; (e = z.getNextEntry()) != null; ) if (e.getName().equals("games/" + id + "/" + name)) return new String(z.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        return null;
+    }
+
     private static void check(boolean cond, String msg) {
         if (!cond) throw new AssertionError(msg);
     }
@@ -1105,6 +1113,16 @@ public final class PnkImporterJvmTest {
         PnkStore.placeForPack(ctx, repo, idSingle, "1.0.0");
         check("single_map\n".equals(Files.readString(new File(destSingle, "shader_map.tsv").toPath(), StandardCharsets.UTF_8)),
                 "Context 4-arg placeForPack copies shaders/base/shader_map.tsv");
+
+        // Kits.tables of a game with a .pnk kit: the tables the packer was given, read without a build kit of the releases (0.2.3: a rebuild stopped there)
+        File tablesCache = new File(pnkRoot.getParentFile(), "pnk-tables");
+        check("single_map\n".equals(tableOf(pnkRoot, tablesCache, idSingle, "shader_map.tsv")), "tables: shaders/base/shader_map.tsv");
+        check(Files.readString(new File(kdSingle, "profile/game.tsv").toPath(), StandardCharsets.UTF_8).equals(tableOf(pnkRoot, tablesCache, idSingle, "game.tsv")), "tables: profile/game.tsv");
+        check(tableOf(pnkRoot, tablesCache, idSingle, "not_allowlisted.tsv") == null, "tables: only the shader tables");
+        boolean noKit = false;
+        try { PnkStore.tables(pnkRoot, tablesCache, "0100FFFFFFFFF000").close(); } catch (IOException expected) { noKit = true; }
+        check(noKit, "tables: a game without a .pnk kit has none");
+        check(tablesCache.list().length <= 1, "tables: nothing but the kept zip stays");
 
         // A map larger than one kit entry is placed as one file. A bad update leaves that file alone.
         File singleSet = new File(kdSingle, "shaders/base");
