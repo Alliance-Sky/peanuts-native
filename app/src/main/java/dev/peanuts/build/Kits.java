@@ -493,8 +493,12 @@ public final class Kits {
         } catch (IOException e) { return null; }
     }
 
-    /** The game's tables as a zip with games/&lt;title ID&gt;/ paths: its cached kit, or the APK's tools.zip in a bundled APK */
+    /**
+     * The game's tables as a zip with games/&lt;title ID&gt;/ paths: its installed .pnk kit's (what the packer builds with then, in every APK), else its cached
+     * kit, or the APK's tools.zip in a bundled APK
+     */
     public static InputStream tables(Context c, String titleId) throws IOException {
+        if (PnkStore.installedMeta(c, titleId) != null) return PnkStore.tables(PnkStore.dir(c), new File(c.getCacheDir(), "pnk-tables"), titleId);
         if (!remote()) return c.getAssets().open("pack/tools.zip");
         File f = kit(c, titleId);
         if (f == null) throw new FileNotFoundException("no build kit for " + titleId + " on this phone");

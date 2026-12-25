@@ -854,18 +854,7 @@ public final class PnkStore {
         if (gameWhy != null) throw new IOException("The .pnk kit of " + id + " was not used: " + gameWhy + ".");
 
         File srcGameTsv = firstReadableInside(kit, kitGame);   // the file checked above, and no other
-        Map<String, BuildEntry> kitBuilds = parseKitBuilds(kit);
-        List<File> shaderDirs;
-        if (!kitBuilds.isEmpty()) {
-            GameTsvMeta gameMeta = srcGameTsv != null ? parseGameTsvMeta(srcGameTsv) : null;
-            shaderDirs = resolveShaderDirs(kit, kitBuilds, gameMeta, buildSelector);
-        } else {
-            File[] sets = new File(kit, "shaders").listFiles(File::isDirectory);
-            if (sets != null && sets.length > 1) {
-                throw new IOException("The .pnk kit of " + id + " has " + sets.length + " shader sets; this app takes a kit with one unless kit.toml declares [builds]");
-            }
-            shaderDirs = sets != null && sets.length == 1 ? Collections.singletonList(sets[0]) : Collections.emptyList();
-        }
+        List<File> shaderDirs = shaderDirs(kit, id, srcGameTsv, buildSelector);
 
         if (newBase) {
             File baseTmp = confinedChild(gamesRoot, id + BASE_SUFFIX + ".tmp");
@@ -917,6 +906,59 @@ public final class PnkStore {
                 deleteQuietly(tmp);
             }
         }
+    }
+
+    /** The folders of an installed kit whose shader tables a build of buildSelector takes, in their order (null: the kit's package version) */
+    private static List<File> shaderDirs(File kit, String id, File gameTsv, String buildSelector) throws IOException {
+        Map<String, BuildEntry> kitBuilds = parseKitBuilds(kit);
+        if (!kitBuilds.isEmpty()) return resolveShaderDirs(kit, kitBuilds, gameTsv != null ? parseGameTsvMeta(gameTsv) : null, buildSelector);
+        File[] sets = new File(kit, "shaders").listFiles(File::isDirectory);
+        if (sets != null && sets.length > 1) {
+            throw new IOException("The .pnk kit of " + id + " has " + sets.length + " shader sets; this app takes a kit with one unless kit.toml declares [builds]");
+        }
+        return sets != null && sets.length == 1 ? Collections.singletonList(sets[0]) : Collections.emptyList();
+    }
+
+    /**
+     * An installed kit's game.tsv and shader tables as a zip with games/&lt;TITLE_ID&gt;/ paths, the form Kits.tables hands out: the tables placeForPack gives the
+     * packer. Kept in cacheDir as &lt;TITLE_ID&gt;-&lt;content&gt;.zip, one a game, so another kit or version never reads the one before
+     */
+    public static InputStream tables(File pnkRoot, File cacheDir, String titleId) throws IOException {
+        String id = requireTitleId(titleId);
+        InstalledKit meta = installedMeta(pnkRoot, id);
+        File kit = kitDir(pnkRoot, id);
+        if (meta == null || !kit.isDirectory()) throw new IOException("No installed .pnk kit found for " + id);
+        Files.createDirectories(cacheDir.toPath());
+        File out = new File(cacheDir, id + "-" + (meta.contentSha256 == null ? "unknown" : meta.contentSha256) + ".zip");
+        if (meta.contentSha256 == null || !out.isFile()) {
+            File work = Files.createTempDirectory(cacheDir.toPath(), id + ".").toFile(), tmp = File.createTempFile(id + ".", ".tmp", cacheDir);
+            try {
+                File gameTsv = firstReadableInside(kit, new File(kit, "profile/game.tsv"));
+                for (File shaderDir : shaderDirs(kit, id, gameTsv, null)) {
+                    copyNamed(kit, shaderDir, work, SHADER_TABLES);
+                    joinShaderMap(shaderDir, work);
+                }
+                if (gameTsv != null) Files.copy(gameTsv.toPath(), new File(work, "game.tsv").toPath());
+                try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(new java.io.BufferedOutputStream(Files.newOutputStream(tmp.toPath())))) {
+                    zip.setLevel(java.util.zip.Deflater.BEST_SPEED);
+                    File[] files = work.listFiles(File::isFile);
+                    if (files == null) throw new IOException("Cannot list the tables of " + id);
+                    Arrays.sort(files);
+                    for (File f : files) {
+                        zip.putNextEntry(new java.util.zip.ZipEntry("games/" + id + "/" + f.getName()));
+                        Files.copy(f.toPath(), zip);
+                        zip.closeEntry();
+                    }
+                }
+                File[] before = cacheDir.listFiles((d, n) -> n.startsWith(id + "-") && n.endsWith(".zip"));
+                moveReplacing(tmp, out);
+                if (before != null) for (File f : before) if (!f.equals(out)) deleteQuietly(f);
+            } finally {
+                deleteQuietly(work);
+                deleteQuietly(tmp);
+            }
+        }
+        return new FileInputStream(out);
     }
 
     /**

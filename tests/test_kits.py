@@ -129,6 +129,13 @@ class Wiring(unittest.TestCase):
         self.assertIn('catch (dev.peanuts.build.BuildListener.Failure e)', p)
         for f in ('Prepare.java', 'RuntimeShaders.java'):
             self.assertNotIn('getAssets().open("pack/tools.zip")', read(BUILD / f), f + ' reads the tables through Kits.tables')
+        # a game with a .pnk kit has no cached kit of the releases: its tables come from the .pnk, before the cache is asked, and a check without tables stops no build
+        k = read(BUILD / 'Kits.java')
+        t = k[k.index('public static InputStream tables('):]
+        self.assertLess(t.index('return PnkStore.tables('), t.index('kit(c, titleId)'))
+        r = read(BUILD / 'Prepare.java')
+        r = r[r.index('private boolean needsShaderRepair('):]
+        self.assertLess(r.index('catch (IOException e)'), r.index('missingStatic('))
 
     def test_card_and_settings(self):
         lib = read(APP / 'src/main/java/dev/peanuts/ui/Library.java')
