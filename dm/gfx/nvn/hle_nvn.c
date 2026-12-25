@@ -417,17 +417,19 @@ int nvn_pool_registration_live(const tex_t *t, uint64_t gen) {
     plive *e = pl_find(t->pool);
     int live = e && e->gen == gen;
     if (e && !live && t->mem && t->off >= 0) {
-        uint64_t sz = t->L.size;
-        if (t->d.target == NVN_TEXTURE_TARGET_BUFFER) {
-            int bpb = nvn_fmt_bpb(t->d.format, NULL, NULL);
-            uint64_t bn = bpb > 0 ? (uint64_t)t->d.width * (uint64_t)bpb : 0;
-            if (bn > sz) sz = bn;
-        }
         const pool_t *p = e->p;
         uint64_t off = (uint64_t)t->off;
-        live = sz && p->mem && !(p->flags & (NVN_MEMORY_POOL_FLAGS_VIRTUAL | NVN_MEMORY_POOL_FLAGS_PHYSICAL)) &&
-            off <= p->size && sz <= p->size - off &&
-            (uintptr_t)t->mem >= (uintptr_t)p->mem && (uintptr_t)t->mem - (uintptr_t)p->mem == off;
+        if (p->mem && !(p->flags & (NVN_MEMORY_POOL_FLAGS_VIRTUAL | NVN_MEMORY_POOL_FLAGS_PHYSICAL)) &&
+            off <= p->size &&
+            (uintptr_t)t->mem >= (uintptr_t)p->mem && (uintptr_t)t->mem - (uintptr_t)p->mem == off) {
+            uint64_t sz = t->L.size;
+            if (t->d.target == NVN_TEXTURE_TARGET_BUFFER) {
+                int bpb = nvn_fmt_bpb(t->d.format, NULL, NULL);
+                uint64_t bn = bpb > 0 ? (uint64_t)t->d.width * (uint64_t)bpb : 0;
+                if (bn > sz) sz = bn;
+            }
+            live = sz && sz <= p->size - off;
+        }
     }
     pthread_mutex_unlock(&g_pl_mu);
     return live;

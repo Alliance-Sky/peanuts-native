@@ -1132,12 +1132,13 @@ static int present_one(const pq_item *it) {
     // No gate pending when the copy goes to the queue (vka_dev.c vka_gate_drain_until): on Turnip the driver would hold the copy back behind the gated work while Android
     // already shows the image. DM_VK_PRESENT_GATE_WAIT=<ms> (live; 30 on Turnip, 0 = off elsewhere): the longest wait, after which the present goes on as before
     double gw_ms = VKA_ENVF("DM_VK_PRESENT_GATE_WAIT", V.driver_id == VK_DRIVER_ID_MESA_TURNIP ? 30.0 : 0.0);
-    uint64_t gw_ns = !(gw_ms > 0.0) ? 0 : gw_ms > 10000.0 ? 10000000000ull : (uint64_t)(gw_ms * 1e6), gw_t0 = now_ns(); int gw_had = 0, gw_left = 0;
-    uint64_t gw_until = gw_ns > UINT64_MAX - gw_t0 ? UINT64_MAX : gw_t0 + gw_ns;   // The deadline can pass while dropping the queue lock.
+    uint64_t gw_ns = !(gw_ms > 0.0) ? 0 : gw_ms > 10000.0 ? 10000000000ull : (uint64_t)(gw_ms * 1e6), gw_t0 = 0, gw_until = 0; int gw_had = 0, gw_left = 0;
     for (;;) {
         pthread_mutex_lock(&V.qmu);
         gw_left = vka_hung() ? 0 : vka_gate_pending();
-        if (!gw_left || !gw_ns || now_ns() >= gw_until) break;
+        if (!gw_left || !gw_ns) break;
+        if (!gw_had) { gw_t0 = now_ns(); gw_until = gw_ns > UINT64_MAX - gw_t0 ? UINT64_MAX : gw_t0 + gw_ns; }
+        else if (now_ns() >= gw_until) break;
         pthread_mutex_unlock(&V.qmu);   // (the replay's gated submission and its opening need no lock of ours, but its other submissions take this one)
         gw_had = 1; vka_gate_drain_until(gw_until);
     }
@@ -1209,8 +1210,10 @@ static int present_one(const pq_item *it) {
         }
         if (trace) VLOG("present trace return id=%u at=%llu result=%d", pt.presentID, (unsigned long long)now_ns(), pr);
     }
+    uint64_t pres_ns = 0;
     if (!V.pq) {
         uint64_t t2 = now_ns(), pns = t2 > th1 ? t2 - th1 : 0;
+        pres_ns = t2;
         vka_qhold_add(1, pns);
         pthread_mutex_unlock(&V.qmu);
         if (!r) g_pres_frame_ns += pns;
@@ -1224,7 +1227,11 @@ static int present_one(const pq_item *it) {
     else if (pr == VK_ERROR_OUT_OF_DATE_KHR) { if (g_recreate < 1) g_recreate = 1; }
     else if (pr == VK_SUBOPTIMAL_KHR) suboptimal();
     else if (pr) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("vkQueuePresentKHR %d", pr); }
-    if (pr == VK_SUCCESS || pr == VK_SUBOPTIMAL_KHR) atomic_store_explicit(&dm_present_ns, now_ns(), memory_order_relaxed);   // DM_HITCH_DUMP's clock (hle_thread.c)
+    if (pr == VK_SUCCESS || pr == VK_SUBOPTIMAL_KHR) {
+        static int hitch_on = -1;
+        if (hitch_on < 0) { const char *e = getenv("DM_HITCH_DUMP"); hitch_on = e && atof(e) > 0.0; }
+        if (hitch_on) atomic_store_explicit(&dm_present_ns, pres_ns ? pres_ns : now_ns(), memory_order_relaxed);   // DM_HITCH_DUMP's clock (hle_thread.c)
+    }
     timing_poll();
     return 1;
 }

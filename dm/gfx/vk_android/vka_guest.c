@@ -130,7 +130,9 @@ static VkResult create(const VkInstanceCreateInfo *in, const VkAllocationCallbac
     VkApplicationInfo app;
     uint32_t loader_api = VK_API_VERSION_1_0;
     FP_IN;
-    if (!enumerate_instance_version || enumerate_instance_version(&loader_api) != VK_SUCCESS) loader_api = VK_API_VERSION_1_0;
+    if ((!in->pApplicationInfo || in->pApplicationInfo->apiVersion < VK_API_VERSION_1_1) &&
+        (!enumerate_instance_version || enumerate_instance_version(&loader_api) != VK_SUCCESS))
+        loader_api = VK_API_VERSION_1_0;
     ci.pApplicationInfo = guest_instance_app_info(in->pApplicationInfo, loader_api, &app);
     VkResult r = create_instance(&ci, NULL, instance);
     if (r != VK_SUCCESS && ci.pApplicationInfo == &app) {   // a driver that refuses the raised version: as the game asked
@@ -565,6 +567,7 @@ static VkResult guest_vkQueuePresentKHR(VkQueue q, const VkPresentInfoKHR *info)
         }
         if (r == VK_SUCCESS && waits) { VLOG("guest vkQueuePresentKHR: a window again after %d waits (guest image %u into Android image %u)", waits, i, j); waits = 0; }
     }
+    uint64_t pres_ns = 0;
     ANativeWindow *win = r == VK_SUCCESS ? vka_guest_begin_wsi(s->epoch) : NULL;
     if (r == VK_SUCCESS && !win) {   // the window went since: the host's own acquire semaphore stays signalled, so its slot gets a new one
         r = VK_ERROR_OUT_OF_DATE_KHR;
@@ -589,7 +592,12 @@ static VkResult guest_vkQueuePresentKHR(VkQueue q, const VkPresentInfoKHR *info)
             VkPresentInfoKHR pi = {.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .waitSemaphoreCount = 1, .pWaitSemaphores = &s->copied[j],
                                    .swapchainCount = 1, .pSwapchains = &s->real, .pImageIndices = &j};
             FP_IN; r = real_vkQueuePresentKHR(q, &pi); FP_OUT;
-            if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) atomic_store_explicit(&dm_present_ns, now_ns(), memory_order_relaxed);   // DM_HITCH_DUMP's clock (hle_thread.c)
+            if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) {
+                pres_ns = now_ns();
+                static int hitch_on = -1;
+                if (hitch_on < 0) { const char *e = getenv("DM_HITCH_DUMP"); hitch_on = e && atof(e) > 0.0; }
+                if (hitch_on) atomic_store_explicit(&dm_present_ns, pres_ns, memory_order_relaxed);   // DM_HITCH_DUMP's clock (hle_thread.c)
+            }
         }
         vka_guest_end_wsi();
         static int presents; if (presents < 3 || (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR)) { if (presents < 50) VLOG("guest vkQueuePresentKHR #%d: %d (guest image %u, Android image %u, %u waits, swapchain %p)", presents, r, i, j, info->waitSemaphoreCount, (void *)s); } presents++;
@@ -609,7 +617,7 @@ done:
         static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
         pthread_mutex_lock(&mu);  // vka_fps_note normally has one present thread; Vulkan permits several queues.
         vka_fps_note(1, 0);
-        guest_frame_times(now_ns());
+        guest_frame_times(pres_ns ? pres_ns : now_ns());
         pthread_mutex_unlock(&mu);
         dm_guest_frame_tick();
         if (peanuts_tick) peanuts_tick();

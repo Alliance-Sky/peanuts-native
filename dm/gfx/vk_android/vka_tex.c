@@ -1881,8 +1881,24 @@ static void sparse_bind(vka_img *im, VkCommandBuffer cb, int all) {
 }
 static void dirty(int **list, int *n, int *cap, uint8_t **flag, int nslots, int id);
 static int *g_tdirty, g_ntd, g_tdcap; static uint8_t *g_tdflag;
-typedef struct { tex_t t; view_t v; uint8_t has_v, img; uint64_t pgen; } treg_ent;   // pgen: the texture's pool's Initialize serial at registration (nvn_pool_live)
-static inline int treg_pool_dead(const treg_ent *e) { return e->t.pool && e->pgen && !nvn_pool_registration_live(&e->t, e->pgen); }
+typedef struct { tex_t t; view_t v; uint8_t has_v, img; uint32_t pfin; uint64_t pgen; } treg_ent;   // pgen: the texture's pool's Initialize serial at registration (nvn_pool_live); pfin: nvn_pool_fin at registration/last live check
+_Static_assert(sizeof(void *) != 8 || sizeof(treg_ent) == 160, "treg_ent size");
+static inline int treg_pool_dead(const treg_ent *e) {
+    if (!e->t.pool || !e->pgen) return 0;
+    uint64_t f = nvn_pool_fin();
+    if (f <= UINT32_MAX && (uint32_t)f == e->pfin) return 0;
+    return !nvn_pool_registration_live(&e->t, e->pgen);
+}
+static inline int treg_pool_dead_mut(treg_ent *e) {
+    if (!e->t.pool || !e->pgen) return 0;
+    uint64_t f = nvn_pool_fin();
+    if (f <= UINT32_MAX && (uint32_t)f == e->pfin) return 0;
+    if (nvn_pool_registration_live(&e->t, e->pgen)) {
+        if (f <= UINT32_MAX) e->pfin = (uint32_t)f;
+        return 0;
+    }
+    return 1;
+}
 #include "vka_treg.h"   // PEANUTS(upstream-candidate)
 static int g_gpu_end;   // highest representable Vulkan pool slot registered, plus one
 // The image made again from texture level base (caller holds g_tmu): the old image, its memory and views go when the GPU is done with them, and the texture IDs that name it
@@ -2341,8 +2357,8 @@ static int bc_alias_match(const vka_img *src, const vka_img *dst) {
 }
 // PEANUTS begin: which queued BC alias writes a draw or dispatch reads (PR #824)
 static int bc_sync_src_matches_read_locked(vka_img *src, int id) {
-    const treg_ent *te = treg_lookup(id);
-    if (id <= 0 || !te->t.serial || te->t.mem != src->mem || treg_dead(id, te)) return 0;
+    treg_ent *te = treg_lookup_mut(id);
+    if (!te || !te->t.serial || te->t.mem != src->mem || treg_dead_mut(id, te)) return 0;
     smap_ent *e = map_get(te->t.serial);
     return e && e->im && e->im->inited && !img_pool_dead(e->im) && bc_alias_match(src, e->im);
 }
@@ -2705,8 +2721,8 @@ static void vka_tex_prune_locked(const img_sys_snap *snap) {
     int pool_keep = VKA_ENV("DM_VK_EAGER_TEX", 0), npool = 0;
     if (pool_keep)
         for (int id = 0; id < g_ntreg; id++) {   // PEANUTS(upstream-candidate)
-            const treg_ent *te = treg_at(id);
-            if (!te->t.serial || treg_pool_dead(te)) continue;   // (a finalized pool's slot has the null view: treg_dead)
+            treg_ent *te = treg_at(id);
+            if (!te->t.serial || treg_pool_dead_mut(te)) continue;   // (a finalized pool's slot has the null view: treg_dead)
             smap_ent *se = map_get(te->t.serial);
             if (se && se->im && se->im->pool_frame != cur_frame) { se->im->pool_frame = cur_frame; npool++; }
         }
@@ -4166,8 +4182,8 @@ static void dirty(int **list, int *n, int *cap, uint8_t **flag, int nslots, int 
 // Texture ID id was read through the pool (caller holds g_tmu)
 static void pfb_hit(int id, uint64_t frame, uint64_t fence) {
     if (id <= 0 || (uint32_t)id >= g_ntex_slots) return;   // PEANUTS(upstream-candidate)
-    const treg_ent *e = treg_lookup(id);
-    if (!e->t.serial || e->img || treg_pool_dead(e)) return;   // (a storage image's ID is another table; a finalized pool's: null)
+    treg_ent *e = treg_lookup_mut(id);
+    if (!e || !e->t.serial || e->img || treg_pool_dead_mut(e)) return;   // (a storage image's ID is another table; a finalized pool's: null)
     g_pfb_hits++;
     smap_ent *se = map_get(e->t.serial); vka_img *im = se ? se->im : NULL;
     if (im) { if (im->last_frame < frame) im->last_frame = frame; if (im->last_fence < fence) im->last_fence = fence; }
@@ -4263,7 +4279,7 @@ static void treg(int id, const tex_t *t, const view_t *v, int img) {
     if (!t) {
         static _Atomic int n; if (!atomic_exchange(&n, 1)) VLOG("texture ID %d registered with no texture (a %s registration of NULL): the ID is cleared, its slot the null view", id, img ? "RegisterImage" : "RegisterTexture");
         memset(e, 0, sizeof *e);
-    } else { e->t = *t; e->has_v = v != NULL; if (v) e->v = *v; e->img = (uint8_t)img; e->pgen = nvn_pool_live(t->pool, NULL, NULL); }
+    } else { e->t = *t; e->has_v = v != NULL; if (v) e->v = *v; e->img = (uint8_t)img; e->pfin = (uint32_t)nvn_pool_fin(); e->pgen = nvn_pool_live(t->pool, NULL, NULL); }
     if (id >= TREG_GPU) { atomic_fetch_add_explicit(&g_treg_gen, 1, memory_order_release); pthread_mutex_unlock(&g_tmu); return; }   // PEANUTS(upstream-candidate): directly bound; not addressable in Vulkan set 1
     if (g_gpu_end <= id) g_gpu_end = id + 1;
     dirty(&g_tdirty, &g_ntd, &g_tdcap, &g_tdflag, 1 << 20, id);
@@ -4639,11 +4655,12 @@ static int relist_pending_locked(int id) {
 // storage and the pool object (Mario Kart World on the phone, m22 / m23). Its ID gets the null view: sampling a texture of a finalized pool is undefined in NVN, and an ID
 // registered again is dirty again. pgen 0: its pool was not live at the registration (registered before the pool's Initialize, or after its Finalize): not dead by this
 // test, but storage_mode makes it zero texels while the pool is not live. The caller holds nvn_pool_use from this check until the image is made and uploaded
-static int treg_dead(int id, const treg_ent *e) {
-    int dead = treg_pool_dead(e);
+static int treg_dead_log(int id, const treg_ent *e, int dead) {
     if (dead) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VLOG("texture ID %d (serial %llu, storage %p): its pool %p was finalized after the registration: null view", id, (unsigned long long)e->t.serial, (void *)e->t.mem, (const void *)e->t.pool); }
     return dead;
 }
+static int treg_dead(int id, const treg_ent *e) { return treg_dead_log(id, e, treg_pool_dead(e)); }
+static int treg_dead_mut(int id, treg_ent *e) { return treg_dead_log(id, e, treg_pool_dead_mut(e)); }
 static void write_tex(int id, VkCommandBuffer cb, VkWriteDescriptorSet *w, VkDescriptorImageInfo *ii, uint64_t *serial) {   // caller holds g_tmu; it is let go while the image is made. serial: the image's (0: the null view)
     treg_ent ent = *treg_lookup(id), *e = &ent;   // PEANUTS(upstream-candidate)
     if (e->img && VKA_ENV("DM_VK_IMG_UPGRADE", 1)) e->t.d.flags |= NVN_TEXTURE_FLAGS_IMAGE;   // an image registration is image intent (nvn_mtl.m image_prepare), with or without the texture's IMAGE flag
@@ -5055,8 +5072,8 @@ int vka_tex_csa_probe(const int *tids, const uint8_t *dims, const uint8_t *rws, 
     pthread_mutex_lock(&g_tmu);
     for (int k = 0; k < nb; k++) {
         if (tids[k] <= 0) continue;
-        const treg_ent *te = treg_lookup(tids[k]);
-        if (!te->t.serial || treg_dead(tids[k], te)) continue;
+        treg_ent *te = treg_lookup_mut(tids[k]);
+        if (!te || !te->t.serial || treg_dead_mut(tids[k], te)) continue;
         live[k] = 1;
         ser[k] = te->t.serial;
         mlo[k] = (uintptr_t)te->t.mem;
@@ -5096,8 +5113,8 @@ int vka_tex_csa_probe(const int *tids, const uint8_t *dims, const uint8_t *rws, 
     memset(out, 0, (size_t)nb * sizeof *out);
     for (int k = 0; k < nb; k++) {
         if (!(cand & (1u << k))) continue;
-        const treg_ent *te = treg_lookup(tids[k]);
-        if (tids[k] <= 0 || !te->t.serial || treg_dead(tids[k], te)) continue;
+        treg_ent *te = treg_lookup_mut(tids[k]);
+        if (!te || !te->t.serial || treg_dead_mut(tids[k], te)) continue;
         smap_ent *se = map_get(te->t.serial);
         vka_img *im = se ? se->im : NULL;
         if (!im) continue;
@@ -5251,14 +5268,14 @@ static VkImageView id_view(int id, VkCommandBuffer cb, uint8_t dim, int storage,
     if (id <= 0) return VK_NULL_HANDLE;
     int writes = wbf_view_writes(storage); storage &= VKA_VIEW_STORAGE;   // (VKA_VIEW_RO: a shader image the shader only reads)
     pthread_mutex_lock(&g_tmu);
-    const treg_ent *te = treg_lookup(id);   // PEANUTS(upstream-candidate)
-    if (!te->t.serial) { pthread_mutex_unlock(&g_tmu); return VK_NULL_HANDLE; }
+    treg_ent *te = treg_lookup_mut(id);   // PEANUTS(upstream-candidate)
+    if (!te || !te->t.serial) { pthread_mutex_unlock(&g_tmu); return VK_NULL_HANDLE; }
+    if (stamp) *stamp = vksm_stamp_of(g_tmap_gen, te->t.serial);   // PEANUTS(upstream-candidate): snapshot under the registry lock
+    if (!vka_ok() || treg_dead_mut(id, te)) { pthread_mutex_unlock(&g_tmu); return VK_NULL_HANDLE; }
     treg_ent e = *te, e0 = e;
     int has_ver = g_tver != NULL && id < (1 << 20) && id < TREG_GPU;
     uint32_t ver0 = has_ver ? atomic_load_explicit(&g_tver[id], memory_order_relaxed) : 0;
-    if (stamp) *stamp = vksm_stamp_of(g_tmap_gen, e.t.serial);   // PEANUTS(upstream-candidate): snapshot under the registry lock
     if (storage && VKA_ENV("DM_VK_IMG_UPGRADE", 1)) e.t.d.flags |= NVN_TEXTURE_FLAGS_IMAGE;   // bound to an image slot: image intent (img_storage_upgrade)
-    if (!vka_ok() || treg_dead(id, &e)) { pthread_mutex_unlock(&g_tmu); return VK_NULL_HANDLE; }
     vka_img *im = NULL;
     smap_ent *se = map_get(e.t.serial);
     if (se) {
@@ -5415,10 +5432,10 @@ int vka_tex_id_target(int id) {
 int vka_tex_id_buffer(int id, uint64_t *addr, uint32_t *elems, int *format) {
     pthread_mutex_lock(&g_tmu);
     int r = 0;
-    const treg_ent *e = treg_lookup(id);   // PEANUTS(upstream-candidate)
-    if (id > 0 && e->t.serial) {
+    treg_ent *e = treg_lookup_mut(id);   // PEANUTS(upstream-candidate)
+    if (e && e->t.serial) {
         int target = e->has_v && e->v.set_target ? e->v.target : e->t.d.target;
-        if (target == NVN_TEXTURE_TARGET_BUFFER && e->t.mem && !treg_dead(id, e)) {
+        if (target == NVN_TEXTURE_TARGET_BUFFER && e->t.mem && !treg_dead_mut(id, e)) {
             *addr = (uint64_t)(uintptr_t)e->t.mem; *elems = e->t.d.width; *format = e->has_v && e->v.set_format ? e->v.format : e->t.d.format; r = 1;
         }
     }

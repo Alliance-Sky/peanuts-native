@@ -13,6 +13,10 @@ static const treg_ent *treg_lookup(int id) {
     unsigned p = (unsigned)id / TREG_PAGE;
     return p < TREG_PAGES && g_tpage[p] ? &g_tpage[p][(unsigned)id % TREG_PAGE] : &empty;
 }
+static inline treg_ent *treg_lookup_mut(int id) {
+    unsigned p = (unsigned)id / TREG_PAGE;
+    return id > 0 && p < TREG_PAGES && g_tpage[p] ? &g_tpage[p][(unsigned)id % TREG_PAGE] : NULL;
+}
 static int treg_id(int i) { return (int)g_torigin[i / TREG_PAGE] + i % TREG_PAGE; }
 static treg_ent *treg_at(int i) { return &g_tpage[g_torigin[i / TREG_PAGE] / TREG_PAGE][i % TREG_PAGE]; }
 static treg_ent *treg_add(int id) {

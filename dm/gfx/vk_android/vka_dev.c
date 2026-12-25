@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <errno.h>
 #include "vka_fd_alias.h"
 #include "../../peanuts/peanuts_memory_probe.h"   // PEANUTS: guest-buffer remap probe (#47)
 #include "vka_tlsig.h"
@@ -778,14 +779,14 @@ void vka_after(uint64_t fence, void (*fn)(void *), void *arg) {
 enum { NGATE = 64, NGBAN = 32 };
 typedef struct { volatile uint32_t *w; uint32_t mode, value; uint64_t g, fence, t0, park, pre, t_idle, t_cpu; VkEvent ev; } gate_t;   // pre: the last value handed to the queue before it; t_idle: when the GPU had done it
 static gate_t g_gate[NGATE]; static uint64_t g_gate_in, g_gate_out, g_gate_val;
-static VkSemaphore g_gate_sem; static int g_gate_up;   // (g_gate_up: -1 no semaphore)
+static VkSemaphore g_gate_sem; static _Atomic int g_gate_up; static int g_gidle_mono;   // (g_gate_up: -1 no semaphore)
 static const volatile uint32_t *g_gban[NGBAN]; static int g_ngban;
 static pthread_mutex_t g_gmu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_gcv = PTHREAD_COND_INITIALIZER;
-static pthread_cond_t g_gidle = PTHREAD_COND_INITIALIZER; static _Atomic int g_gate_pend;   // signaled at each opening; gates added and not yet opened (vka_gate_drain)
+static pthread_cond_t g_gidle = PTHREAD_COND_INITIALIZER; static _Atomic int g_gate_pend;   // signaled when all gates drain; gates added and not yet opened (vka_gate_drain)
 static _Atomic uint64_t g_gate_nw, g_gate_nc, g_gate_nt, g_gate_ns;
 static _Atomic int g_gate_hold;   // the host's own stalls of the present path under way (vka_gate_host_stall, below)
 static int gate_pred(uint32_t cur, uint32_t mode, uint32_t target) { return mode == 0 ? cur == target : (uint32_t)(cur - target) < 0x80000000u; }
-VkSemaphore vka_gate_sem(void) { return g_gate_up > 0 ? g_gate_sem : VK_NULL_HANDLE; }
+VkSemaphore vka_gate_sem(void) { return atomic_load_explicit(&g_gate_up, memory_order_acquire) > 0 ? g_gate_sem : VK_NULL_HANDLE; }
 static void gate_ban_locked(const volatile uint32_t *w) {
     for (int i = 0; i < g_ngban; i++) if (g_gban[i] == w) return;
     if (g_ngban < NGBAN) g_gban[g_ngban++] = w;
@@ -803,7 +804,8 @@ static void gate_open_locked(int why) {   // the oldest gate opens (why: 0 its w
     if (why == 0) g_gate_nw++; else if (why == 1) g_gate_nc++; else g_gate_nt++;
     if (why == 2) gate_ban_locked(x->w);   // (a CPU wait opens it for that frame only)
     g_gate_out++;
-    atomic_fetch_sub(&g_gate_pend, 1); pthread_cond_broadcast(&g_gidle);   // (after the signal: the driver has taken what the gate held back)
+    atomic_fetch_sub(&g_gate_pend, 1);
+    if (g_gate_out == g_gate_in) pthread_cond_broadcast(&g_gidle);   // (after the signal: the driver has taken what the gate held back)
 }
 static void gate_poll_locked(void) {
     while (g_gate_out < g_gate_in) {
@@ -851,17 +853,23 @@ uint64_t vka_gate_add(volatile uint32_t *w, uint32_t mode, uint32_t value, uint6
     if (ev) *ev = VK_NULL_HANDLE;
     static int ev_on = -1; if (ev_on < 0) { const char *e = getenv("DM_VK_GATE_EVENT"), *w = getenv("DM_VK_EVENT_WAIT"); ev_on = (!e || atoi(e)) && !(w && atoi(w) == 3) && vk.vkCreateEvent && vk.vkSetEvent && vk.vkCmdWaitEvents && vk.vkDestroyEvent; }
     pthread_mutex_lock(&g_gmu);
-    if (!g_gate_up) {
+    if (!atomic_load_explicit(&g_gate_up, memory_order_relaxed)) {
+        pthread_condattr_t ca;
+        if (!pthread_condattr_init(&ca)) {
+            if (!pthread_condattr_setclock(&ca, CLOCK_MONOTONIC) && !pthread_cond_init(&g_gidle, &ca)) g_gidle_mono = 1;
+            pthread_condattr_destroy(&ca);
+        }
         VkSemaphoreTypeCreateInfo st = {VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO, .semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE};
         VkSemaphoreCreateInfo sci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, .pNext = &st};
-        pthread_t th; g_gate_up = -1;
+        pthread_t th; int up = -1;
         if (vk.vkCreateSemaphore(V.dev, &sci, NULL, &g_gate_sem)) VRED("gate semaphore not made: GPU waits for the CPU park the replay");
         else if (pthread_create(&th, NULL, gate_main, NULL)) { VRED("cannot start the gate thread: GPU waits for the CPU park the replay"); vk.vkDestroySemaphore(V.dev, g_gate_sem, NULL); }
-        else { pthread_detach(th); g_gate_up = 1; }
+        else { pthread_detach(th); up = 1; }
+        atomic_store_explicit(&g_gate_up, up, memory_order_release);
     }
     uint64_t g = 0;
     for (int i = 0; i < g_ngban; i++) if (g_gban[i] == w) goto out;
-    if (g_gate_up > 0 && g_gate_in - g_gate_out < NGATE) {
+    if (atomic_load_explicit(&g_gate_up, memory_order_relaxed) > 0 && g_gate_in - g_gate_out < NGATE) {
         g = ++g_gate_val;
         VkEvent e = VK_NULL_HANDLE;
         if (ev_on && ev && fence > vka_done()) {   // (a fence already done would destroy it at once)
@@ -878,11 +886,11 @@ out:
     return g;
 }
 void vka_gate_poll(void) {
-    if (g_gate_up <= 0) return;
+    if (atomic_load_explicit(&g_gate_up, memory_order_acquire) <= 0) return;
     pthread_mutex_lock(&g_gmu); if (g_gate_out < g_gate_in) { uint64_t f = vka_fp_host(NULL); gate_poll_locked(); vka_fp_back(f); } pthread_mutex_unlock(&g_gmu);
 }
 void vka_gate_cpu_wait(uint64_t fence) {   // (the gate thread looks: gate_poll_locked)
-    (void)fence; if (g_gate_up <= 0) return;
+    (void)fence; if (atomic_load_explicit(&g_gate_up, memory_order_acquire) <= 0) return;
     pthread_mutex_lock(&g_gmu); pthread_cond_broadcast(&g_gcv); pthread_mutex_unlock(&g_gmu);
 }
 void vka_gate_stats(uint64_t *n_word, uint64_t *n_cpu, uint64_t *n_time, uint64_t *wait_ns) { *n_word = g_gate_nw; *n_cpu = g_gate_nc; *n_time = g_gate_nt; *wait_ns = g_gate_ns; }
@@ -892,15 +900,25 @@ void vka_gate_stats(uint64_t *n_word, uint64_t *n_cpu, uint64_t *n_time, uint64_
 // object not yet submitted exports -1, "done"), and Android shows the swapchain image before the frame is in it: an earlier frame, or a half-copied one (tearing and frames
 // out of order on Turnip since the gates came; a screenshot does not show it). vka_gate_pending: gates added and not yet opened. vka_gate_drain: waits until none is
 // pending, at most timeout_ns (a gate opens a millisecond or two after the frame before it ends: the game's CPU signals its event then); returns those still pending
-int vka_gate_pending(void) { return g_gate_up > 0 ? atomic_load(&g_gate_pend) : 0; }
+int vka_gate_pending(void) { return atomic_load_explicit(&g_gate_up, memory_order_acquire) > 0 ? atomic_load_explicit(&g_gate_pend, memory_order_acquire) : 0; }
 int vka_gate_drain_until(uint64_t deadline_ns) {
-    if (g_gate_up <= 0 || !atomic_load_explicit(&g_gate_pend, memory_order_acquire)) return 0;
+    if (atomic_load_explicit(&g_gate_up, memory_order_acquire) <= 0 || !atomic_load_explicit(&g_gate_pend, memory_order_acquire)) return 0;
     pthread_mutex_lock(&g_gmu);
-    uint64_t now;
-    while (g_gate_out < g_gate_in && !vka_hung() && (now = now_ns()) < deadline_ns) {   // (the gate thread looks every millisecond, nvnEventSignal at once)
-        uint64_t rem = deadline_ns - now, step = rem < 500000 ? rem : 500000;
-        struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl); dl.tv_nsec += (long)step; if (dl.tv_nsec >= 1000000000L) { dl.tv_sec++; dl.tv_nsec -= 1000000000L; }
-        pthread_cond_timedwait(&g_gidle, &g_gmu, &dl);
+    if (g_gidle_mono) {
+        struct timespec dl = {(time_t)(deadline_ns / 1000000000ull), (long)(deadline_ns % 1000000000ull)};
+        while (g_gate_out < g_gate_in && !vka_hung()) {
+            if (pthread_cond_timedwait(&g_gidle, &g_gmu, &dl) != 0) break;
+        }
+    } else {
+        uint64_t now;
+        while (g_gate_out < g_gate_in && !vka_hung() && (now = now_ns()) < deadline_ns) {
+            uint64_t rem = deadline_ns - now;
+            struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl);
+            uint64_t ns = (uint64_t)dl.tv_nsec + rem;
+            dl.tv_sec += (time_t)(ns / 1000000000ull);
+            dl.tv_nsec = (long)(ns % 1000000000ull);
+            if (pthread_cond_timedwait(&g_gidle, &g_gmu, &dl) != 0) break;
+        }
     }
     int left = (int)(g_gate_in - g_gate_out);
     pthread_mutex_unlock(&g_gmu);
@@ -958,6 +976,9 @@ void vka_exec_hang_report(uint64_t fence);   // vka_exec.c: what the stuck submi
 void vka_exec_stall_parts(void);             // vka_exec.c: how many parts of each slot's last submission have a GPU result
 static void hang_declare(uint64_t want, uint64_t at, double s, const char *what) {
     if (atomic_exchange(&g_hung, 1)) return;
+    if (atomic_load_explicit(&g_gate_up, memory_order_acquire) > 0) {
+        pthread_mutex_lock(&g_gmu); pthread_cond_broadcast(&g_gidle); pthread_mutex_unlock(&g_gmu);
+    }
     VRED("GPU hang: %s; fence %llu not reached in %.1f s (the timeline at %llu, %llu handed to the queue, %llu reserved): nothing more is submitted, every fence reads as done",
          what, (unsigned long long)want, s, (unsigned long long)at, (unsigned long long)vka_fence_queued(), (unsigned long long)vka_fence_last());
     vka_exec_hang_report(at + 1);
