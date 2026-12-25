@@ -49,3 +49,7 @@ Every candidate below was audited directly against source code and connected cal
   - **Why rejected:** Callers are single-threaded on the replay thread; unnecessary complexity for zero gain.
 - **`nvn_dirty.c` full interval-tree / signal-handler epoch reclamation:**
   - **Why rejected:** SIGSEGV signal-handler safety complexity; block-strided scans + best-fit retired slot reuse already cover the hot path cleanly.
+- **`hle_audio.c` / `hle_audren_svc.c` — shortening the `100 ms` suspend sleep in `aa_feeder` / `ren_tick`:**
+  - **Why rejected:** `dm_audio_suspend(1)` already stops `aa_feeder`, and shorter wakeups increase idle battery/thermal wakeups while `g_gs_cv` uses `CLOCK_REALTIME`.
+- **`core-v2` ports omitted (`29f4a8a94` Turnip `clear_rect`, `a8ec8b13b` `E_UpdateBindSet`, `2d7c19723` Mali `KEEP_RTVIEW`/`NO_AFBC`, `293dc1ed1` `DM_VK_AHB_ALIAS`, `be31e68ba` ZeroFG):**
+  - **Why rejected:** `29f4a8a94` uses `VK_ATTACHMENT_LOAD_OP_LOAD` + `vkCmdClearAttachments` (unnecessary GMEM tile loads); `E_UpdateBindSet` risks concurrent `vkAllocateDescriptorSets(pool)` + `vkUpdateDescriptorSets(dstSet)` hazards on non-conformant mobile drivers; `2d7c19723` leaks RT views and adds `NO_AFBC` bandwidth/thermal cost; `293dc1ed1` slows WC guest-RAM CPU reads, lacks a `HOST_COHERENT` filter, and relies on private `AHardwareBuffer_getNativeHandle` layout; `be31e68ba` adds `+1.3 ms/frame` GPU/thermal cost and `+28 MiB` untracked VRAM while untested on Qualcomm proprietary/Mali.
