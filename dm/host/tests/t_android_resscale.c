@@ -333,6 +333,37 @@ static void t_fetch_per_bind(void) {
     op(&m, 56, 0);
     vkrs_spv_scan(m.w, m.n, 130, &fb);
     CHECK(fb.per_bind && fb.n == 1 && vkrs_fb_slot(&fb, 7) == 1 && !vkrs_fb_has(&fb, 11), "2DArray beside scaled plain 2D stays per_bind=1: pb=%u n=%u", fb.per_bind, fb.n);
+
+    // 10. Two distinct bindings sharing the same render_scale[] slot -> fail closed (per_bind == 0)
+    base(&m, 130, 0); m.w[3] = 250;
+    op(&m, 71, 3, f + 80, 33u, 9u); op(&m, 59, 3, (uint32_t)T_PSIMG2D, f + 80, 0u);
+    emit_scale_fn(&m, f, f + 1);
+    op(&m, 54, 4, (uint32_t)T_INT, f + 5, 0u, (uint32_t)T_INT);
+    emit_scaled_fetch(&m, f, V_TEX, C_0, f + 10);
+    emit_scaled_fetch(&m, f, f + 80, C_0, f + 30);
+    op(&m, 56, 0);
+    vkrs_spv_scan(m.w, m.n, 130, &fb);
+    CHECK(!fb.per_bind, "two bindings sharing one slot fall back safely");
+
+    // 11. OpConstantNull (op 46) as samplerIndex 0 -> resolves to slot 1 (per_bind == 1)
+    base(&m, 130, 0); m.w[3] = 250;
+    op(&m, 46, 2, (uint32_t)T_INT, f + 90);                                                            // OpConstantNull = 0
+    emit_scale_fn(&m, f, f + 1);
+    op(&m, 54, 4, (uint32_t)T_INT, f + 5, 0u, (uint32_t)T_INT);
+    emit_scaled_fetch(&m, f, V_TEX, f + 90, f + 10);
+    op(&m, 56, 0);
+    vkrs_spv_scan(m.w, m.n, 130, &fb);
+    CHECK(fb.per_bind && fb.n == 1 && vkrs_fb_slot(&fb, 7) == 1, "OpConstantNull samplerIndex 0: per_bind %u slot %u", fb.per_bind, vkrs_fb_slot(&fb, 7));
+
+    // 12. Binding > 65535 -> fb.all == 1 (no uint16_t truncation collision) and per_bind == 0
+    base(&m, 130, 0); m.w[3] = 250;
+    op(&m, 71, 3, f + 80, 33u, 65536u); op(&m, 59, 3, (uint32_t)T_PSIMG2D, f + 80, 0u);
+    emit_scale_fn(&m, f, f + 1);
+    op(&m, 54, 4, (uint32_t)T_INT, f + 5, 0u, (uint32_t)T_INT);
+    emit_scaled_fetch(&m, f, f + 80, C_0, f + 10);
+    op(&m, 56, 0);
+    vkrs_spv_scan(m.w, m.n, 130, &fb);
+    CHECK(fb.all && !fb.per_bind, "binding > 65535 sets all=1 and per_bind=0: all=%u pb=%u", fb.all, fb.per_bind);
 }
 
 int main(void) {

@@ -97,7 +97,8 @@ static inline int vkrs_fb_set_slot(vkrs_fb *f, uint32_t binding, uint8_t slot) {
         if (f->b[i] == binding) {
             if (f->slot[i] && f->slot[i] != slot) return 0;   // conflicting slots for the same binding
             f->slot[i] = slot;
-            return 1;
+        } else if (f->slot[i] == slot) {
+            return 0;   // two distinct bindings sharing one render_scale[] slot
         }
     }
     return 1;
@@ -123,6 +124,7 @@ static inline unsigned vkrs_spv_scan(const uint32_t *w, size_t nw, uint32_t bind
         case 56: cur_fn = 0; break;                                                                                                                                                          // OpFunctionEnd
         case 71: if (n >= 4 && VKRS_OK(a[0])) { if (a[1] == 33) { id[a[0]].bind = a[2]; id[a[0]].hasb = 1; } else if (a[1] == 34) id[a[0]].set1 = (uint8_t)(a[2] < 254 ? a[2] + 1 : 255); } break;   // OpDecorate Binding / DescriptorSet
         case 43: if (n == 4 && VKRS_OK(a[1])) { id[a[1]].cv = a[2]; id[a[1]].isc = 1; } break;                                                                                                // OpConstant, 32 bits
+        case 46: if (n == 3 && VKRS_OK(a[1])) { id[a[1]].cv = 0; id[a[1]].isc = 1; } break;                                                                                                   // OpConstantNull (0)
         case 25: if (n >= 4 && VKRS_OK(a[0])) {                                                                                                                                              // OpTypeImage
                 id[a[0]].dim1 = (uint8_t)(a[2] < 254 ? a[2] + 1 : 0);
                 id[a[0]].arr_ms = (uint8_t)(n >= 7 && (a[4] != 0 || a[5] != 0));
@@ -149,7 +151,7 @@ static inline unsigned vkrs_spv_scan(const uint32_t *w, size_t nw, uint32_t bind
             if (n >= 4 && VKRS_OK(a[2]) && id[a[2]].dim1 >= 2 && id[a[2]].dim1 <= 5) out |= VKRS_SPV_PIXEL;   // Dim 2D, 3D, Cube, Rect
             if (fb && op != 98 && n >= 4 && VKRS_OK(a[2]) && id[a[2]].dim1 == 2 && !id[a[2]].arr_ms) {       // a fetch or size query of a non-arrayed, non-MS 2D image: its binding   // PEANUTS: #734
                 uint32_t v = id[a[2]].src;
-                if (!v || !VKRS_OK(v - 1) || !id[v - 1].hasb || id[v - 1].set1 > 1) fb->all = 1;
+                if (!v || !VKRS_OK(v - 1) || !id[v - 1].hasb || id[v - 1].set1 > 1 || id[v - 1].bind > 0xFFFFu) fb->all = 1;
                 else if (!vkrs_fb_has(fb, id[v - 1].bind)) { if (fb->n < VKRS_FB_MAX) fb->b[fb->n++] = (uint16_t)id[v - 1].bind; else fb->all = 1; }
             }
             break;
